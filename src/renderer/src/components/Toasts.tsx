@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { createPortal } from 'react-dom'
+import { useWorkspaceCovered } from '../lib/workspaceCover'
 import { STATUS_NOTICE_SLOT_EVENT, TOAST_DISMISS_EVENT, TOAST_EVENT, type ToastDetail } from '../lib/notify'
 
 interface Toast extends ToastDetail {
@@ -16,6 +17,7 @@ export default function Toasts() {
   // a window without a status bar still gets the floating stack.
   const [slot, setSlot] = useState<HTMLElement | null>(() => document.querySelector<HTMLElement>('[data-status-notice-slot]'))
   const [panel, setPanel] = useState<boolean | number>(false)
+  const covered = useWorkspaceCovered()
   useEffect(() => {
     const onSlot = (e: Event): void => setSlot((e as CustomEvent<HTMLElement | null>).detail ?? null)
     window.addEventListener(STATUS_NOTICE_SLOT_EVENT, onSlot)
@@ -61,7 +63,9 @@ export default function Toasts() {
 
   if (toasts.length === 0) return null
 
-  if (slot) {
+  // The Explorer leaves the status bar mounted inside an inert workspace. Use the floating
+  // stack while that slot is unavailable so visible notices can still be acted on.
+  if (slot && !(covered && slot.closest('[inert]'))) {
     const latest = toasts[toasts.length - 1]
     const more = toasts.length - 1
     const displayed = panel === true ? toasts.slice().reverse() :
@@ -79,7 +83,7 @@ export default function Toasts() {
         )}
         <button style={closeStyle} onClick={() => dismiss(latest.id)} aria-label="Dismiss">×</button>
         {open && (
-          <div role="dialog" aria-label="Notices" style={noticePop}>
+          <div role="dialog" aria-label="Notices" className="tw-notice-popover" style={noticePop}>
             {displayed.map((t) => (
               <div key={t.id} style={{ ...toastStyle, ...levelStyle[t.level], boxShadow: 'none' }}>
                 <span style={glyphStyle}>{GLYPH[t.level]}</span>
@@ -97,8 +101,8 @@ export default function Toasts() {
     )
   }
 
-  return (
-    <div style={wrap} role="status" aria-live="polite">
+  return createPortal(
+    <div className="tw-toast-stack" style={wrap} role="status" aria-live="polite">
       {toasts.map((t) => (
         <div key={t.id} style={{ ...toastStyle, ...levelStyle[t.level] }}>
           <span style={glyphStyle}>{GLYPH[t.level]}</span>
@@ -115,7 +119,8 @@ export default function Toasts() {
           <button style={closeStyle} onClick={() => dismiss(t.id)} aria-label="Dismiss">×</button>
         </div>
       ))}
-    </div>
+    </div>,
+    document.getElementById('root') ?? document.body
   )
 }
 

@@ -26,7 +26,7 @@ export async function insertResearchItem<R extends OutlineSaveReply>(file: strin
     const placed = insertSlideAfterCaret({ text: current, caret: live.caret, slide: researchSlideText(item) })
     if (!placed.ok) throw new Error(placed.error)
     return placed.text
-  }) : await host.mutator.insertAtCaret(talk.outlinePath, researchInsertText(item))
+  }, { ownUndoStep: true }) : await host.mutator.insertAtCaret(talk.outlinePath, researchInsertText(item))
   if (!result.ok && !result.applied) throw new Error(result.error)
   return result.ok || result.applied
 }

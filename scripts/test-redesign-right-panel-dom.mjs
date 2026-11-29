@@ -1,7 +1,8 @@
+import { checkResearchReader, researchReaderFixture, researchReaderIpc } from './research-reader-dom-cases.mjs'
 import { checkSectionSlideText, sectionSlideTextFixture } from './section-slide-text-dom-cases.mjs'
 // Full workspace, real CodeMirror history and compiler projections, fake preload transport.
 import assert from 'node:assert/strict'
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -31,9 +32,12 @@ const outlinePreview = process.argv.includes('--outline-preview')
 const sidebarFollow = process.argv.includes('--sidebar-follow')
 const designSwitch = process.argv.includes('--design-switch')
 const galleryStats = process.argv.includes('--gallery-stats')
-const checkResearch = !galleryStats && !finalCheckPolish && !designSwitch && !crossedIcons && !videoMarkers && !polish && !slideText && !notes && !outlinePreview && !sidebarFollow
-const scratch = mkdtempSync(join(tmpdir(), 'tw-right-panel-dom-'))
-const outline = join(scratch, 'garden-outline.md')
+const researchReader = process.argv.includes('--research-reader')
+const checkResearch = !researchReader && !galleryStats && !finalCheckPolish && !designSwitch && !crossedIcons && !videoMarkers && !polish && !slideText && !notes && !outlinePreview && !sidebarFollow
+const scratch = realpathSync(mkdtempSync(join(tmpdir(), 'tw-right-panel-dom-')))
+const talkFolder = researchReader ? join(scratch, 'garden') : scratch
+const outline = join(talkFolder, 'garden-outline.md')
+if (researchReader) mkdirSync(talkFolder)
 const followTitle = number => ({
   12: '$20 a month was the opening price for a research assistant that could sort through long field reports',
   39: 'Co-Scientist in Nature, and what an automated experiment can actually establish about forest regeneration',
@@ -117,14 +121,14 @@ const source = galleryStats ? [
   '', '### Garden photographs {id=p3}',
   '', '- Soil {icon=lucide:sprout}', '- Water {icon=lucide:droplet}', '- Sun {icon=lucide:sun}',
   '', findPanel ? '![Garden beds at dawn](beds.png)' : '![The beds](beds.png)',
-  '', '## Greenhouse {id=g2}', '', '### Seedlings {id=p4} {sidebar}',
+  '', '## Greenhouse {id=g2}', '', researchReader ? '### Seedlings {id=p4}' : '### Seedlings {id=p4} {sidebar}',
   '{iconrow}', '', '- Sun', '- Water', '- Soil',
   '', '### Harvest counts {id=p5}', '', '| Bed | Seedlings |', '| --- | --- |', findPanel ? '| Garden bed | 12 |' : '| A | 12 |', '| B | 18 |',
   ...(findPanel ? ['| {icon=lucide:check!} Check crop {mark=column} | 22 |'] : []), ''
 ]).concat(outlinePreview ? Array.from({ length: 14 }, (_, index) =>
   `### Field notes ${index + 1} {id=field-${index + 1}}\n\n- Record the first observations\n`) : []).join('\n')
 writeFileSync(outline, source)
-copyFileSync(join(root, 'demo-vault/layout-sampler/assets/sample-image.png'), join(scratch, 'beds.png'))
+copyFileSync(join(root, 'demo-vault/layout-sampler/assets/sample-image.png'), join(talkFolder, 'beds.png'))
 if (findPanel) writeFileSync(join(scratch, 'garden-planner.html'), '<title>Watering schedule</title><p>Pick a day</p>')
 
 if (videoMarkers) copyFileSync(join(root, 'e2e/fixtures/video-playback-12s.webm'), join(scratch, 'watering-rota-demo.webm'))
@@ -139,6 +143,13 @@ try {
         assert.ok(source.includes(declaration))
         return { loader: 'ts', contents: source.replace(declaration, declaration +
           ' globalThis.workspaceStructureReads = (globalThis.workspaceStructureReads ?? 0) + 1;') }
+      })
+      if (findPanel) bundle.onLoad({ filter: /inTalkSearch\.ts$/ }, ({ path }) => {
+        const source = readFileSync(path, 'utf8')
+        const rebuild = 'if (revision?.text !== text) {'
+        assert.ok(source.includes(rebuild))
+        return { loader: 'ts', contents: source.replace(rebuild, rebuild +
+          ' if (text) globalThis.talkSearchRebuilds = (globalThis.talkSearchRebuilds ?? 0) + 1;') }
       })
       if (slideText) bundle.onLoad({ filter: /WorkspaceLayout\.tsx$/ }, ({ path }) => {
         const source = readFileSync(path, 'utf8')
@@ -229,6 +240,7 @@ window.tw.research = {
   list: async () => ({ ok: true, items: [], skipped: 0, limited: false }),
   cancelUsage: () => {},
 }
+${researchReader ? researchReaderIpc : ''}
 let attachedView = null
 window.editorView = () => {
   const dom = document.querySelector('.cm-editor')
@@ -242,6 +254,7 @@ window.centerFixtureCaret = () => {
 }
 function Fixture({ path, outlinePath, polish, slideText, videoMarkers, outlinePreview: showOutlinePreview, checkResearch }) {
   const outlinePreview = showOutlinePreview || __TW_FIND_PANEL_FIXTURE__
+  if (${researchReader}) window.researchFixtureOutline = outlinePath
   const [hasTalk, setHasTalk] = useState(!checkResearch)
   const [slidesSidebarHidden, setSlidesSidebarHidden] = useState(false)
   const [outlineHost, setOutlineHost] = useState(null)
@@ -261,7 +274,7 @@ function Fixture({ path, outlinePath, polish, slideText, videoMarkers, outlinePr
         management={{ ...NO_MANAGEMENT, talks: [talk], vaults: [{ id: 'fixture', root: path, open: true, name: 'Fixture', initial: 'F', service: 'Local' }] }}
         onOpen={async () => { setHasTalk(true); return true }} onDefaultVault={async () => null} onSettings={() => {}}
         actions={{ start: async () => { setHasTalk(true); return null }, chooseVault() {}, examples: async () => null, importPowerPoint() {} }} />}
-      vaultRoot={path} startView={polish || outlinePreview ? 'markdown' : undefined} leftPreviewsHost={outlineHost}
+      vaultRoot={path} startView={(polish || outlinePreview) && !${researchReader} ? 'markdown' : undefined} leftPreviewsHost={outlineHost}
       leftSidebarShown={outlinePreview && !slidesSidebarHidden} slidesPanelView={slidesPanelView}
       onToggleLeftSidebar={__TW_FIND_PANEL_FIXTURE__ ? () => setSlidesSidebarHidden(hidden => !hidden) : undefined}
       slideTabView={slideTabView} onChooseSlideTabView={setSlideTabView} /><Toasts /></div>
@@ -309,8 +322,9 @@ window.showFixtureNotice = level => notify('Fixture ' + level, level, 'fixture-t
     writeFileSync(file, videoMarkers || findPanel ? markSlidePreviewHtml(model.fullHtml) : model.fullHtml)
     return pathToFileURL(file).href
   })
+  const researchFixture = researchReader ? await researchReaderFixture(page, talkFolder, scratch) : null
   await page.goto(pathToFileURL(html).href)
-  const props = { path: scratch, outlinePath: outline, polish, slideText, videoMarkers, outlinePreview: outlinePreview || sidebarFollow || finalCheckPolish, checkResearch }
+  const props = { path: talkFolder, outlinePath: outline, polish, slideText, videoMarkers, outlinePreview: outlinePreview || sidebarFollow || finalCheckPolish || researchReader, checkResearch }
   await page.evaluate(({ props, crossedIcons }) => { window.crossedIconFixture = crossedIcons; window.mountFixture(props) }, { props, crossedIcons })
 
   if (checkResearch && !findPanel) {
@@ -345,7 +359,9 @@ window.showFixtureNotice = level => notify('Fixture ' + level, level, 'fixture-t
     console.log('Research is absent on the welcome screen and opens with a talk via the shortcut, sidebar and palette.')
   }
 
-  if (finalCheckPolish) {
+  if (researchFixture) {
+    await checkResearchReader(page, outline, researchFixture, process.env.TW_RESEARCH_SCREENSHOTS)
+  } else if (finalCheckPolish) {
     const command = detail => page.evaluate(detail => window.dispatchEvent(new CustomEvent('tw-workspace-command', { detail })), detail)
     const inspector = page.locator('.tw-inspector')
     const adjust = inspector.locator('.tw-right-adjust')
@@ -2823,6 +2839,8 @@ window.showFixtureNotice = level => notify('Fixture ' + level, level, 'fixture-t
       return window.compiledFixture === view?.state.doc.toString() &&
         window.compiledRows?.some(row => row.slide_id === 'p1')
     })
+    assert.equal(await page.evaluate(() => window.talkSearchRebuilds ?? 0), 0,
+      'the workspace compiles without indexing the outline for an empty search')
     await outlineSearch.fill('Priorities')
     try {
       await page.waitForFunction(() => {
@@ -2842,6 +2860,7 @@ window.showFixtureNotice = level => notify('Fixture ' + level, level, 'fixture-t
       })
       throw new Error('Outline setup for Find failed: ' + JSON.stringify(state), { cause: error })
     }
+    assert.ok(await page.evaluate(() => window.talkSearchRebuilds > 0), 'a quick outline query builds the shared index')
     const beforeFind = await caret()
 
     await imageSearch.press('ControlOrMeta+Alt+G')

@@ -3,6 +3,7 @@ import type { SlidePreviewSurface } from '../../../shared/slide-preview'
 
 const PREVIEW_DEBOUNCE_MS = 300
 const FOCUSED_EDIT_PAUSE_MS = 110
+const FOCUSED_IDLE_EDIT_PAUSE_MS = 60
 
 type PreviewResult = { path: string; text: string; url: string | null }
 
@@ -10,6 +11,7 @@ type PreviewResult = { path: string; text: string; url: string | null }
 export function useLiveSlidePreview(outlinePath: string, outlineContent: string, slideId: string, surface: SlidePreviewSurface = 'detail', authoring?: { headingLine: number | null; immediate?: boolean }) {
   const [deck, setDeck] = useState<PreviewResult | null>(null)
   const [focused, setFocused] = useState<(PreviewResult & { slideId: string }) | null>(null)
+  const lastFocusedEdit = useRef<{ path: string; text: string; at: number; due: number } | null>(null)
   const lastPicture = useRef<{ path: string; slideId: string; url: string } | null>(null)
   const deckForPath = deck?.path === outlinePath ? deck : null
   const currentDeck = deckForPath?.text === outlineContent ? deckForPath : null
@@ -47,6 +49,20 @@ export function useLiveSlidePreview(outlinePath: string, outlineContent: string,
 
   useEffect(() => {
     if (!outlineContent || !targetId || currentFocus) return
+    let pause = 0
+    if (!immediate) {
+      const now = performance.now()
+      let edit = lastFocusedEdit.current
+      if (edit?.path !== outlinePath || edit.text !== outlineContent) {
+        // An isolated edit can draw sooner. During a typing burst keep the longer pause,
+        // and reuse its deadline if projection updates retarget the same revision.
+        const rapid = edit?.path === outlinePath && now - edit.at < FOCUSED_EDIT_PAUSE_MS
+        edit = { path: outlinePath, text: outlineContent, at: now,
+          due: now + (rapid ? FOCUSED_EDIT_PAUSE_MS : FOCUSED_IDLE_EDIT_PAUSE_MS) }
+        lastFocusedEdit.current = edit
+      }
+      pause = Math.max(0, edit.due - now)
+    }
     let cancelled = false
     let pending = false
     const timer = setTimeout(async () => {
@@ -59,7 +75,7 @@ export function useLiveSlidePreview(outlinePath: string, outlineContent: string,
       } catch { /* keep the last drawn frame */ }
       pending = false
       if (!cancelled) setFocused({ path: outlinePath, text: outlineContent, slideId: targetId, url })
-    }, immediate ? 0 : FOCUSED_EDIT_PAUSE_MS)
+    }, pause)
     return () => {
       cancelled = true
       clearTimeout(timer)

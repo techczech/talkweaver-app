@@ -11,6 +11,7 @@ import { scratchVault } from './lib/scratch-vault.mjs'
 import { ensureFreshBuild } from './lib/ensure-fresh-build.mjs'
 import { monitorProfileWrites } from './lib/profile-writes.mjs'
 import { startTypingDelayProbe, summariseTypingDelay, TYPING_DELAY_LIMIT_MS } from './lib/typing-delay.mjs'
+import { waitForAuthoringIdle } from './lib/authoring-idle.mjs'
 import { STORE_DIR, extractIdSlides, formatVersion, versionFileName } from '../compiler/scripts/lib/13-slide-ledger.mjs'
 
 const baseline = process.argv.includes('--baseline')
@@ -416,17 +417,11 @@ try {
   }
   console.log('Grid', JSON.stringify({ deleteCaptures, moveCaptures, survivingCards: afterMove.length }))
   if (stress) {
-    await page.exposeFunction('sampleAuthoringProcesses', () => app.evaluate(() => {
+    const sample = () => app.evaluate(() => {
       const { count, before, peak } = globalThis.authoringProcesses
       return { now: count(), before, peak }
-    }))
-    if (!baseline) {
-      await page.waitForFunction(async () => {
-        const { now, before } = await window.sampleAuthoringProcesses()
-        return now.windows === 0 && now.renderers <= before.renderers && now.compilers <= before.compilers
-      }, undefined, { polling: 500, timeout: 90_000 })
-    }
-    const processes = await page.evaluate(() => window.sampleAuthoringProcesses())
+    })
+    const processes = baseline ? await sample() : await waitForAuthoringIdle(sample)
     await app.evaluate(() => clearInterval(globalThis.authoringProcesses.monitor))
     console.log('50 layout tries and 30 seconds of typing', JSON.stringify({ ...processes, trialRss }))
     const writes = await finishWrites()

@@ -1,13 +1,16 @@
+import { prepareSource } from '../compiler/scripts/lib/08-source-adapters.mjs'
+import { canonicalResearchUses, researchUsageKey, researchUsesByFile } from '../src/shared/research-usage.ts'
 import assert from 'node:assert/strict'
 import { renderInline } from '../compiler/scripts/lib/00-inline-render.mjs'
 import { renderScriptInline } from '../compiler/scripts/lib/slide-script-render.mjs'
-import { mkdtempSync, mkdirSync, writeFileSync, symlinkSync, rmSync, chmodSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, writeFileSync, symlinkSync, rmSync, chmodSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { realpathSync } from 'node:fs'
 import { insertSlideAfterCaret } from '../src/shared/old-slide.ts'
 import { join } from 'node:path'
 import * as reader from '../src/main/research-reader.ts'
-import { researchSourceLabel, researchInsertText, researchSlideText } from '../src/shared/research.ts'
+import { researchPartSlide, researchParts, researchSelectionTable } from '../src/shared/research-parts.ts'
+import { researchSourceLabel, researchInsertText, researchSlideNotes, researchSlideText } from '../src/shared/research.ts'
 import { RESEARCH_INSERT_VERB, RESEARCH_MAKE_SLIDE_VERB, AGENT_VERBS, researchReadHandler } from '../src/main/agent-verbs.ts'
 const root = mkdtempSync(join(tmpdir(), 'tw-reader-'))
 const vault = join(root, 'vault'), talk = join(vault, 'talk'), other = join(vault, 'other'), bin = join(root, 'bin')
@@ -45,22 +48,44 @@ try {
   assert.equal((await reader.listResearch({ talkDir: linkTalk }, deps)).ok, false)
   const emptyDeps = { ...deps, env: { ...deps.env, EMPTY: '1' } }
   const emptyUses = await reader.whereUsedResearch({ talkDir: talk, file }, emptyDeps)
-  assert.deepEqual(emptyUses, { ok: true, uses: [], skipped: 0 }, 'exit 1 JSON means Not used yet')
+  assert.equal(emptyUses.uses.length, 1, 'usage reads the open talk outline even when Scout has no results')
   const emptySearch = await reader.searchResearch({ talkDir: talk, query: 'absent', scope: 'talk' }, emptyDeps)
   assert.equal(emptySearch.ok, true)
   assert.deepEqual(emptySearch.items, [], 'exit 1 JSON means no results')
   assert.doesNotMatch(researchInsertText({ ...item, body: '# Heading\n## Nested\n### Slide' }), /^#{1,6} /m)
   const adoption = join(talk, 'research/adoption-table.md'), otherAdoption = join(other, 'research/adoption-table.md')
   writeFileSync(adoption, stub('Adoption')); writeFileSync(otherAdoption, stub('Other adoption'))
-  writeFileSync(join(talk, 'adoption-outline.md'), '# Talk\n\n## First\n\n[Research: Counts \\[all\\]](research/adoption-table.md)\n[Wrong](../other/research/adoption-table.md)\nadoption-table.md\n[Encoded](research/adoption%2Dtable.md)\n')
-  writeFileSync(join(other, 'adoption-outline.md'), '# Talk\n\n## Other\n\n[Research](research/adoption-table.md)\n')
-  const hits = [5,6,7,8].map(line => ({file:join(talk,'adoption-outline.md'),line})).concat({file:join(other,'adoption-outline.md'),line:5})
-  const same = await reader.whereUsedResearch({ talkDir: talk, file: adoption }, { ...deps, env: { ...deps.env, SAME: JSON.stringify(hits) } })
-  assert.equal(same.ok, true); assert.equal(same.uses.length, 1, 'only exact links in this talk count, deduplicated per slide')
-  const bracketOnly = await reader.whereUsedResearch({ talkDir: talk, file: adoption }, { ...deps, env: { ...deps.env, SAME: JSON.stringify([{file:join(talk,'adoption-outline.md'),line:5}]) } })
-  assert.equal(bracketOnly.uses.length, 1, 'escaped brackets in the link title still identify the research use')
-  const falseHits = await reader.whereUsedResearch({ talkDir: talk, file: adoption }, { ...deps, env: { ...deps.env, SAME: JSON.stringify(hits.filter(h => h.line !== 5 && h.line !== 8)) } })
-  assert.deepEqual(falseHits.uses, [], 'same basename, prose and other talks are not uses')
+  const currentOutline = join(talk, 'talk-outline.md')
+  const beforeUses = '# Talk\n\n## One\n\n[Research](research/item.md)\n'
+  writeFileSync(join(other, 'other-outline.md'), '# Talk\n\n## Elsewhere\n\n[Research](../talk/research/adoption-table.md)\n')
+  writeFileSync(currentOutline, beforeUses + `\n## Second\n\n[Research: Counts \\[all\\]](research/adoption-table.md)\n:::notes\n[Encoded](research/adoption%2Dtable.md)\n:::\n`)
+  const noScout = { ...deps, env: { PATH: '' } }
+  const same = await reader.whereUsedResearch({ talkDir: talk, file: adoption }, noScout)
+  assert.equal(same.ok, true)
+  assert.equal(same.uses.length, 1, 'exact links, including notes, deduplicated per slide without Scout')
+  assert.equal(same.uses[0].slideTitle, 'Second')
+  const itemAlias = join(talk, 'alias.md')
+  symlinkSync(adoption, itemAlias)
+  const throughAlias = beforeUses + '\n## Second\n\n[Alias](alias.md)\n[Direct](research/adoption-table.md)\n'
+  writeFileSync(currentOutline, throughAlias)
+  const aliasUses = await reader.whereUsedResearch({ talkDir: talk, file: adoption }, noScout)
+  assert.deepEqual(aliasUses.uses.map(use => use.slideTitle), ['Second'], 'the alias and ordinary link count as one use')
+  const resolver = reader.researchUsagePathResolver(currentOutline, [vault])
+  assert.equal(resolver('research/escape.md'), null, 'a backlink escaping the vault is ignored')
+  const alternateCase = resolver('RESEARCH/ADOPTION-TABLE.MD')
+  if (alternateCase) assert.equal(alternateCase, resolver('alias.md'), 'alternate casing on a case-insensitive volume resolves to the same file')
+  assert.equal(researchUsageKey('/Talk/Research/Item.md', true), researchUsageKey('/talk/research/item.md', true))
+  assert.notEqual(researchUsageKey('/Talk/Research/Item.md', false), researchUsageKey('/talk/research/item.md', false))
+  const raw = researchUsesByFile(throughAlias, currentOutline, [], path => path)
+  const canonical = canonicalResearchUses(raw, [...raw.keys()].flatMap(path => {
+    const file = resolver(path)
+    return file ? [[path, file]] : []
+  }), false)
+  assert.equal(canonical.get(realpathSync.native(adoption)).length, 1, 'the live buffer combines aliases as well')
+  writeFileSync(currentOutline, beforeUses + '\n[Wrong](../other/research/adoption-table.md)\nadoption-table.md\n\n```md\n[Example](research/adoption-table.md)\n```\n')
+  const ignored = await reader.whereUsedResearch({ talkDir: talk, file: adoption }, noScout)
+  assert.deepEqual(ignored.uses, [], 'same basename, prose, code and other talks are not uses')
+  writeFileSync(currentOutline, beforeUses)
   rmSync(adoption); rmSync(otherAdoption)
   const alias = join(vault, 'talk-alias'); symlinkSync(talk, alias)
   assert.equal((await reader.listResearch({ talkDir: alias, file }, deps)).items[0].inCurrentTalk, true, 'main compares canonical talk identity')
@@ -74,10 +99,6 @@ try {
   assert.equal(researchSourceLabel('scout:reading-highlights:readings/hebb.md:12'), 'reading highlights · hebb.md · line 12')
   assert.equal(researchSourceLabel('file:/private/source/report.pdf'), 'report.pdf')
   assert.equal(researchSourceLabel('https://example.org/report'), 'https://example.org/report')
-  const aborted = new AbortController()
-  const pending = reader.whereUsedResearch({talkDir:talk,file}, {...deps,signal:aborted.signal,env:{...deps.env,WAIT:'1'}})
-  setTimeout(() => aborted.abort(), 80)
-  const start = Date.now(); assert.equal((await pending).ok, false); assert.ok(Date.now()-start < 2000, 'abort kills Scout before its five-second wait')
   const searchAbort = new AbortController()
   const searching = reader.searchResearch({talkDir:talk,query:'wait',scope:'research'}, {...deps,signal:searchAbort.signal,env:{...deps.env,WAIT:'1'}})
   setTimeout(() => searchAbort.abort(), 80)
@@ -141,6 +162,12 @@ try {
   assert.match(researchSlideText(item), /^## Counts\n/)
   assert.match(text, /\[Embed: research\/widget.html\]/)
   assert.match(researchInsertText({ ...item, body: '![Chart](chart.png)', artefacts: [] }), /!\[Chart\]\(research\/chart.png\)/)
+  assert.deepEqual(
+    researchParts({ ...item, body: 'Before ![Chart](chart.png) after.', artefacts: [], sources: [] })
+      .map(part => [part.kind, part.text]),
+    [['text', 'Before'], ['picture', 'Chart'], ['text', 'after.']],
+    'an inline picture stays between the prose that surrounds it'
+  )
   const before = '# Talk\n\n## First\n\nWriting here\n\n## Last\n\nKeep this text\n'
   for (const body of ['| A | B |\n| --- | --- |\n| 1 | 2 |', '> A quotation\n> — Source', '```chart=bar\n- One: 10\n- Two: 20\n```', '[Embed: widget.html]']) {
     const placed = insertSlideAfterCaret({ text: before, caret: before.indexOf('Writing'), slide: researchSlideText({ ...item, body }) })
@@ -149,6 +176,26 @@ try {
     assert.ok(placed.text.indexOf('## Counts') < placed.text.indexOf('## Last'))
     assert.match(placed.text, /Keep this text/)
   }
+  const encodePart = part => researchPartSlide({ ...item, sources: [':::', '# Heading source', ':::notes', '<!-- note'] }, part, item.project)
+  const compilePart = async part => {
+    const testOutline = '# Notes fixture\n\n' + encodePart(part)
+    const deck = await prepareSource(currentOutline, testOutline, 'Notes fixture', statSync(currentOutline))
+    return deck.slides.find(slide => slide.title === item.title)
+  }
+  for (const marker of [':::notes', '???', '# Heading']) {
+    const slide = await compilePart({ kind: 'text', text: marker })
+    assert.equal(slide.blocks[0].text.replaceAll('\u200b', ''), marker)
+    assert.doesNotMatch(slide.blocks[0].text, /Research:|Heading source/)
+  }
+  const safeNotes = encodePart({ kind: 'text', text: 'A single paragraph' }).split(':::notes\n').at(-1)
+  assert.match(safeNotes, /^Source: Heading source\nSource: notes\nSource: &lt;!-- note\n\[Research: Counts\]\(research\/item\.md\)\n:::$/)
+  assert.doesNotMatch(researchSlideNotes({ ...item, archive: true, file: join(root, 'secret.md') }, talk), /secret|Research:/)
+  const code = 'line one\n  line two\n```\n:::notes'
+  const codeSlide = await compilePart({ kind: 'text', format: 'code', text: code })
+  assert.equal(codeSlide.blocks.find(block => block.type === 'code')?.text, code, 'code keeps indentation, newlines and inner fence marks')
+  const table = await compilePart(researchSelectionTable(['Measure | unit', 'Value'], [['A | B', '12']]))
+  assert.deepEqual(table.blocks[0].header, ['Measure | unit', 'Value'])
+  assert.deepEqual(table.blocks[0].rows, [['A | B', '12']], 'pipes in selected cells never form extra columns')
   for (const id of ['research.list', 'research.whereUsed', 'research.search']) assert.ok(AGENT_VERBS.find(v => v.id === id), `${id} registered`)
   const viaIpc = await researchReadHandler('research.list', { talkDir: talk }, { ...deps, vaultRootFor: () => vault })
   assert.deepEqual(viaIpc, listed)

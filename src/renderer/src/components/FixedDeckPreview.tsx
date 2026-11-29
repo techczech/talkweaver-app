@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, useState, type RefObject } from 'react'
 import { windowPictureSlots } from '../../../shared/variant-picture-queue'
-import { FIXED_DECK_HEIGHT, FIXED_DECK_SANDBOX, FIXED_DECK_WIDTH, fixedDeckScale } from './fixedDeckPreviewModel'
+import { FIXED_DECK_HEIGHT, FIXED_DECK_SANDBOX, FIXED_DECK_WIDTH, fixedDeckScale, previewDocumentOf as documentOf } from './fixedDeckPreviewModel'
+import { usePreviewNavigationRecovery } from './usePreviewNavigationRecovery'
 
 import RevealPreviewBadge from './RevealPreviewBadge'
 
@@ -33,9 +34,13 @@ export default function FixedDeckPreview({ src, keepFrame = false, trying, apply
   const loadingFrame = useRef<HTMLIFrameElement>(null)
   const frame = iframeRef ?? localFrame
   const [retained, setRetained] = useState(src)
-  const documentOf = (url?: string): string | undefined => url?.split('#')[0]
   const shown = !keepFrame || !src || !retained || documentOf(src) === documentOf(retained) ? src : retained
   const incoming = shown === src ? undefined : src
+  const { recoveries, status: navigationStatus, acknowledge, sourceFor, retry } = usePreviewNavigationRecovery(
+    prioritisePreview && keepFrame ? shown : undefined,
+    prioritisePreview && keepFrame ? incoming ?? shown : undefined
+  )
+  const navigationFailed = navigationStatus === 'failed'
   useLayoutEffect(() => {
     if (!prioritisePreview || !shown || !(compiling || incoming)) return
     // Variants share the authoring worker and can also compete with the replacement frame's paint.
@@ -67,11 +72,15 @@ export default function FixedDeckPreview({ src, keepFrame = false, trying, apply
       const data = event.data
       const staging = incoming && event.source === loadingFrame.current?.contentWindow
       const source = staging ? incoming : event.source === frame.current?.contentWindow ? shown : undefined
-      if (!source || typeof data?.url !== 'string' || typeof data.slideId !== 'string') return
+      if (!source || typeof data?.url !== 'string') return
       const expected = new URL(source, location.href)
-      if (
-          data.url.split('#')[0] !== expected.href.split('#')[0] ||
-          (expected.hash && expected.hash !== '#' + encodeURIComponent(data.slideId))) return
+      const document = data.url.split('#')[0]
+      if (document !== expected.href.split('#')[0]) return
+      if (data.type === 'tw-preview-committed') {
+        acknowledge(document)
+        return
+      }
+      if (typeof data.slideId !== 'string' || (expected.hash && expected.hash !== '#' + encodeURIComponent(data.slideId))) return
       if (data.type === 'tw-preview-ready' && staging && desired.current === source) {
         setRetained(source)
         return
@@ -94,7 +103,7 @@ export default function FixedDeckPreview({ src, keepFrame = false, trying, apply
     }
     window.addEventListener('message', receive)
     return () => window.removeEventListener('message', receive)
-  }, [frame, shown, incoming, onRevealStep])
+  }, [frame, shown, incoming, onRevealStep, acknowledge])
 
   const inert = readOnly && (shown === undefined || playableSrc !== shown)
 
@@ -133,15 +142,17 @@ export default function FixedDeckPreview({ src, keepFrame = false, trying, apply
     >
       <div
         className="tw-fixed-deck-preview__canvas"
+        aria-hidden={navigationFailed || undefined}
         style={{ width: FIXED_DECK_WIDTH, height: FIXED_DECK_HEIGHT }}
       >
         {(incoming ? [shown, incoming] : [shown]).map(url => {
           const staging = url === incoming && incoming !== undefined
+          const document = documentOf(url)
           return <iframe
-            key={keepFrame ? documentOf(url) ?? '' : 'frame'}
+            key={keepFrame ? JSON.stringify([document, document ? recoveries.get(document)?.attempt ?? 0 : 0]) : 'frame'}
             ref={staging ? loadingFrame : frame}
             title={staging ? undefined : title}
-            src={url}
+            src={sourceFor(url)}
             aria-hidden={staging || undefined}
             onLoad={event => {
               if (!staging) { enableVideo(); onFrameLoad?.(); return }
@@ -164,8 +175,14 @@ export default function FixedDeckPreview({ src, keepFrame = false, trying, apply
           />
         })}
       </div>
-      {picture && <img className="tw-try-picture" src={picture} alt="" />}
-      {reveal && reveal.src === shown && <RevealPreviewBadge count={onOpenReveal ? reveal.revealCount : undefined} onOpen={onOpenReveal} />}
+      {(navigationStatus === 'retrying' || navigationStatus === 'loading') &&
+        <div className="tw-right-bar tw-try-chip" role="status">Loading slide preview…</div>}
+      {navigationFailed && <div className="tw-fixed-deck-preview__error" role="status">
+        <span>This slide couldn’t be previewed.</span>
+        <button className="tw-btn tw-btn--secondary" type="button" onClick={retry}>Try again</button>
+      </div>}
+      {!navigationFailed && picture && <img className="tw-try-picture" src={picture} alt="" />}
+      {!navigationFailed && reveal && reveal.src === shown && <RevealPreviewBadge count={onOpenReveal ? reveal.revealCount : undefined} onOpen={onOpenReveal} />}
     </div>
   )
 }

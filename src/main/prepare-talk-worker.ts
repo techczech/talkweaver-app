@@ -41,6 +41,10 @@ import { createSingleFlight } from './single-flight.ts'
 import { withoutPresenterSlides } from './pathways.ts'
 import { compiledOutputFingerprint } from './compiled-slides-match.ts'
 
+// Keep a small, visible slide out of the compression round trip. Main's
+// focused-preview store charges these strings at their UTF-16 size.
+const MAX_RAW_FOCUSED_HTML_LENGTH = 3 * 1024 * 1024
+
 export type MarkPreviewRequest = { outlinePath: string; content: string; fullHtml: string }
 type MarkPreviewJob = MarkPreviewRequest & { kind: 'mark-preview'; id: number }
 type ArtworkAnswer = { kind: 'artwork-answer'; id: number; image: string | null }
@@ -169,9 +173,10 @@ async function prepare(job: PrepareTalkJob, signal?: AbortSignal): Promise<Compi
     const remote = hasRemoteEmbedFrames(model.fullHtml)
     const fullHtml = remote ? model.fullHtml : markSlidePreviewHtml(model.fullHtml, { localPages: true })
     const previewKey = remote ? undefined : createHash('sha256').update(fullHtml).digest('hex').slice(0, 24)
-    // Static Design examples reuse the capture document's DOM. Other focused documents
-    // can use the same compressed transport as the full editor deck.
-    const editorDeck = previewKey && !job.authoringSlide.illustration
+    // Thumbnail trials and larger visible slides still use compressed transport.
+    // Static Design examples reuse the capture document's DOM directly.
+    const compress = job.authoringSlide.thumbnail || fullHtml.length > MAX_RAW_FOCUSED_HTML_LENGTH
+    const editorDeck = previewKey && compress && !job.authoringSlide.illustration
       ? { gzip: gzipSync(fullHtml, { level: 1 }), key: previewKey } : undefined
     return {
       id: job.id, ok: true, model: { ...(editorDeck ? {} : { fullHtml }), slideId: model.slideId },

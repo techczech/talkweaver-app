@@ -371,6 +371,15 @@ await test('wiring: default and explicitly isolated windows each retain their re
     if (path.endsWith('update-installer.ts')) continue // electron-updater's own partition, checked below
     if (path.endsWith('update-hosts.ts')) continue // the listener for electron-updater's partition, checked below
     if (path.endsWith('live-page-host.ts')) continue // the live page's own session, checked below
+    if (path.endsWith('/research-web-picture.ts')) {
+      assert.deepEqual([...code.matchAll(/\bfromPartition\(([^)]*)\)/g)].map(m => m[1]), ["'tw-research-picture', { cache: false }"])
+      assert.match(code, /const isolated = session\.fromPartition[^\n]+\n\s*hardenLivePageSession\(isolated as unknown as LivePageSession, \{ allowance: new Set\(\), userAgent: isolated\.getUserAgent\(\) \}\)\n\s*return isolated/, 'the only picture session starts with the local-address filter and no loopback allowances')
+      assert.doesNotMatch(code, /\b(?:BrowserWindow|BrowserView|WebContentsView|loadURL|defaultSession|net\.request)\b/, 'the picture session only fetches image bytes')
+      assert.deepEqual([...code.matchAll(/\b(\w+)\.fetch\(/g)].map(m => m[1]), ['isolated'])
+      assert.match(code, /const isolated = previewSession \?\?= createPictureSession\(\)[\s\S]*release = await containCaptureSession\(isolated\)\n\s*const response = await isolated\.fetch\(url, \{ credentials: 'omit',/, 'the hardened session adds the capture proxy before its credential-free fetch')
+      assert.match(code, /const url = parseLivePageUrl\(raw\)\n\s*if \(!url\) return Promise\.resolve\(null\)\n\s*const key = url\.href[\s\S]*const job = enqueue\(key\)/, 'only validated public URL candidates reach the queue')
+      continue
+    }
     if (['offline-page-capture.ts', 'embed-preview-artwork.ts', 'thumbnails.ts'].some(name => path.endsWith('/' + name)) && /\bfromPartition\(/.test(code)) {
       assert.match(text, /hardenLivePageSession\(isolated/, `${path}: deny permissions and filter remote requests`)
       assert.match(text, /livePageWebPreferences\(isolated, false\)/, `${path}: no preload/Node, sandbox and context isolation`)

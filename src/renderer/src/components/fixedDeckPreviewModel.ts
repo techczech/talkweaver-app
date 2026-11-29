@@ -1,6 +1,10 @@
 export const FIXED_DECK_WIDTH = 1280
 export const FIXED_DECK_HEIGHT = 720
 
+export function previewDocumentOf(url?: string): string | undefined {
+  return url?.split('#')[0]
+}
+
 /** Sandbox of the Slide Focus and Inspector deck frame. No allow-top-navigation (the editor window
  *  holds window.tw), no allow-modals, no allow-downloads. allow-same-origin is safe because the
  *  frame's twpresent: origin is never the editor's; without it the deck's storage throws and

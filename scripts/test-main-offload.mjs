@@ -24,6 +24,21 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { summariseTypingDelay } from '../e2e/lib/typing-delay.mjs'
+import { waitForAuthoringIdle } from '../e2e/lib/authoring-idle.mjs'
+
+{
+  let clock = 0
+  const before = { windows: 0, renderers: 3, compilers: 2, rss: 100 }
+  const stable = { ...before, rss: 200 }
+  const observed = [stable, stable, { ...stable, windows: 1 }, stable, stable, stable, stable, { ...stable, windows: 1 }]
+  let reads = 0
+  const result = await waitForAuthoringIdle(() => ({ now: observed[reads++], before, peak: { ...before, rss: 400 } }), {
+    now: () => clock, pause: async ms => { clock += ms }, intervalMs: 100, quietMs: 300, timeoutMs: 1000
+  })
+  assert.equal(result.now, stable, 'use the final idle sample without sampling again')
+  assert.equal(reads, 7, 'a restarted helper resets the quiet interval')
+  console.log('PASS authoring RSS sampling waits for a continuous quiet interval')
+}
 
 {
   const { htmlResponse } = await import('../src/main/html-response.ts')
@@ -124,6 +139,15 @@ try {
     assert.equal(createHash('sha256').update(markedEditor).digest('hex'), live.previewKey)
     assert.deepEqual(Buffer.from(await htmlResponse(live.editorDeck).arrayBuffer()), markedEditor, 'both protocol consumers receive the original marked HTML')
     assert.equal(live.previewReady, undefined, 'editor compiles create no file')
+
+    const focused = await compile({
+      compilerDir, outlinePath, slug: 'talk',
+      options: { allowedAssetRoots: [vault] }, text: outline('Focused authoring'),
+      authoringSlide: { slideId: 'focused-authoring' }
+    })
+    assert.equal(!!focused.editorDeck, false, 'a bounded visible slide avoids the compression round trip')
+    assert.match(focused.model.fullHtml, /data-tw-paint-ready/)
+    assert.equal(createHash('sha256').update(focused.model.fullHtml).digest('hex').slice(0, 24), focused.previewKey)
 
     const contextualText = ['---', 'outline_version: 2', '---', '', '### A', '{id=a}', '', 'Other slide.', '',
       '### B', '{reveal}{id=b}', '', '- First point', '- Second point'].join('\n')

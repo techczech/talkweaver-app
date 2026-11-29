@@ -115,7 +115,7 @@ export function ScratchpadCard({ item, terms, ticked, selected, groupTag, onSele
         <div className="sp-card-title"><Highlight text={item.title} terms={terms} /></div>
         {item.fileKind === 'sketch' ? <div className="sp-card-context">{item.sketchUses?.some(use => use.ids.length) ? 'Broken into slides' : 'Not broken into slides yet'}</div>
           : item.kind === 'proposed' ? <div className="sp-card-context">From {item.sourceSketchTitle ? `“${item.sourceSketchTitle}”` : item.slide?.sketchFile}</div>
-          : item.kind === 'slide' ? <div className="sp-card-context">From “{item.slide?.talkTitle}”</div>
+          : item.kind === 'slide' ? <div className="sp-card-context">{item.batch.source === 'research' ? 'From research' : `From “${item.slide?.talkTitle}”`}</div>
           : item.file && <div className="sp-card-file"><Highlight text={item.file} terms={terms} /></div>}
         {groupTag && active && <div className="sp-grouptag">{groupTag.name}</div>}
         {insertedNote && <div className="sp-inserted">{insertedNote}</div>}

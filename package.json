@@ -1,6 +1,6 @@
 {
   "name": "talk-weaver",
-  "version": "0.50.1-alpha.1",
+  "version": "0.50.1-alpha.2",
   "description": "Desktop authoring app for the presentation ecosystem",
   "main": "./out/main/index.js",
   "engines": {
@@ -602,6 +602,7 @@
     "test:vault-resilience": "node scripts/test-vault-index-resilience.mjs",
     "test:mode-selector-parity": "node scripts/test-mode-selector-parity.mjs",
     "test:reveal-preview-dom": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/test-reveal-preview-dom.mjs",
+    "test:preview-navigation:dom": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/test-preview-navigation-dom.mjs",
     "test:reveal-cross-runtime": "node scripts/test-reveal-cross-runtime.mjs",
     "test:slide-canvas": "node scripts/test-slide-canvas-regression.mjs",
     "test:phone-detail-sync": "node scripts/test-phone-detail-sync.mjs",
@@ -833,6 +834,8 @@
     "test:remote-page-present:e2e": "node e2e/diagnose-remote-page-present.mjs",
     "test:remote-page-framing:e2e": "node e2e/check-remote-page-framing.mjs",
     "test:authoring-fixes:dom": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/test-authoring-fixes-dom.mjs",
+    "test:research-reader:e2e": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON e2e/diagnose-research-reader.mjs",
+    "test:research-reader:dom": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/test-redesign-right-panel-dom.mjs --research-reader",
     "test:research-panel:dom": "node scripts/test-research-panel-dom.mjs",
     "test:share-display-regressions:dom": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/test-share-display-regressions-dom.mjs",
     "test:slide-set-aside": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/test-slide-set-aside.mjs",
@@ -894,6 +897,7 @@
     "test:talk-tab-live-save-dom": "node scripts/test-talk-tab-live-save-dom.mjs",
     "test:workspace-pathways-dom": "node scripts/test-workspace-pathways-dom.mjs",
     "test:start-screen:dom": "node scripts/test-start-screen-dom.mjs",
+    "test:update-notice-click:dom": "node scripts/test-update-notice-click-dom.mjs",
     "test:pathways-docked-dom": "node scripts/test-pathways-docked-dom.mjs",
     "test:pathways:e2e": "node e2e/diagnose-pathways.mjs",
     "test:image-edit": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/test-image-edit.mjs",

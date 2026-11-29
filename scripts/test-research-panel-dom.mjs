@@ -30,8 +30,10 @@ function Outline(){const ref=React.useRef(null);React.useEffect(()=>{editor=new 
 const item={inCurrentTalk:true,file:'/vault/talk/research/counts.md',project:'/vault/talk',projectTitle:'Current talk',title:'Teachers’ weekly AI use',kind:'table',created:'2026-10-20',by:'agent',prompt:'How often?',sources:['url:https://example.org/report','scout:highlights:readings/hebb.md:12','file:/private/report.pdf'],body:'| Phase | Weekly |\\n| --- | --- |\\n| Primary | 28% |\\n\\n<script>window.hacked=true</script>',preview:'Weekly use',artefacts:[{file:'/vault/talk/research/widget.html',name:'widget.html',type:'html',data:'<script>parent.hacked=true</script><p>Preview</p>'}]};
 Object.defineProperty(navigator,'clipboard',{value:{writeText:async text=>{window.copied=text}},configurable:true});
 const second={...item,file:'/vault/talk/research/voice.md',title:'Student voice',kind:'evidence',body:'> Students use it to check their work.',artefacts:[]};
-window.calls=[];window.usageCalls=[];window.inflight=new Map();window.maxUsage=0;window.cancelled=0; window.empty=false; window.tw={research:{destinations:async()=>[{path:'/vault/other',title:'Other talk'}],write:async(op,input)=>{window.calls.push(input.preview?'preview:'+op:'write:'+op);return {ok:true,file:'/vault/talk/research/copied.md',confirmation:'confirmed',uncheckedOutlines:['/vault/other/linked-outline.md'],uses:[{file:'/vault/talk/talk-outline.md',slideLine:3,slideNumber:1,slideTitle:'First'},{file:'/vault/other/other-outline.md',slideLine:8,slideNumber:2,slideTitle:'Second'}]}},cancelUsage:id=>{if(id.startsWith('search-'))window.searchCancelled=(window.searchCancelled||0)+1;const done=window.inflight.get(id);if(done){window.cancelled++;done()}},revealSource:async file=>{window.calls.push(file);return {ok:true}},list:async input=>input.file==='/vault/other/research/item.md'?{ok:true,items:[{...item,file:input.file,project:'/vault/other',projectTitle:'Other talk',title:'Other project',inCurrentTalk:true}],skipped:0,limited:false}:input.file&&!input.file.startsWith('/vault/talk/research/')?{ok:false,error:{message:'Outside active talk'}}:({ok:true,items:window.empty?[]:input.file?[input.file===second.file?second:{...item,body:window.freshBody||item.body}]:window.many?Array.from({length:50},(_,i)=>({...item,file:'/vault/talk/research/row-'+i+'.md',title:'Item '+i})):[item,second],skipped:0,limited:false}),search:async input=>{window.calls.push(input.scope);return {ok:true,items:window.empty?[]:input.scope==='talk'?[item,second]:[{...item,inCurrentTalk:false,file:'/vault/other/research/item.md',project:'/vault/other',projectTitle:'Other talk',title:'Other project'}],skipped:0,limited:false}},whereUsed:async input=>new Promise(resolve=>{window.usageCalls.push(input.file);const done=()=>{clearTimeout(timer);window.inflight.delete(input.requestId);resolve({ok:true,uses:window.noUses?[]:[{file:'/vault/talk/talk-outline.md',line:5,slideLine:3,slideNumber:7,slideTitle:'Who is using it',text:'reference'}],skipped:0})};const timer=setTimeout(done,window.slowUsage?2000:40);window.inflight.set(input.requestId,done);window.maxUsage=Math.max(window.maxUsage,window.inflight.size)})},shell:{openExternal:async url=>window.calls.push(url),showInFolder:async path=>window.calls.push(path)}};
-function App(){const [picker,P]=React.useState(false),[panel,S]=React.useState(true),[refresh,R]=React.useState(0);const actions=React.useRef({});window.refresh=()=>R(x=>x+1);return <><Outline/><button onClick={()=>P(true)}>Picker</button><ResearchPanel talkDir='/vault/talk' panelOpen={panel} pickerOpen={picker} refresh={refresh} registerActions={a=>actions.current=a} onCommand={id=>actions.current[id]?.()} onClosePanel={()=>S(false)} onClosePicker={()=>P(false)} onOpenPanel={()=>{S(true);P(false)}} onCapture={()=>window.calls.push('capture')} onRevealFolder={()=>window.calls.push('folder')} onInsert={insert} onJump={use=>window.calls.push(use.slideTitle)}/></>};createRoot(document.getElementById('root')).render(<App/>);`, sourcefile: 'research-dom.tsx', loader: 'tsx', resolveDir: root }, bundle: true, platform: 'browser', format: 'iife', jsx: 'automatic', outfile: join(scratch, 'test.js'), logLevel: 'silent' })
+window.calls=[]; window.empty=false; window.tw={research:{destinations:async()=>[{path:'/vault/other',title:'Other talk'}],write:async(op,input)=>{window.calls.push(input.preview?'preview:'+op:'write:'+op);return {ok:true,file:'/vault/talk/research/copied.md',confirmation:'confirmed',uncheckedOutlines:['/vault/other/linked-outline.md'],uses:[{file:'/vault/talk/talk-outline.md',slideLine:3,slideNumber:1,slideTitle:'First'},{file:'/vault/other/other-outline.md',slideLine:8,slideNumber:2,slideTitle:'Second'}]}},cancelUsage:id=>{if(id.startsWith('search-'))window.searchCancelled=(window.searchCancelled||0)+1},revealSource:async file=>{window.calls.push(file);return {ok:true}},list:async input=>input.file==='/vault/other/research/item.md'?{ok:true,items:[{...item,file:input.file,project:'/vault/other',projectTitle:'Other talk',title:'Other project',inCurrentTalk:true}],skipped:0,limited:false}:input.file&&!input.file.startsWith('/vault/talk/research/')?{ok:false,error:{message:'Outside active talk'}}:({ok:true,items:window.empty?[]:input.file?[input.file===second.file?second:{...item,body:window.freshBody||item.body}]:window.many?Array.from({length:50},(_,i)=>({...item,file:'/vault/talk/research/row-'+i+'.md',title:'Item '+i})):[item,second],skipped:0,limited:false}),search:async input=>{window.calls.push(input.scope);return {ok:true,items:window.empty?[]:input.scope==='talk'?[item,second]:[{...item,inCurrentTalk:false,file:'/vault/other/research/item.md',project:'/vault/other',projectTitle:'Other talk',title:'Other project'}],skipped:0,limited:false}}},shell:{openExternal:async url=>window.calls.push(url),showInFolder:async path=>window.calls.push(path)}};
+function App(){const [picker,P]=React.useState(false),[panel,S]=React.useState(true),[refresh,R]=React.useState(0);const actions=React.useRef({});window.refresh=()=>R(x=>x+1);return <><Outline/><button onClick={()=>P(true)}>Picker</button><ResearchPanel talkDir='/vault/talk' panelOpen={panel} pickerOpen={picker} refresh={refresh} registerActions={a=>actions.current=a} onCommand={id=>actions.current[id]?.()} onClosePanel={()=>S(false)} onClosePicker={()=>P(false)} onOpenPanel={()=>{S(true);P(false)}} onCapture={()=>window.calls.push('capture')} onRevealFolder={()=>window.calls.push('folder')} onInsert={insert} onJump={use=>window.calls.push(use.slideTitle)}
+  uses={new Map(window.noUses ? [] : [[item.file,[{file:path,line:5,slideLine:3,slideNumber:7,slideTitle:'Who is using it',text:'reference'}]]])}
+  onRead={entry=>{window.opened=entry.title}} onHydrate={()=>{}} /></>};createRoot(document.getElementById('root')).render(<App/>);`, sourcefile: 'research-dom.tsx', loader: 'tsx', resolveDir: root }, bundle: true, platform: 'browser', format: 'iife', jsx: 'automatic', outfile: join(scratch, 'test.js'), logLevel: 'silent' })
   writeFileSync(join(scratch, 'test.html'), '<!doctype html><meta charset="utf-8"><style>:root{--panel:#fffdf8;--paper:#f7f3ea;--line:#d9d0c1;--ink:#17202a;--muted:#5d6875;--faint:#8a9099;--oxford:#0b3a6b;--green:#166534;--amber:#92600a;--hover:#ede8dc;--font-ui:system-ui;--font-serif:Georgia;--font-mono:monospace}body{margin:0;background:var(--paper)}#root{height:100vh;display:flex;align-items:stretch}.outline-fixture{flex:1;padding:25px}.research-panel{height:100vh}</style><link rel="stylesheet" href="test.css"><div id="root"></div><script src="test.js"></script>')
   browser = await chromium.launch({ headless: true })
   const page = await browser.newPage({ viewport: { width: 1200, height: 850 } })
@@ -44,12 +46,7 @@ function App(){const [picker,P]=React.useState(false),[panel,S]=React.useState(t
   assert.match(await page.locator('.research-sources').innerText(), /hebb.md.*line 12/)
   assert.equal(await page.evaluate(() => window.hacked), undefined)
   assert.equal(await page.locator('.research-detail iframe').getAttribute('sandbox'), '')
-  await page.waitForFunction(()=>window.usageCalls.length===2 && window.inflight.size===0)
-  const firstUsageCount = await page.evaluate(()=>window.usageCalls.length)
-  await page.locator('.research-panel input').fill('use')
-  await page.waitForTimeout(400)
-  assert.equal(await page.evaluate(()=>window.usageCalls.length), firstUsageCount, 'query/list changes reuse the per-file session cache')
-  await page.locator('.research-panel input').fill('')
+  await page.getByRole('button', { name: 'Slide 7 “Who is using it”', exact: true }).waitFor()
   if(shots)await page.screenshot({path:join(shots,'research-panel.png')})
   await page.getByRole('button', { name: 'Insert', exact: true }).click()
   await page.getByRole('button', { name: 'Make slide', exact: true }).click()
@@ -74,9 +71,7 @@ function App(){const [picker,P]=React.useState(false),[panel,S]=React.useState(t
   await page.waitForFunction(() => window.calls.includes('/vault/other'))
   await page.getByText('1 results in other talks', {exact:true}).waitFor()
   await page.getByRole('button', { name: 'Open', exact: true }).click()
-  await page.getByText('Open research · Read-only preview', {exact:true}).waitFor()
-  assert.equal(await page.locator('.research-list').isVisible(), false)
-  await page.getByRole('button', {name:'Back to results'}).click()
+  await page.waitForFunction(() => window.opened === 'Other project')
   assert.equal(await page.locator('.research-list').isVisible(), true)
   await page.getByRole('button', { name: 'Everything', exact: true }).click()
   await page.waitForFunction(() => window.calls.includes('everything'))
@@ -97,12 +92,11 @@ function App(){const [picker,P]=React.useState(false),[panel,S]=React.useState(t
   await page.keyboard.press('Alt+Enter')
   assert.equal((await page.evaluate(()=>window.calls)).at(-1), 'slide')
   await page.getByRole('button', { name: 'Picker', exact: true }).click()
-  await page.keyboard.press('Meta+Enter')
+  await page.keyboard.press('ControlOrMeta+Enter')
   assert.equal(await page.locator('.research-picker').count(), 0)
   await page.getByRole('button', { name: 'Picker', exact: true }).click()
   await page.keyboard.press('Escape')
   assert.equal(await page.locator('.research-picker').count(), 0)
-  await page.getByRole('button', {name:'Back to results'}).click()
   // Docked list owns arrows/Return; the editor and panel search field retain their keys.
   await page.getByRole('button', {name:'This talk',exact:true}).click()
   await page.getByRole('option', {name:/Teachers’ weekly AI use/}).click()
@@ -166,22 +160,7 @@ function App(){const [picker,P]=React.useState(false),[panel,S]=React.useState(t
   await page.evaluate(()=>{window.editDuringRead=true;window.freshBody='# Research heading'})
   assert.equal(await page.evaluate(()=>window.testInsert('/vault/talk/research/counts.md',true)), true)
   assert.match(await page.evaluate(()=>window.doc()), /Unsaved edit/)
-  // Large lists only check selected/visible rows, with a session cache and superseded calls cancelled.
-  await page.evaluate(()=>{window.many=true;window.slowUsage=true;window.refresh()})
-  await page.getByRole('option',{name:/Item 0/}).waitFor()
-  await page.waitForFunction(() => window.inflight.size > 0 && window.usageCalls.at(-1)?.includes('row-'))
-  const cancellationsBeforeQueryChange = await page.evaluate(() => window.cancelled)
-  await page.locator('.research-panel input').fill('different')
-  await page.waitForFunction(previous => window.cancelled > previous, cancellationsBeforeQueryChange)
-  assert.ok(await page.evaluate(()=>window.maxUsage<=2), 'at most two usage calls')
-  assert.ok(await page.evaluate(()=>window.usageCalls.filter(f=>f.includes('row-')).length<50), 'offscreen rows never spawn Scout')
-  await page.evaluate(() => { window.many = false; window.slowUsage = false; window.noUses = true })
-  await page.locator('.research-panel input').fill('')
-
-  // Refresh invalidates the selected item's usage cache. Re-select it after replacing the large list.
-  await page.getByRole('option', { name: /Teachers’ weekly AI use/ }).click()
-  await page.getByRole('option', { name: /Teachers’ weekly AI use/, selected: true }).waitFor()
-  await page.evaluate(() => window.refresh())
+  await page.evaluate(() => { window.noUses = true; window.refresh() })
   await page.locator('.research-uses b').filter({hasText:'Not used yet'}).waitFor()
   await page.evaluate(()=>{window.empty=true;window.refresh()})
   await page.getByText('Nothing collected for this talk yet').waitFor()

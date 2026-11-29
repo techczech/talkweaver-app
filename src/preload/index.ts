@@ -1512,6 +1512,11 @@ const api = {
   // `scout capture`; `revealFolder` creates `<talk>/research/` when absent and shows it in Finder.
   research: {
     write: (op: ResearchWriteOp, input: Omit<ResearchWriteInput, 'op'>): Promise<ResearchWriteResult> => ipcRenderer.invoke('research:write', op, input),
+    usagePaths: (outline: string, paths: string[]): Promise<[string, string][]> =>
+      ipcRenderer.invoke('research:usage-paths', outline, paths),
+    webPreview: (outline: string, url: string, picture: boolean): Promise<string | null> =>
+      ipcRenderer.invoke('research:web-preview', outline, url, picture),
+    copyPage: (talkDir: string, file: string, page: string, outline: string): Promise<HtmlPageImport> => ipcRenderer.invoke('research:copy-page', talkDir, file, page, outline),
     destinations: (): Promise<{ path: string; title: string }[]> => ipcRenderer.invoke('research:destinations'),
     revealSource: (file: string): Promise<{ ok: true } | { ok: false; error: { code: string; message: string } }> => ipcRenderer.invoke('research:reveal-source', { file }),
     list: (input: ResearchListInput): Promise<ResearchListResult> => ipcRenderer.invoke('research:list', input),
@@ -1547,8 +1552,8 @@ const api = {
     subscribe: (): Promise<ScratchReply<{ snapshot: ScratchSnapshot }>> => ipcRenderer.invoke('scratchpad:subscribe'),
     unsubscribe: (): Promise<{ ok: true }> => ipcRenderer.invoke('scratchpad:unsubscribe'),
     load: (): Promise<ScratchReply<{ snapshot: ScratchSnapshot }>> => ipcRenderer.invoke('scratchpad:load'),
-    addSlides: (slides: ScratchSlideInput[]): Promise<ScratchReply<{ snapshot: ScratchSnapshot; added: number; skipped: number }>> =>
-      ipcRenderer.invoke('scratchpad:add-slides', slides),
+    addSlides: (slides: ScratchSlideInput[], expectedOutline?: string): Promise<ScratchReply<{ snapshot: ScratchSnapshot; added: number; skipped: number }>> =>
+      ipcRenderer.invoke('scratchpad:add-slides', slides, expectedOutline),
     setStatus: (ids: string[], status: ScratchStatus): Promise<ScratchReply<{ snapshot: ScratchSnapshot }>> =>
       ipcRenderer.invoke('scratchpad:set-status', ids, status),
     /** group null = Ungrouped. */

@@ -1,4 +1,5 @@
-import { researchLinks } from '../shared/research-links.ts'
+import { researchPaths } from '../shared/research-links.ts'
+import { researchUsageKey, researchUsesByFile } from '../shared/research-usage.ts'
 import { execFile } from 'node:child_process'
 import { lstatSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path'
@@ -8,7 +9,7 @@ import { findScout, CAPTURE_KINDS, type CaptureDeps } from './research-capture.t
 import { pathStaysInside } from './path-containment.ts'
 import { pickOutlineEntry } from './talk-scan.mjs'
 import { inReservedFolder } from './vault-paths.ts'
-import type { ResearchItem, ResearchArtefact, ResearchListResult, ResearchUsedResult, ResearchUse, ResearchFailure } from '../shared/research.ts'
+import { resolveResearchPath, type ResearchItem, type ResearchArtefact, type ResearchListResult, type ResearchUsedResult, type ResearchFailure } from '../shared/research.ts'
 
 export interface ResearchDeps extends CaptureDeps { offlinePage?: import('./offline-page.ts').OfflinePageDeps; vaultRoots?: string[]; signal?: AbortSignal; activeTalkDir?: () => string | null; insertResearch?: (file: string, slide: boolean) => Promise<{ ok: true } | ResearchFailure> }
 const TEXT_CAP = 256 * 1024
@@ -120,14 +121,15 @@ function readItem(talk: string, file: string, load = false): ResearchItem | null
       if (!attachments.length && !isAbsolute(raw)) attach(join(talk, 'research', raw))
     }
     // Captures may link an adjacent artefact in their Markdown instead of naming frontmatter.
-    for (const m of body.matchAll(/!?\[[^\]]*\]\(([^\s)]+)\)/g)) {
-      let raw: string
-      try { raw = decodeURIComponent(m[1]) } catch { continue }
-      if (/^[a-z][a-z\d+.-]*:/i.test(raw)) continue
-      attach(resolve(dirname(checked), raw))
-    }
-    for (const m of body.matchAll(/^\[(?:Embed|Simulation):\s*(.+?)\]$/gim)) {
-      try { attach(resolve(dirname(checked), decodeURIComponent(m[1]))) } catch { /* malformed path */ }
+    for (const line of body.split('\n')) {
+      for (const ref of researchPaths(line.trim())) {
+        try {
+          const raw = decodeURIComponent(ref)
+          if (/^[a-z][a-z\d+.-]*:/i.test(raw)) continue
+          attach(resolve(dirname(checked), raw))
+          if (raw.startsWith('research/')) attach(resolve(talk, raw))
+        } catch { /* malformed path */ }
+      }
     }
     return { file: checked, project: talk, projectTitle: basename(talk), title: text(front.title), kind: text(front.kind), created: text(front.created), by: text(front.by), prompt: text(front.prompt), sources, body, preview: body.replace(/\s+/g, ' ').slice(0, 180), artefacts: attachments }
   } catch { return null }
@@ -186,48 +188,48 @@ function ordinaryVaultFile(raw: string, deps: ResearchDeps): string | null {
     return file && statSync(file).isFile() && statSync(file).size <= TEXT_CAP ? file : null
   } catch { return null }
 }
-let usageRunning = 0
-const usageWaiters = new Set<() => void>()
-async function usageScout(args: string[], deps: ResearchDeps): ReturnType<typeof scoutJson> {
-  while (usageRunning >= 2 && !deps.signal?.aborted) {
-    await new Promise<void>(done => {
-      const wake = (): void => { usageWaiters.delete(wake); deps.signal?.removeEventListener('abort', wake); done() }
-      usageWaiters.add(wake)
-      deps.signal?.addEventListener('abort', wake, { once: true })
-    })
+/** Resolve aliases for usage only. Only ordinary research Markdown inside registered vaults can be returned. */
+export function researchUsagePathResolver(outlinePath: string, vaultRoots: readonly string[]): (raw: string) => string | null {
+  const native = realpathSync.native
+  const resolveReal = (path: string): string | null => {
+    try { return native(path) } catch { return null }
   }
-  if (deps.signal?.aborted) return fail('Usage check cancelled.', 'cancelled')
-  usageRunning++
-  try { return await scoutJson(args, deps) }
-  finally { usageRunning--; for (const wake of [...usageWaiters]) wake() }
+  const outline = resolveReal(outlinePath)
+  const resolvedRoots = vaultRoots.map(resolveReal).filter(root => root !== null)
+  return raw => {
+    if (!outline) return null
+    const candidate = resolveResearchPath(dirname(outline), raw)
+    const file = candidate && resolveReal(candidate)
+    if (!file || !/\.md$/i.test(file)) return null
+    try {
+      if (!statSync(file).isFile()) return null
+    } catch { return null }
+    return resolvedRoots.some(root => {
+      const path = relative(root, file)
+      return !isAbsolute(path) && path !== '..' && !path.startsWith('..' + sep)
+        && path.split(sep).slice(0, -1).some(part => part.toLowerCase() === 'research')
+    }) ? file : null
+  }
 }
+
 export async function whereUsedResearch(raw: unknown, deps: ResearchDeps): Promise<ResearchUsedResult> {
   const input = object(raw), talk = talkFolder(input.talkDir, deps)
-  if (!talk || typeof input.file !== 'string' || !researchFile(talk, input.file, TEXT_CAP)) return fail('Choose a research item inside an open talk.')
-  const reply = await usageScout(['capture', `--where-used=${input.file}`, '--json'], deps)
-  if (!reply.ok) return reply
-  if (!Array.isArray(reply.value.hits)) return fail('Scout returned an unreadable usage list.', 'scout-failed')
-  const uses: ResearchUse[] = []
-  let skipped = Number(reply.value.skipped) || 0
-  const seen = new Set<string>()
-  for (const hit of reply.value.hits) {
-    const row = object(hit), file = ordinaryVaultFile(text(row.file), deps), line = Number(row.line)
-    if (!file || !Number.isInteger(line) || line < 1) { skipped++; continue }
-    const lines = readFileSync(file, 'utf8').split('\n')
-    if (dirname(file) !== talk || !basename(file).endsWith('-outline.md')) continue
-    const linked = researchLinks(lines[line - 1] ?? '').some(match => {
-      try { return realpathSync(resolve(dirname(file), decodeURIComponent(match.path))) === realpathSync(input.file as string) } catch { return false }
-    })
-    if (!linked) continue
-    let slideLine = 1, slideTitle = basename(file), slideNumber = 0, fenced = false
-    for (let i = 0; i < Math.min(line, lines.length); i++) {
-      if (/^\s*(```|~~~)/.test(lines[i])) fenced = !fenced
-      if (!fenced && /^#{2,6}\s+/.test(lines[i])) { slideNumber++; slideLine = i + 1; slideTitle = lines[i].replace(/^#+\s+/, '').replace(/\s*\{.*\}\s*$/, '') }
+  if (!talk || typeof input.file !== 'string') return fail('Choose a research item inside an open talk.')
+  const file = researchFile(talk, input.file, TEXT_CAP)
+  if (!file) return fail('Choose a research item inside an open talk.')
+  try {
+    const filename = pickOutlineEntry(readdirSync(talk, { withFileTypes: true }), basename(talk))?.name
+    const outline = filename && ordinaryVaultFile(join(talk, filename), deps)
+    if (!outline) return fail('The talk’s outline could not be read.', 'read-failed')
+    const resolveLink = researchUsagePathResolver(outline, roots(deps))
+    const keyFor = (raw: string): string | null => {
+      const resolved = resolveLink(raw)
+      return resolved && researchUsageKey(resolved, process.platform === 'darwin')
     }
-    const key = `${file}:${slideLine}`
-    if (!seen.has(key)) { seen.add(key); uses.push({ file, line, text: text(row.text).slice(0, 300), slideLine, slideTitle, slideNumber }) }
-  }
-  return { ok: true, uses, skipped }
+    const key = keyFor(file.replaceAll('\\', '/'))
+    const uses = key ? researchUsesByFile(readFileSync(outline, 'utf8'), outline, [], keyFor).get(key) ?? [] : []
+    return { ok: true, uses, skipped: 0 }
+  } catch { return fail('The talk’s outline could not be read.', 'read-failed') }
 }
 function researchProject(file: string, deps: ResearchDeps): string | null {
   const root = vaultFor(file, deps)

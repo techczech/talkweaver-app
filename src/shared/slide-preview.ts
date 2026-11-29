@@ -32,6 +32,9 @@ const AUTHORING_STEP_BRIDGE = STEP_BRIDGE.replace(
   'window.dispatchEvent(new KeyboardEvent',
   'if(!document.dispatchEvent(new CustomEvent("tw-preview-step",{cancelable:true,detail:d.key==="ArrowRight"?1:-1})))return;window.dispatchEvent(new KeyboardEvent'
 )
+const PREVIEW_COMMIT_BRIDGE = `<script data-tw-preview-commit>
+if (window.parent !== window) window.parent.postMessage({ type: 'tw-preview-committed', url: location.href }, '*');
+</script>`
 const PAINT_READY_BRIDGE = `<script data-tw-paint-ready>
 async function reportPreviewReady() {
   if (window.parent === window) return;
@@ -229,8 +232,11 @@ export function markSlidePreviewHtml(rawHtml: string, options: { localPages?: bo
   // the bridge at the LAST '</body>', which is the document's own.
   if (withStyle.includes('data-tw-step-bridge')) return withStyle
   const authoring = options.authoring !== false
-  const document = authoring ? installAuthoringRevealRuntime(withStyle) : withStyle
-  const bridge = authoring ? AUTHORING_STEP_BRIDGE + AUTHORING_MARKER_BRIDGE + PAINT_READY_BRIDGE + AUTHORING_SEARCH_BRIDGE : STEP_BRIDGE
+  const marked = authoring ? installAuthoringRevealRuntime(withStyle) : withStyle
+  // The first script can acknowledge a committed navigation while the deck is still streaming.
+  const head = authoring ? /<head\b[^>]*>/i.exec(marked) : null
+  const document = head ? marked.replace(head[0], head[0] + PREVIEW_COMMIT_BRIDGE) : marked
+  const bridge = authoring ? (head ? '' : PREVIEW_COMMIT_BRIDGE) + AUTHORING_STEP_BRIDGE + AUTHORING_MARKER_BRIDGE + PAINT_READY_BRIDGE + AUTHORING_SEARCH_BRIDGE : STEP_BRIDGE
   const at = document.lastIndexOf('</body>')
   return at < 0
     ? document + bridge

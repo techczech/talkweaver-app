@@ -20,6 +20,13 @@ import { clipboardHasText, htmlClipboardText } from '../lib/clipboardText'
 import { projectGridMove } from '../../../shared/slide-handling/grid-move-projection'
 import { runSetAside, type SetAsideHost } from '../lib/slideSetAside'
 import { retainMatchingThumbnails } from '../../../shared/slide-preview'
+import ResearchReader from './ResearchReader'
+import { canonicalResearchUses, researchUsageKey, researchUsesByFile } from '../../../shared/research-usage'
+import { researchDirectory, researchWebUrl } from '../../../shared/research'
+import { researchPartLabels, researchPartSlide, type ResearchPart, type ResearchSlideMedia } from '../../../shared/research-parts'
+import { slideCaptureMarkup } from '../../../../compiler/scripts/lib/live-page-capture-markup.mjs'
+import { normaliseCaptureUrl } from '../../../../compiler/scripts/lib/live-page-captures.mjs'
+import { normalizeEmbedUrl } from '../../../../compiler/scripts/lib/02-triggers-layout.mjs'
 import { insertResearchItem as insertResearchItemInEditor } from '../lib/research-insert'
 import { plainInlineText } from '../../../../compiler/scripts/lib/00-inline-render.mjs'
 import { runActionBarEditorCommand } from './actionBar/command-runner'
@@ -42,7 +49,7 @@ import { slideRows } from '../extensions/slideOutline'
 import { pressAttachOnStrip } from '../extensions/workStrips'
 import { moveSubject } from '../lib/moveDestinations'
 import { publishSlideThumbs, searchSurface, setSlideQuery, slideQuery, usePictureTextByRef, useSlideQueryMatches, useSlideSearchActive } from '../lib/slideSearch'
-import { createTalkSearchIndex, STALE_TALK_SEARCH, type TalkSearchHit, type TalkSearchOptions } from '../lib/inTalkSearch'
+import { createTalkSearchIndex, emptyTalkSearch, STALE_TALK_SEARCH, type TalkSearchHit, type TalkSearchOptions } from '../lib/inTalkSearch'
 import { getStripNumbers, outlineMarksToPublish, outlineNumbers, publishOutlineMarks, publishStripNumbers, stripNumbersToPublish, subscribeStripNumbers } from '../lib/stripNumbers'
 import { getOutlineSelection } from '../lib/outlineSelection'
 import SlideFocus from './SlideFocus'
@@ -258,6 +265,8 @@ export type OutlineOps = {
 }
 
 // What a queued outline save answers (window.tw.talk.writeOutline).
+const NO_RESEARCH_USES: ReadonlyMap<string, ResearchUse[]> = new Map()
+
 type OutlineSaveResult = Awaited<ReturnType<typeof window.tw.talk.writeOutline>>
 
 function structureUndoText(result: OutlineMutationResult<OutlineSaveResult>, planned: string): string {
@@ -670,12 +679,16 @@ export default function WorkspaceLayout({ researchJump, onResearchJump, activeTa
   const [publishWorkNoticeText, setPublishWorkNoticeText] = useState<string | null>(null)
   const [planSheet, setPlanSheet] = useState<{ run: RecordingSession | null } | null>(null)
   // "Capture to research…": the sheet, with the editor's selection captured when it was asked for.
+  const researchUndo = useRef<{ path: string; id: string } | null>(null)
   const researchPanelOpen = sidebarTab === 'research' && paneState === 'both'
   const researchPanelOpenRef = useRef(researchPanelOpen)
   researchPanelOpenRef.current = researchPanelOpen
   const [researchHost, setResearchHost] = useState<HTMLElement | null>(null)
   const [pillHost, setPillHost] = useState<HTMLElement | null>(null)
   const [researchPickerOpen, setResearchPickerOpen] = useState(false)
+  const [reading, setReading] = useState<{ path: string; item: ResearchItem } | null>(null)
+  const readingItem = researchPanelOpen && reading?.path === activeTalk?.outlinePath ? reading?.item : undefined
+  useEffect(() => { if (!researchPanelOpen || reading?.path !== activeTalk?.outlinePath) setReading(null) }, [researchPanelOpen, activeTalk?.outlinePath])
   const [researchRefresh, setResearchRefresh] = useState(0)
   const researchActionsRef = useRef<ResearchActions>({})
   const registerResearchActions = useCallback((actions: ResearchActions) => { researchActionsRef.current = actions }, [])
@@ -1229,14 +1242,14 @@ export default function WorkspaceLayout({ researchJump, onResearchJump, activeTa
   const [talkSearchIndex] = useState(createTalkSearchIndex)
   const inTalkQueryActive = useSlideSearchActive(searchTalkPath)
   const pictureSearchText = usePictureTextByRef(searchTalkPath || null, searchSource, inTalkQueryActive)
-  const widgetSearchTitles = useMemo(() => new Map(
-    searchSource === compiledSourceRef.current ? (compiledSlides ?? []).flatMap((row, i) => {
+  const widgetSearchTitles = useMemo(() => inTalkQueryActive && searchSource === compiledSourceRef.current
+    ? new Map((compiledSlides ?? []).flatMap((row, i) => {
       const line = slideLines[i]
       return line != null && row.widget_titles?.length ? [[line, row.widget_titles.join('\n')] as const] : []
-    }) : []
-  ), [compiledSlides, searchSource, slideLines])
-  const preparedTalkSearch = useMemo(() => talkSearchIndex.read(searchSource, pictureSearchText, widgetSearchTitles),
-    [talkSearchIndex, searchSource, pictureSearchText, widgetSearchTitles])
+    })) : undefined, [inTalkQueryActive, compiledSlides, searchSource, slideLines])
+  const preparedTalkSearch = useMemo(() => inTalkQueryActive
+    ? talkSearchIndex.read(searchSource, pictureSearchText, widgetSearchTitles)
+    : emptyTalkSearch, [inTalkQueryActive, talkSearchIndex, searchSource, pictureSearchText, widgetSearchTitles])
   const [talkSearchOpen, setTalkSearchOpen] = useState(false)
   const [searchHost, setSearchHost] = useState<HTMLDivElement | null>(null)
   const [searchInspector, setSearchInspector] = useState<HTMLDivElement | null>(null)
@@ -2339,6 +2352,7 @@ export default function WorkspaceLayout({ researchJump, onResearchJump, activeTa
   }
 
   function showWorkspaceView(view: WorkspaceView): void {
+    setReading(null)
     if (focusSlideRef.current != null) exitFocus()
     if (view === 'grid') {
       if (paneStateRef.current === 'strip') setPaneState(slidesPaneRef.current)
@@ -3154,6 +3168,14 @@ export default function WorkspaceLayout({ researchJump, onResearchJump, activeTa
       if (compileTimer.current) clearTimeout(compileTimer.current)
     }
   }, [outlineContent, outlineOwner, activeTalk?.outlinePath, thumbnailRefresh])
+
+  useEffect(() => {
+    const pending = researchUndo.current
+    if (pending && (pending.path !== activeTalk?.outlinePath || outlineOwner === pending.path && headingLineForSlideId(outlineContent, pending.id) == null)) {
+      researchUndo.current = null
+      dismissToast('research-slide-added')
+    }
+  }, [outlineContent, outlineOwner, activeTalk?.outlinePath])
 
   // Word count effect
   useEffect(() => {
@@ -4093,10 +4115,134 @@ export default function WorkspaceLayout({ researchJump, onResearchJump, activeTa
       return inserted
     } catch (error) { notify(error instanceof Error ? error.message : 'Research could not be inserted.', 'warning', 'research-insert'); return false }
   }
+  function openResearchReader(item: ResearchItem): void {
+    const talk = activeTalkRef.current
+    if (!talk) return
+    if (focusSlideRef.current != null) exitFocus()
+    if (gridMode || textView !== 'slide') showWorkspaceView('slide')
+    setReading({ path: talk.outlinePath, item })
+  }
+  function hydrateResearchReader(item: ResearchItem): void {
+    setReading(current => current?.item.file === item.file ? { ...current, item } : current)
+  }
+  function closeResearchReader(): void {
+    setReading(null)
+    researchHost?.querySelector<HTMLButtonElement>('[aria-selected="true"]')?.focus()
+  }
+  function researchSlideNumber(id: string, text = outlineContentRef.current): number | undefined {
+    const line = headingLineForSlideId(text, id)
+    if (line == null) return undefined
+    const rows = compiledSlidesRef.current ?? []
+    const index = rows.findIndex(row => row.slide_id === id)
+    if (index >= 0 && compiledSourceRef.current === text) return index + 1
+    const rawIndex = structureOf(text).nodes.filter(node => !node.folded).findIndex(node => node.line + 1 === line)
+    return rawIndex < 0 ? undefined : rawIndex + 1 + Number(rows[0]?.slide_id === 'deck-title')
+  }
+  function showResearchSlide(id: string): void {
+    const line = headingLineForSlideId(outlineContentRef.current, id)
+    if (line != null && activeTalkRef.current)
+      jumpToResearchUse({ file: activeTalkRef.current.outlinePath, slideLine: line, line, text: '', slideTitle: '' })
+  }
+  function openResearchSource(item: ResearchItem, source: string): void {
+    const url = researchWebUrl(source)
+    if (url) { void window.tw.shell.openExternal(url); return }
+    if (!source || source.startsWith('#')) return
+    const fileSource = source.startsWith('file:')
+    const path = fileSource ? source.slice('file:'.length) : source
+    if (!/^(?![a-z]:[\\/])[a-z][a-z\d+.-]*:/i.test(path)) {
+      const folder = fileSource ? item.project : researchDirectory(item.file)
+      void window.tw.research.revealSource(/^(?:[a-z]:)?[\\/]/i.test(path) ? path : `${folder}/${path}`)
+    }
+  }
+  async function researchMedia(item: ResearchItem, part: ResearchPart, outlinePath: string, text: string): Promise<ResearchSlideMedia> {
+    if (part.kind === 'picture') {
+      const url = researchWebUrl(part.target)
+      const source = part.artefact?.data ?? (url ? await window.tw.research.webPreview(outlinePath, url, true) : null)
+      if (!source) throw new Error('This picture could not be copied into the talk.')
+      const data = source.slice(source.indexOf(',') + 1)
+      const bytes = Uint8Array.from(atob(data), char => char.charCodeAt(0)).buffer
+      const refs = await window.tw.asset.pasteTalkPictures(outlinePath, [bytes])
+      if (!refs?.[0]) throw new Error('This picture could not be copied into the talk.')
+      return { ref: refs[0] }
+    }
+    if (part.kind === 'link' && part.artefact) {
+      const copied = await window.tw.research.copyPage(item.project, item.file, part.artefact.file, outlinePath)
+      if (!copied.ok) throw new Error(copied.message)
+      return { ref: copied.embedPath }
+    }
+    if (part.kind === 'link') {
+      const url = researchWebUrl(part.target)
+      if (!url) return {}
+      const key = normaliseCaptureUrl(normalizeEmbedUrl(url))
+      const existing = slideCaptureMarkup(text.split('\n')).pages.find(page => page.pageUrl === key && page.captures.some(view => view.savedView))
+      const view = existing?.captures.find(entry => entry.savedView)
+      if (view) return { views: [{ image: view.src, capturedAt: '', ...(view.alt.startsWith('Entire page') ? { mode: 'page' as const } : {}) }] }
+      const earlier = await window.tw.objects.earlierViews(outlinePath, url).catch(() => null)
+      if (earlier?.ok && earlier.views.length) return { views: earlier.views.slice(0, 1) }
+    }
+    return {}
+  }
+  async function sendResearchPart(item: ResearchItem, part: ResearchPart, toScratchpad: boolean): Promise<string | null> {
+    if (item.archive) return null
+    const talk = activeTalkRef.current
+    const doc = editorReadRef.current?.()
+    if (!talk || doc?.path !== talk.outlinePath) return null
+    const rows = compiledSlidesRef.current ?? []
+    const index = activeSlideRef.current
+    const anchorId = rows[index]?.slide_id
+    const anchor = anchorId ? headingLineForSlideId(doc.text, anchorId) ?? lineOfSlideIndex(index) : lineOfSlideIndex(index)
+    const id = crypto.randomUUID()
+    try {
+      const media = await researchMedia(item, part, talk.outlinePath, doc.text)
+      if (activeTalkRef.current?.outlinePath !== talk.outlinePath) throw new Error('The open talk changed. Try again.')
+      const canonicalFolder = item.inCurrentTalk ? item.project : researchDirectory(talk.outlinePath)
+      const markdown = researchPartSlide(item, part, canonicalFolder, media)
+      if (toScratchpad) {
+        const talkPath = talk.outlinePath.startsWith(vaultRoot + '/') ? talk.outlinePath.slice(vaultRoot.length + 1) : talk.outlinePath
+        const reply = await window.tw.scratchpad.addSlides([{ talkPath, talkTitle: talk.title, title: item.title, slideId: id, markdown, thumbKey: '', fromResearch: true }], talk.outlinePath)
+        if (!reply.ok || reply.added !== 1) throw new Error(reply.ok ? 'This part could not be put in the Scratchpad.' : reply.error)
+        if (activeTalkRef.current?.outlinePath === talk.outlinePath) {
+          notify('Added to the Scratchpad.', 'success', 'research-scratchpad')
+        }
+        return id
+      }
+      let planned = ''
+      const result = await applyOutlineMutation(talk.outlinePath, current => {
+        const live = editorReadRef.current?.()
+        if (live?.path !== talk.outlinePath || live.text !== current) throw new Error('The open talk changed. Try again.')
+        const authored = anchorId && headingLineForSlideId(current, anchorId)
+        if (anchor != null && !authored && doc.text !== current) throw new Error('The current slide changed. Try again.')
+        const line = authored || anchor
+        const caret = line != null ? current.split('\n').slice(0, line - 1).join('\n').length + Number(line > 1)
+          : anchorId === 'deck-title' ? 0 : anchorId === 'deck-thanks' ? current.length : live.caret
+        const placed = insertSlideAfterCaret({ text: current, caret, slide: markdown })
+        if (!placed.ok) throw new Error(placed.error)
+        // The placement guard accepts a single unstamped slide. Give that slide an identity in the same edit.
+        const headingEnd = placed.text.indexOf('\n', placed.from)
+        planned = `${placed.text.slice(0, headingEnd)}\n{id=${id}}${placed.text.slice(headingEnd)}`
+        return planned
+      }, { ownUndoStep: true })
+      if (!result.ok && !result.applied) throw new Error(result.error)
+      const written = structureUndoText(result, planned)
+      const latest = editorReadRef.current?.()
+      if (latest?.path !== talk.outlinePath || headingLineForSlideId(latest.text, id) == null) return null
+      const number = researchSlideNumber(id, latest.text)
+      researchUndo.current = { path: talk.outlinePath, id }
+      const kind = researchPartLabels[part.kind]
+      notify(result.ok ? `${kind[0].toUpperCase() + kind.slice(1)} slide added${number == null ? '' : ` as slide ${number}`}.` : result.error,
+        result.ok ? 'success' : 'warning', 'research-slide-added',
+        { label: 'Undo', onAction: () => undoStructure(talk.outlinePath, written, 'research-slide-added') })
+      return id
+    } catch (error) {
+      notify(error instanceof Error ? error.message : 'This part could not be sent. Try again.', 'warning', 'research-send')
+      return null
+    }
+  }
   function jumpToResearchUse(use: ResearchUse): void {
+    setReading(null)
     const talk = activeTalkRef.current
     if (talk?.outlinePath === use.file) {
-      selectSlides(); setFocusLine({ line: use.slideLine, takeFocus: true }); handleCursorLine(use.slideLine)
+      selectSlides(); slideLanded(use.slideLine); setFocusLine({ line: use.slideLine, takeFocus: true })
     } else onResearchJump?.(use)
   }
   useEffect(() => {
@@ -5377,6 +5523,32 @@ export default function WorkspaceLayout({ researchJump, onResearchJump, activeTa
     preparedTalkSearch.search(slideQuery(searchTalkPath), activeTalk?.title ?? activeTalk?.name ?? '', talkSearchOptions).hits.includes(pickedSearchHit)
     ? pickedSearchHit : null
 
+  const usageOutline = activeTalk?.outlinePath
+  const researchLinksInUse = useMemo(() => (researchPanelOpen || researchPickerOpen) && usageOutline && outlineOwner === usageOutline
+    ? researchUsesByFile(outlineContent, usageOutline, slideLines, path => path)
+    : NO_RESEARCH_USES,
+  [researchPanelOpen, researchPickerOpen, outlineOwner, outlineContent, usageOutline, slideLines])
+  const [resolvedResearchUsage, setResolvedResearchUsage] = useState<{
+    source: ReadonlyMap<string, ResearchUse[]>; uses: ReadonlyMap<string, ResearchUse[]>
+  }>()
+  useEffect(() => {
+    if (!usageOutline || !researchLinksInUse.size || !window.tw.research?.usagePaths) return
+    let cancelled = false
+    const resolveUsage = async (): Promise<void> => {
+      const paths: [string, string][] = []
+      const links = [...researchLinksInUse.keys()]
+      for (let i = 0; i < links.length && !cancelled; i += 512) {
+        paths.push(...await window.tw.research.usagePaths(usageOutline, links.slice(i, i + 512)).catch(() => []))
+      }
+      if (!cancelled) setResolvedResearchUsage({
+        source: researchLinksInUse, uses: canonicalResearchUses(researchLinksInUse, paths, window.twMacInset === true)
+      })
+    }
+    void resolveUsage()
+    return () => { cancelled = true }
+  }, [usageOutline, researchLinksInUse])
+  const researchUsage = resolvedResearchUsage && resolvedResearchUsage.source === researchLinksInUse
+    ? resolvedResearchUsage.uses : NO_RESEARCH_USES
   if (!activeTalk) {
     return (
       <div className="workspace">
@@ -5485,7 +5657,7 @@ export default function WorkspaceLayout({ researchJump, onResearchJump, activeTa
           sectionNotice.current = null
           dismissToast('section-added')
         }
-        if (panelHistoryInProgress.current) return
+        if (readingItem || panelHistoryInProgress.current) return
         const { index, sourceLine } = slideAtEditorLine(line, outline)
         if (index < 0) {
           if (sourceLine !== null) slideLanded(sourceLine)
@@ -5680,6 +5852,7 @@ export default function WorkspaceLayout({ researchJump, onResearchJump, activeTa
     onAdd={kind => { if (kind === 'slide') void addWorkspaceSlide(line); else void addStructure(kind, line) }}
   />
   function pickStructureIndex(index: number, event: React.MouseEvent, outlineLine?: number): void {
+    setReading(null)
     if (event.shiftKey) selection.extendTo(index, activeSlide)
     else if (event.metaKey || event.ctrlKey || selectingSeveral) {
       if (selection.count === 0 && index !== activeSlide) selection.addMany([activeSlide, index])
@@ -5951,7 +6124,7 @@ export default function WorkspaceLayout({ researchJump, onResearchJump, activeTa
         triggerFindings={triggerFindings}
         thumbnails={thumbnails}
         activeIndex={activeSlide}
-        onSelectSlide={handleSelectSlide}
+        onSelectSlide={index => { setReading(null); handleSelectSlide(index) }}
         selection={selection}
         onPickStructure={pickStructureIndex}
         renderAddLine={index => {
@@ -6384,8 +6557,14 @@ export default function WorkspaceLayout({ researchJump, onResearchJump, activeTa
       >
         {(() => {
           const centre = <div className="workspace-centre">{workspaceEditBar}
-            {gridMode ? gridPane : paneState === 'strip' ? stripPane : editorColumn}
-            {!gridMode && textView === 'outline' && outlineOwner === activeTalk.outlinePath && addLine(activeStructureLine, true)}
+            {readingItem ? <ResearchReader key={readingItem.file} item={readingItem} slideNumber={activeSlide + 1}
+              uses={researchUsage.get(researchUsageKey(readingItem.file, window.twMacInset === true))?.length ?? 0}
+              onBack={closeResearchReader} onSource={source => openResearchSource(readingItem, source)}
+              previewWeb={(url, picture) => window.tw.research.webPreview(activeTalk.outlinePath, url, picture)}
+              onSend={(part, scratchpad) => sendResearchPart(readingItem, part, scratchpad)}
+              numberOf={researchSlideNumber} onShow={showResearchSlide} />
+              : gridMode ? gridPane : paneState === 'strip' ? stripPane : editorColumn}
+            {!readingItem && !gridMode && textView === 'outline' && outlineOwner === activeTalk.outlinePath && addLine(activeStructureLine, true)}
           </div>
           if (rightSidebarShown) return <ResizablePanes
             left={centre} right={rightSidebar} minRightPx={layoutPicker ? 400 : undefined}
@@ -6465,9 +6644,10 @@ export default function WorkspaceLayout({ researchJump, onResearchJump, activeTa
       />}
       <ResearchPanel
         key={activeTalk.outlinePath} talkDir={activeTalk.path} panelOpen={researchPanelOpen} pickerOpen={researchPickerOpen}
+        uses={researchUsage} readingFile={readingItem?.file} onRead={openResearchReader} onHydrate={hydrateResearchReader}
         refresh={researchRefresh} host={researchHost} highlightedFile={researchHighlight} registerActions={registerResearchActions} onCommand={id => runRegisteredCommand(id as PaletteCommandHandlerId)}
         onClosePanel={() => { closeTab('research'); focusEditor() }} onClosePicker={() => { setResearchPickerOpen(false); focusEditor() }}
-        onOpenPanel={() => { showTab('research'); setResearchPickerOpen(false) }}
+        onOpenPanel={() => { if (!researchPanelOpen) showTab('research'); setResearchPickerOpen(false) }}
         onCapture={drop => { researchCaptureDropRef.current = drop ?? null; runRegisteredCommand('research-capture') }} onRevealFolder={() => runRegisteredCommand('research-reveal-folder')}
         onInsert={async (item, slide) => { const reply = await window.tw.research.insert(item.file, slide); if (!reply.ok) notify(reply.error.message, 'warning', 'research-insert'); return reply.ok }} onJump={jumpToResearchUse}
       />

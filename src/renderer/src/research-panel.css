@@ -43,7 +43,7 @@ button.research-row.is-selected{background:color-mix(in srgb,var(--oxford) 7%,va
 .research-row-title{width:100%;align-items:center}.research-row-title strong{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.research-row-title .research-used{margin-left:auto;white-space:nowrap;flex-shrink:0}
 .research-detail{flex:0 1 48%;overflow:hidden}.research-detail>.research-markdown{flex:1;min-height:50px;overflow:auto}.research-detail-title,.research-sources,.research-actions,.research-detail>details{flex-shrink:0}.research-detail>.research-uses{max-height:80px;flex-shrink:0;overflow:auto}.research-picker .research-detail{min-height:0}
 
-.research-list[hidden] { display: none; }
+.research-body--reading .research-detail { flex: none; min-height: 0; max-height: 45%; overflow: auto; }
 
 .research-tidy-overlay { position: fixed; inset: 0; background: #0005; z-index: 10000; display: grid; place-items: center; }
 .research-tidy-sheet { background: var(--panel); color: var(--ink); padding: 24px; width: min(520px, 90vw); max-height: 85vh; overflow: auto; border-radius: 8px; box-shadow: 0 15px 50px #0004; }

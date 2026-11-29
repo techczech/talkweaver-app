@@ -40,7 +40,7 @@ export interface ScratchStateItem {
   id: string
   kind: ScratchItemKind
   addedAt: string
-  batch: { source: 'slide-browser' | 'agent' | 'sketch'; at: string }
+  batch: { source: 'slide-browser' | 'agent' | 'sketch' | 'research'; at: string }
   group: string | null
   status: ScratchStatus
   file?: string
@@ -95,6 +95,7 @@ export interface ScratchSlideInput {
   title: string
   markdown: string
   thumbKey: string
+  fromResearch?: true
   talkSlug?: string
   vaultId?: string
 }
@@ -265,7 +266,7 @@ export function batchSections(items: readonly ScratchItem[], now: Date = new Dat
   for (const item of sorted) {
     const source = item.fileKind === 'sketch'
       ? item.sketchOrigin === 'person' ? 'Written here' : 'Added from scratch folder'
-      : item.batch.source === 'agent' ? 'Made by agent' : item.batch.source === 'sketch' ? 'From a sketch' : 'Picked from Slide Browser'
+      : item.batch.source === 'agent' ? 'Made by agent' : item.batch.source === 'sketch' ? 'From a sketch' : item.batch.source === 'research' ? 'Research' : 'Picked from Slide Browser'
     const key = `${source}|${item.batch.at}`
     let section = out.find((s) => s.key === key)
     if (!section) {

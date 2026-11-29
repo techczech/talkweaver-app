@@ -174,7 +174,8 @@ export function registerScratchpadIpc(deps: ScratchpadIpcDeps): { closeAll(): vo
     return change(event, store => store.recordSketchUse(name, key, list, proposals as ScratchSlide[], count as number | undefined))
   })
 
-  deps.ipc.handle('scratchpad:add-slides', async (event, inputs: unknown) => {
+  deps.ipc.handle('scratchpad:add-slides', async (event, inputs: unknown, expectedOutline: unknown) => {
+    if (expectedOutline !== undefined && expectedOutline !== deps.outlinePathFor(event)) return { ok: false, error: 'The open talk changed. Try again.' }
     if (!Array.isArray(inputs) || inputs.length > MAX_IDS) return { ok: false, error: 'Choose slides to add.' }
     return withTalk(event, async (store, talkDir) => {
       const result = await store.addSlides(inputs as ScratchSlideInput[])

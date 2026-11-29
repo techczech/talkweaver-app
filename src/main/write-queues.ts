@@ -46,6 +46,7 @@ export const QUEUE_SOURCES: Record<string, ReadonlyArray<WriteQueueName | NotAQu
   'src/main/outline-recovery.ts': ['outline-recovery'],
   'src/main/scratchpad-store.ts': ['scratchpad'],
   'src/main/research-writer.ts': ['research'],
+  'src/main/research-web-picture.ts': ['not a write queue: in-flight picture requests for the in-memory Research preview cache'],
   'src/main/feedback-mirror.ts': ['feedback-mirror'],
   'src/main/setup-folder.ts': ['setup-folder'],
   'src/main/owner-tokens.ts': ['keyed-queue'],

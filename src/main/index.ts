@@ -13,6 +13,8 @@ import { AlignmentModels, readAlignmentManifests } from './alignment-models'
 import { cancelRecordingRefresh, prepareRecordingRefresh, registerPresenterRefresh } from './presenter-refresh'
 import { ImageEditRecipeSizeError, readImageEdit, saveImageEdit } from './image-edit'
 import { captureOfflinePage, offlineSource } from './offline-page-capture'
+import { researchUsagePathResolver } from './research-reader'
+import { researchWebPicture } from './research-web-picture'
 import { artwork as embedPreviewArtwork } from './embed-preview-artwork'
 import { scratchSnapshotDirectory, scratchSnapshotUrl, scratchSnapshotFileFor } from './scratchpad-disk'
 import { preservationMessage, type PreservationReason } from './publication-preservation'
@@ -308,7 +310,7 @@ import { viewVaults, serviceFor } from './vault-view'
 import { createVaultAvailability, nodeAvailabilityProbe, mkdirBelowRoot, writableRoot, type LastGood } from './vault-availability'
 import { createVaultFileStore, fileText } from './vault-file'
 import { registerVaultSettingsIpc } from './vault-settings-ipc'
-import { HTML_PAGE_TEXT, createHtmlPageImportRunner, importHtmlPage, registerHtmlPageImportIpc } from './html-page-import'
+import { HTML_PAGE_TEXT, checkHtmlPageSource, createHtmlPageImportRunner, importHtmlPage, registerHtmlPageImportIpc } from './html-page-import'
 import { registerObjectStatusIpc } from './object-status'
 import { repairSlideWidget, type WidgetRepairOffer } from './widget-repair'
 import { copySlideWidgetDependencies } from './slide-local-files'
@@ -3691,6 +3693,10 @@ ipcMain.handle('slide:render-preview', async (_event, outlinePath: string, outli
           return slidePreviewUrl(focused.editorDeck.key, focused.model.slideId)
         }
         if (typeof focused.model.fullHtml === 'string') {
+          if (focused.previewKey) {
+            authoringPreviewStore.set(focused.previewKey, focused.model.fullHtml)
+            return slidePreviewUrl(focused.previewKey, focused.model.slideId)
+          }
           const marked = await prepareAuthoringSlide.markPreview({
             outlinePath, content: outlineContent, fullHtml: focused.model.fullHtml
           }, embedPreviewArtwork, controller.signal)
@@ -7870,6 +7876,37 @@ for (const [channel, verb] of [['research:list', 'research.list'], ['research:wh
     }
   })
 }
+ipcMain.handle('research:usage-paths', (event, outline: unknown, raw: unknown): [string, string][] => {
+  const editor = editorWindows.get(event.sender.id)
+  if (typeof outline !== 'string' || outline !== editor?.outlinePath || !Array.isArray(raw) || raw.length > 512) return []
+  const resolveLink = researchUsagePathResolver(outline, availableVaults().map(v => v.root))
+  return raw.flatMap((path): [string, string][] => {
+    const resolved = typeof path === 'string' && path.length <= 8192 ? resolveLink(path) : null
+    return resolved ? [[path, resolved]] : []
+  })
+})
+// Remote authoring previews use the existing isolated capture network and return pixels.
+ipcMain.handle('research:web-preview', async (event, outline: unknown, url: unknown, picture: unknown) => {
+  const editor = editorWindows.get(event.sender.id)
+  if (typeof url !== 'string' || url.length > 2048 || typeof outline !== 'string' || editor?.outlinePath !== outline) return null
+  const image = await (picture === true ? researchWebPicture(url) : embedPreviewArtwork(url))
+  return editor.outlinePath === outline ? image : null
+})
+// Copy only a page the research reader validated for this item, into the sender's current talk.
+ipcMain.handle('research:copy-page', async (event, talkDir: unknown, file: unknown, page: unknown, outline: unknown) => {
+  const editor = editorWindows.get(event.sender.id)
+  const refuse = { ok: false, reason: 'outside-vault', message: 'This research page could not be copied into the open talk.' }
+  if (typeof outline !== 'string' || editor?.outlinePath !== outline || typeof page !== 'string') return refuse
+  const reply = await researchReadHandler('research.list', { talkDir, file }, {
+    vaultRootFor: dir => vaultRootFor(dir) ?? null, vaultRoots: availableVaults().map(v => v.root)
+  })
+  const root = writableTalkRoot(outline)
+  const source = reply.ok && 'items' in reply && reply.items[0]?.artefacts.find(asset => asset.file === page && asset.type === 'html')
+  if (!source || !root || editor.outlinePath !== outline) return refuse
+  const checked = checkHtmlPageSource(source.file)
+  if (!checked.ok || checked.real !== source.file) return refuse
+  return importHtmlPage({ root, outlinePath: outline }, source.file, htmlPageRunImport, checked.id, undefined, { alwaysCopy: true })
+})
 ipcMain.handle('research:destinations', () => researchDestinations({ vaultRoot: null, vaultRoots: availableVaults().map(v => v.root) }))
 ipcMain.handle('research:write', async (event, op: unknown, input: unknown) => {
   if (typeof op !== 'string') return { ok: false, error: { code: 'invalid-input', message: 'Choose a research action.' } }

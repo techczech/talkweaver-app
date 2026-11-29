@@ -165,13 +165,15 @@ export function UpdateAnswerNote() {
   }, [timed])
   const api = window.tw?.updates
   if (!view || !api) return null
-  return (
+  // Vault Explorer makes the workspace (including its status bar) inert.
+  return createPortal(
     <div className={`tw-update-note tw-update-note--${view.tone}`} role="status" aria-live="polite" data-update-note data-update-note-tone={view.tone}>
       <button type="button" className="tw-update-note-close" aria-label="Dismiss" onClick={() => setView(null)}>×</button>
       <div className="tw-update-note-title">{view.title}</div>
       <div className="tw-update-note-detail">{view.detail}</div>
       {view.action !== null && <AnswerButtons view={view} onDone={() => setView(null)} onView={setView} />}
-    </div>
+    </div>,
+    document.getElementById('root') ?? document.body
   )
 }
 

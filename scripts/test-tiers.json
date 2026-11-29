@@ -525,6 +525,7 @@
     "test:presenter-bottom-bar",
     "test:presenter-polls",
     "test:reveal-preview-dom",
+    "test:preview-navigation:dom",
     "test:reveal-cross-runtime",
     "test:title-regime",
     "test:slide-foundations",
@@ -641,6 +642,7 @@
     "test:widget-start-size:dom",
     "test:online-content-guidelines:dom",
     "test:authoring-fixes:dom",
+    "test:research-reader:dom",
     "test:research-panel:dom",
     "test:recording-save:dom",
     "test:overview-dom",
@@ -666,6 +668,7 @@
     "test:pathways-docked-dom",
     "test:workspace-pathways-dom",
     "test:start-screen:dom",
+    "test:update-notice-click:dom",
     "test:image-edit:dom",
     "test:local-page-preview:dom",
     "test:capture-network:dom",
@@ -709,6 +712,7 @@
       "test:disk-change-chip-dom",
       "test:authoring-fixes:dom",
       "test:offline-page:dom",
+      "test:research-reader:dom",
       "test:research-panel:dom",
       "test:icon-picker-in-markdown",
       "test:crossed-icons-dom",
@@ -821,6 +825,19 @@
       },
       {
         "paths": [
+          "src/renderer/src/components/UpdateNotices.tsx",
+          "src/renderer/src/components/StatusBar.tsx",
+          "src/renderer/src/components/Toasts.tsx",
+          "src/renderer/src/components/OutlineDiskChangeBar.tsx",
+          "src/renderer/src/update-notices.css",
+          "src/renderer/src/components/vault-gallery/VaultExplorer.tsx"
+        ],
+        "tests": [
+          "test:update-notice-click:dom"
+        ]
+      },
+      {
+        "paths": [
           "src/renderer/src/components/vault-gallery/**",
           "src/renderer/src/components/talklist/**",
           "src/shared/vault-gallery*"
@@ -851,6 +868,7 @@
           "src/shared/research*"
         ],
         "tests": [
+          "test:research-reader:dom",
           "test:research-panel:dom",
           "test:local-page-preview:dom"
         ]
@@ -1000,6 +1018,7 @@
     "test:redesign-sketch:e2e",
     "test:redesign-structure:e2e",
     "test:redesign-right-panel:e2e",
+    "test:research-reader:e2e",
     "test:settings-cli-output:e2e",
     "test:example-vault:e2e",
     "test:example-vault-removal:e2e",

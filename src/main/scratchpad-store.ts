@@ -116,7 +116,7 @@ function itemFrom(value: unknown): ScratchStateItem | null {
   const batch = isRecord(value.batch) ? value.batch : null
   const batchAt = batch ? isoOrNull(batch.at) : null
   if (!addedAt || !batch || !batchAt) return null
-  const source = batch.source === 'agent' ? 'agent' : batch.source === 'slide-browser' ? 'slide-browser' : batch.source === 'sketch' ? 'sketch' : null
+  const source = batch.source === 'agent' ? 'agent' : batch.source === 'slide-browser' ? 'slide-browser' : batch.source === 'sketch' ? 'sketch' : batch.source === 'research' ? 'research' : null
   if (!source) return null
   const item: ScratchStateItem = {
     id, kind, addedAt, batch: { source, at: batchAt },
@@ -424,7 +424,7 @@ export function createScratchpadStore(talkDir: string, options: ScratchpadStoreO
           if (!slide || slide.markdown.length > MAX_SLIDE_MARKDOWN) { skipped++; continue }
           const twin = items.some((i) => i.kind === 'slide' && i.status === 'active' && i.slide?.talkPath === slide.talkPath && i.slide.slideId === slide.slideId && i.slide.markdown === slide.markdown)
           if (twin) { skipped++; continue }
-          items.push({ id: newItemId(), kind: 'slide', addedAt: at, batch: { source: 'slide-browser', at }, group: null, status: 'active', slide })
+          items.push({ id: newItemId(), kind: 'slide', addedAt: at, batch: { source: input.fromResearch === true ? 'research' : 'slide-browser', at }, group: null, status: 'active', slide })
           added++
         }
         return { state: added > 0 ? { ...state, items } : state, result: { added, skipped } }

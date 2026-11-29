@@ -46,7 +46,7 @@ export const SHORTCUT_REGISTRY: ShortcutEntry[] = [
   ...entries('research', [
     ['research.insert', "\u21b5", ["Enter"], "Insert research at cursor", "Insert research at cursor in the research panel or quick picker.", 'Research'],
     ['research.make-slide', "\u2325\u21b5", ["Alt-Enter"], "Make slide from research", "Make slide from research in the research panel or quick picker.", 'Research'],
-    ['research.open', "\u2318\u21b5", ["Mod-Enter"], "Open research item", "Open research item in the research panel or quick picker.", 'Research'],
+    ['research.open', "\u2318\u21b5", ["Mod-Enter"], "Open research item", "Read the selected research item in the main area.", 'Research'],
     ['research.previous', "\u2191", ["ArrowUp"], "Previous research item", "Previous research item in the research panel or quick picker.", 'Research'],
     ['research.next', "\u2193", ["ArrowDown"], "Next research item", "Next research item in the research panel or quick picker.", 'Research'],
     ['research.scope', "⌥Tab", ["Alt-Tab"], "Change research scope", "Option-Tab changes scope. Tab moves to the inspector buttons.", 'Research'],
