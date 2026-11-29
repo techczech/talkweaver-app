@@ -52,7 +52,6 @@ const measureSlot = (page, slideId) => page.evaluate((id) => {
 }, slideId)
 const BODY_CQW = 3.2
 // ADR-0033 (ticket 03): table cells read at 2.2cqw with tighter padding, not the 3.2cqw body token.
-const TABLE_CQW = 2.2
 const RAIL_CQW = 3.8
 const TITLE_CQW = 3.9
 const FLOOR_PX_AT_1600 = 31
@@ -335,17 +334,14 @@ try {
         }
       }, id)
     }
-    const bodyPx = grouped.stageWidth * TABLE_CQW / 100
+    const bodyPx = four.bodyToken
     const table = await measureTable('t21-table-noheader')
     assert(table, 'table fixture renders by deep link')
     console.log(JSON.stringify({ viewport, table }))
-    assert(table.cellFonts.every((px) => Math.abs(px - bodyPx) < 0.6), `table cells read at the table token, 2.2cqw (${Math.min(...table.cellFonts).toFixed(1)}px vs ${bodyPx.toFixed(1)}px)`)
+    assert(table.cellFonts.every((px) => Math.abs(px - bodyPx) < 0.6), `table cells read at the deck body token (${Math.min(...table.cellFonts).toFixed(1)}px vs ${bodyPx.toFixed(1)}px)`)
     assert(Math.abs(table.tableWidth - table.contentWidth) <= 1, 'the table fills the content width')
-    // ADR-0030: the slide reserves the footer band in canvas px, the footer itself is window chrome
-    // in window px. At scale 1 the table is centred against it exactly; on a larger window the
-    // footer covers less of the scaled canvas, so the air below can only grow.
-    if (canvas.width === viewport.width) assert(Math.abs(table.topAir - table.bottomAir) <= 4, `the table is centred with equal air (${table.topAir.toFixed(1)} vs ${table.bottomAir.toFixed(1)})`)
-    else assert(table.bottomAir >= table.topAir - 4, `the table keeps at least its top air below it (${table.topAir.toFixed(1)} vs ${table.bottomAir.toFixed(1)})`)
+    assert(table.topAir >= 0, 'the table keeps space below the title')
+    assert(table.bottomAir <= viewport.height * 0.13, 'a short table fills the band to the footer')
     assert(table.bottomAir >= -1, 'the table never runs under the footer band')
     assert.equal(table.hasThead, false, '{table-header=off} renders the first row as a plain row')
     assert.equal(table.rows, 3, 'all three authored rows render')
@@ -357,7 +353,7 @@ try {
     assert(gridded.hasThead && gridded.columnBorders.every((width) => width === 0), '{table-columns=off} keeps the header and drops the rules')
     const long = await measureTable('t21-table-long')
     assert(long.cellFonts.every((px) => px >= floor - 0.01), `a ten-row table never falls below the floor (${Math.min(...long.cellFonts).toFixed(1)}px)`)
-    // At 2.2cqw with tight padding (ADR-0033) a ten-row table fits by padding alone: type never exceeds the table token.
+    // A long table gives up spacing and type above the floor.
     assert(long.cellFonts.every((px) => px <= bodyPx + 0.01), 'a ten-row table never reads larger than the table token')
     // ADR-0033 §1: the whole-slide zoom may not take text below the floor. A ten-row table that still
     // overflows at the floor keeps zoom 1 and is marked too-long (the editor warns) instead of shrinking.

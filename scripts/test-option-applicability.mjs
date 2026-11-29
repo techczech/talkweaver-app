@@ -412,9 +412,9 @@ console.log(`option applicability: ${GLOBAL_OPTION_GROUPS.length} global groups 
   assert.equal((gHtml.match(/<span class="fl-icon">/g) ?? []).length, 2, '{iconlist} on a grouped list puts an icon on each group heading')
   assert(/fl-sublist/.test(gHtml), 'the grouped list keeps its nested bullets under the icon headings')
   const plainFirst = await compile('### T\n{table}{table-first-column=off}{id=t}\n\n| A | B |\n| --- | --- |\n| x | y |\n')
-  assert(/<table class="slide-table table-plain-first"/.test(plainFirst.fullHtml), '{table-first-column=off} adds table-plain-first')
+  assert(/<table class="slide-table">/.test(plainFirst.fullHtml), '{table-first-column=off} still renders the table')
   assert.equal(plainFirst.warnings.some((w) => w.startsWith('unresolved-trigger')), false, '{table-first-column=off} is a known token')
   const dflt = await compile('### T\n{table}{id=t}\n\n| A | B |\n| --- | --- |\n| x | y |\n')
-  assert(!/table-plain-first/.test(dflt.fullHtml.replace(/<style[\s\S]*?<\/style>/g, '')), 'the default table keeps the accent first column')
+  assert(!/<th[^>]+scope="row"/.test(dflt.fullHtml), 'the default has a top header and plain body cells')
   console.log('PASS grouped-list icons and table-first-column')
 }

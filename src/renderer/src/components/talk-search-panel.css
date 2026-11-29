@@ -1,0 +1,219 @@
+.workspace-panes {
+  --talk-search-width: clamp(17rem, 29vw, 25rem);
+}
+
+.workspace-panes[data-search-gutter]::after {
+  content: '';
+  flex: 0 0 calc(var(--talk-search-width) + 1rem);
+  background: var(--panel);
+  border-inline-start: 1px solid var(--line);
+}
+
+.talk-search {
+  position: fixed;
+  z-index: 28;
+  display: flex;
+  flex-direction: column;
+  width: var(--talk-search-width);
+  max-width: calc(100vw - 1rem);
+  min-height: 0;
+  overflow: hidden;
+  color: var(--ink);
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: .7rem;
+  box-shadow: var(--popover-shadow);
+  font-size: .8125rem;
+}
+
+.talk-search__head, .talk-search__footer, .talk-search__filters, .talk-search__replace-row {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: .25rem;
+}
+
+.talk-search__head {
+  padding: .45rem;
+  background: var(--surface-2);
+}
+
+.talk-search__field {
+  display: flex;
+  align-items: center;
+  flex: 1;
+  min-width: 0;
+  gap: .35rem;
+  padding: 0 .4rem;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: .4rem;
+  min-height: 1.9rem;
+}
+
+.talk-search__field svg { flex: none; }
+.talk-search__field:focus-within { outline: 2px solid var(--focus); outline-offset: -1px; }
+.talk-search__field output { white-space: nowrap; font-variant-numeric: tabular-nums; font-size: .6875rem; color: var(--muted); }
+
+.talk-search input {
+  width: 100%;
+  min-width: 0;
+  font: inherit;
+  color: inherit;
+}
+
+.talk-search__field input {
+  padding: .25rem 0;
+  background: transparent;
+  border: 0;
+  outline: none;
+}
+
+.talk-search button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: .3rem;
+  min-height: 1.75rem;
+  padding: .2rem .45rem;
+  border: 1px solid transparent;
+  border-radius: .35rem;
+  color: inherit;
+  background: transparent;
+  font: inherit;
+}
+
+.talk-search button:enabled { cursor: pointer; }
+.talk-search button:enabled:hover { background: var(--hover); }
+.talk-search button:disabled { opacity: .45; }
+.talk-search button:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+
+button.talk-search__icon { flex: none; width: 1.65rem; padding: 0; }
+button.talk-search__drag:enabled { width: 1.1rem; cursor: grab; touch-action: none; color: var(--muted); }
+button.talk-search__drag:active { cursor: grabbing; }
+
+.talk-search__replace, .talk-search__filters, .talk-search__footer, .talk-search__message {
+  padding: .4rem .6rem;
+  border-top: 1px solid var(--line);
+}
+
+.talk-search__replace { flex: none; }
+.talk-search__replace-row { flex-wrap: wrap; }
+.talk-search__replace-row input {
+  flex: 1 1 5rem;
+  min-height: 1.75rem;
+  padding: .2rem .4rem;
+  border: 1px solid var(--line);
+  border-radius: .35rem;
+  background: var(--panel);
+}
+.talk-search__replace-row input:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+.talk-search__replace-row button { border-color: var(--line); white-space: nowrap; font-size: .75rem; }
+.talk-search button.talk-search__primary { background: var(--accent); color: var(--on-accent); }
+.talk-search button.talk-search__primary:enabled:hover { filter: brightness(1.16); }
+.talk-search__replace p, .talk-search__message { margin: .3rem 0 0; color: var(--muted); font-size: .75rem; }
+
+.talk-search__filters { flex-wrap: wrap; }
+.talk-search__filters button {
+  min-height: 1.35rem;
+  padding: .12rem .4rem;
+  border-color: var(--line);
+  border-radius: 1rem;
+  font-size: .6875rem;
+  white-space: nowrap;
+}
+.talk-search__filters button[aria-pressed="true"] { background: var(--ink); border-color: var(--ink); color: var(--panel); }
+.talk-search__filters span { opacity: .78; }
+
+.talk-search__results {
+  min-height: 0;
+  margin: 0;
+  padding: 0 .45rem;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  list-style: none;
+}
+
+.talk-search__group {
+  display: grid;
+  grid-template-columns: minmax(0, 24%) minmax(0, 1fr);
+  align-items: start;
+  gap: .5rem;
+  padding: .55rem .25rem;
+  border-top: 1px solid var(--line);
+}
+
+.talk-search__thumb {
+  display: grid;
+  place-items: center;
+  aspect-ratio: 16 / 9;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: .3rem;
+  background: var(--surface-2);
+  color: var(--muted);
+}
+.talk-search__thumb img { width: 100%; height: 100%; object-fit: contain; }
+.talk-search__slide { display: flex; align-items: baseline; gap: .35rem; padding-inline: .4rem; overflow-wrap: anywhere; }
+.talk-search__slide span { color: var(--muted); font: .6875rem var(--font-mono); }
+.talk-search__matches button {
+  display: block;
+  width: 100%;
+  text-align: start;
+  overflow-wrap: anywhere;
+  line-height: 1.4;
+}
+.talk-search__matches button[aria-current="true"] { background: var(--hover); border-color: var(--focus); }
+.talk-search__matches small { display: block; color: var(--accent-text); font-size: .6875rem; font-weight: 600; }
+.talk-search__matches [data-read-only] small { color: var(--amber); }
+
+.talk-search mark, .talk-search-location mark {
+  color: #271a07;
+  background: #ffe38a;
+  border-radius: .12rem;
+  box-decoration-break: clone;
+}
+
+.talk-search__footer { flex-wrap: wrap; background: var(--surface-2); }
+.talk-search__options { display: flex; gap: .25rem; }
+.talk-search__options button { border-color: var(--line-strong); }
+.talk-search__options button[aria-pressed="true"] {
+  color: var(--accent-text);
+  border-color: var(--focus);
+  background: var(--accent-soft);
+}
+.talk-search__all-talks { margin-inline-start: auto; }
+.talk-search__footer button { font-size: .75rem; min-height: 1.55rem; }
+
+.talk-search-location {
+  display: block;
+  padding: .32rem .55rem;
+  color: var(--ink);
+  background: var(--panel);
+  border-inline-start: .2rem solid #d39325;
+  font-size: .8125rem;
+  overflow-wrap: anywhere;
+}
+.workspace-slide-stage[data-search-match] { outline: 2px solid #d39325; outline-offset: 2px; }
+
+@media (forced-colors: active) {
+  .talk-search__filters button[aria-pressed="true"],
+  .talk-search__matches button[aria-current="true"] { border-color: Highlight; }
+  .talk-search mark, .talk-search-location mark { color: HighlightText; background: Highlight; forced-color-adjust: none; }
+}
+
+.talk-search-source-mark, .talk-search-carrier mark {
+  color: #271a07;
+  background: #ffe38a;
+  border-radius: .12rem;
+}
+.talk-search-carrier {
+  display: inline-block;
+  margin-inline-start: .6rem;
+  padding-inline: .35rem;
+  border: 1px solid #d39325;
+  border-radius: .25rem;
+  background: var(--panel);
+  color: var(--ink);
+  font: .75rem var(--font-ui);
+}

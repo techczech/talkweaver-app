@@ -10,6 +10,7 @@
 import { COMMAND_REGISTRY, MOVE_TO_COMMAND_IDS, QUOTE_FORM_COMMAND_IDS, type CommandDefinition } from './command-registry.ts'
 import { actionsAt, type PlaceRow } from './place.ts'
 import type { Place } from './command-places.ts'
+import { TABLE_ACTIONS, type TableCommandId } from './objects/table-commands.ts'
 import { TASK_GROUPS, type TaskGroup } from './task-groups.ts'
 
 /** The places in the outline editor where the old slide menu opened (⌘K and right-click). */
@@ -116,6 +117,7 @@ export interface ActionsContext {
   /** The slide at the caret (or the selected strip slide) is a quote slide; the Quote form commands are offered only then. */
   quoteSlide?: boolean
   fileVideo?: boolean
+  tableCell?: boolean
 }
 
 export interface ActionGroup {
@@ -170,6 +172,12 @@ function carriedRowApplies(row: CarriedRow, place: Place, context: ActionsContex
  * the carried ones. The status-bar chip counts this list and the keyboard sheet's Here shows it.
  */
 export function actionRowsAt(place: Place, context: ActionsContext = {}, registry: readonly CommandDefinition[] = COMMAND_REGISTRY): ActionRow[] {
+  if (context.tableCell) {
+    return registry.filter(command => {
+      const table = TABLE_ACTIONS[command.id as TableCommandId]
+      return table && table[1].type !== 'empty'
+    }).map(command => rowOfCommand(command, false))
+  }
   const notUniversal = (command: CommandDefinition): boolean => !UNIVERSAL_COMMAND_IDS.has(command.id)
   const ownRowsOnly = place === 'vault' && context.row === 'vault' && (context.vault ?? 'open') !== 'open'
   const core = ownRowsOnly ? [] : actionsAt(place, registry)

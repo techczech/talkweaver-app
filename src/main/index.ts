@@ -240,10 +240,10 @@ import { createHash, randomBytes, randomUUID } from 'crypto'
 import { execFile, execFileSync, spawn, type ChildProcessByStdio } from 'child_process'
 import type { Readable } from 'stream'
 import { resolve as resolvePath, sep as pathSep, relative as relativePath, isAbsolute } from 'path'
-import { cancelAllThumbnailRenders, cancelThumbnailRender, cancelThumbnailRenders, clearThumbnailFocus, recycleRenderWindow, renderThumbnails, renderThumbnailsIdle, renderWindowProcessId, setThumbnailFocus, supersedeThumbnailRender, thumbnailForeground } from './thumbnails'
+import { cancelAllThumbnailRenders, cancelThumbnailRender, cancelThumbnailRenders, clearThumbnailFocus, recycleRenderWindow, renderThumbnails, renderThumbnailsIdle, renderWindowProcessId, setThumbnailFocus, supersedeThumbnailRender, thumbnailForeground, type ThumbnailDocument } from './thumbnails'
 import { createThumbnailPrewarm, type PrewarmTalk } from './thumbnail-prewarm'
 import { thumbKeysIn } from './thumb-key-resolution'
-import { createVariantThumbnailHandler, createVariantThumbnailRenderer, mediaFingerprint, variantThumbnailBatchScope } from './layout-variant-thumbnail'
+import { createVariantThumbnailHandler, createVariantThumbnailRenderer, fitEnvironmentFingerprint, mediaFingerprint, variantThumbnailBatchScope } from './layout-variant-thumbnail'
 import {
   assetSidecarPath,
   outlineInVault,
@@ -317,6 +317,7 @@ import { ExampleVaultRemoval, windowsOnExample, type OpenAppWindow } from './exa
 import { resolveExampleTrash } from './example-trash-harness'
 import { pathsInVault, pathsOutsideOpenVaults, searchVaults } from './vault-scope'
 import { adoptLegacyThumbDirs, parseThumbUrl, talkThumbDir, thumbFileFor, thumbUrl, touchNamespace } from './thumb-cache-dirs'
+import { htmlResponse } from './html-response'
 import { createConfigFile, type ConfigFile } from './config-file'
 import type { ConfigOverlay } from './settings-overlay'
 import { settingsPageUrl, startSettingsHost, type TalkWeaverSettings } from './settings-host'
@@ -339,7 +340,8 @@ import {
   slidePreviewUrl,
   thumbnailSlides,
   SLIDE_PREVIEW_SURFACES,
-  type SlidePreviewSurface
+  type SlidePreviewSurface,
+  type EncodedEditorDeck
 } from '../shared/slide-preview'
 import { readFile as readFileAsync, readdir as readdirAsync, stat as statAsync, access as accessAsync } from 'fs/promises'
 import { savedRecordingHome,
@@ -3283,6 +3285,7 @@ ipcMain.handle('layout:preview-thumbnails', async () => {
 type IconsModule = {
   searchIcons: (q: string, n?: number) => Array<{ key: string; source: string }>
   iconSvg: (key: string) => string
+  normalizeIconOverrideKey: (key: string) => string | null
   svglBrandMatch: (text: string, options?: { brandContext: boolean }) => string | null
 }
 let iconsModuleCache: { dir: string; mod: IconsModule } | null = null
@@ -3324,7 +3327,7 @@ ipcMain.handle('icons:svg', async (_event, key: string) => {
   try {
     const mod = await loadIconsModule()
     if (!mod) return null
-    const svg = mod.iconSvg(key ?? '')
+    const svg = mod.iconSvg(key ?? '') || mod.iconSvg(mod.normalizeIconOverrideKey(key) ?? '')
     return svg || null
   } catch (e) {
     console.error('[icons:svg]', e)
@@ -3356,14 +3359,17 @@ interface PreparedTalk {
   model: { fullHtml?: unknown; [k: string]: unknown }
   rows: Array<{ [k: string]: unknown }> | null
   previewKey?: string
-  markedEditorPreview?: true
+  editorDeck?: EncodedEditorDeck
   editor?: boolean
 }
 const preparedTalkCache = createPreparedTalkCache<PreparedTalk>({
-  maxEntries: 3,
+  maxEntries: 1,
   maxBytes: 48 * 1024 * 1024,
   retainOversized: false,
-  sizeOf: (entry) => !entry.editor ? Infinity : typeof entry.model.fullHtml === 'string' ? entry.model.fullHtml.length * 2 : 0
+  // Compile, preview and Grid hand off the same revision within one editor update.
+  idleMs: 3_000,
+  sizeOf: (entry) => !entry.editor ? Infinity : entry.editorDeck?.gzip.byteLength ??
+    (typeof entry.model.fullHtml === 'string' ? entry.model.fullHtml.length * 2 : 0)
 })
 
 // Live, variant and share preparations are serialised by preparePass. Separate publishing workers
@@ -3384,6 +3390,21 @@ const prepareTalkOffThread = createPrepareTalkOffThread(join(__dirname, 'prepare
 // Visible authoring work has its own short-lived utility process. An already running deck or
 // design-tile preparation can take seconds and cannot yield partway through its compile.
 const prepareAuthoringSlide = createPrepareTalkOffThread(join(__dirname, 'prepare-talk-worker.js'), forkCompileChild)
+// This process handles one Doctor compile at a time. A stale scan can stop it without
+// interrupting the live editor or the authoring previews.
+const prepareDoctor = createPrepareTalkOffThread(join(__dirname, 'prepare-talk-worker.js'), forkCompileChild)
+async function fingerprintDoctorCompile(outlinePath: string, text: string, signal?: AbortSignal): Promise<string | null> {
+  const compilerDir = getCompilerPath()
+  if (!compilerDir) return null
+  const reply = await buildInGate(preparePass, signal, () => prepareDoctor({
+    compilerDir, outlinePath, text: resolvePooledRefs(text, outlinePath),
+    slug: basename(outlinePath).replace('-outline.md', ''),
+    options: { allowedAssetRoots: assetRootsFor(outlinePath) },
+    doctorFingerprint: true
+  }, signal))
+  return reply.fingerprint ?? null
+}
+
 async function prepareTalk(
   outlinePath: string,
   content: string,
@@ -3415,10 +3436,10 @@ async function prepareTalk(
       testGlobal.__twPrepareCount = (testGlobal.__twPrepareCount ?? 0) + 1
     }
     return gated(async () => {
-      const { model, rows, previewKey, markedEditorPreview } = await prepareTalkOffThread({
+      const { model, rows, previewKey, editorDeck } = await prepareTalkOffThread({
         compilerDir, outlinePath, text: resolved, slug, defaults, options: compileOptions, editor
       })
-      return { slug, model, rows, previewKey, markedEditorPreview, editor }
+      return { slug, model, rows, previewKey, editorDeck, editor }
     })
   }
   return routePreparation(lane, key, group, load, supersedeKey)
@@ -3588,18 +3609,19 @@ const renderVariantThumbnail = createVariantThumbnailRenderer({
     const focused = await prepareAuthoringSlide({
       compilerDir, outlinePath, slug, text: resolvePooledRefs(content, outlinePath),
       options: { ...media, allowedAssetRoots: assetRootsFor(outlinePath) },
-      authoringSlide: { slideId: target.slideId, headingLine: target.headingLine, thumbnail: true, contextual: true, illustration: target.memoryOnly }
+      authoringSlide: { slideId: target.slideId, headingLine: target.headingLine, thumbnail: true, contextual: true, illustration: target.illustration }
     }).catch(() => null)
-    return focused?.rows?.length && typeof focused.model.fullHtml === 'string' ? { ...focused, slug } : null
+    return focused?.rows?.length ? focused : null
   },
-  render: (opts) => renderThumbnails({ ...opts, prune: 'layout' }),
-  cacheDirFor: (outlinePath, slug) => talkThumbCacheDir(outlinePath, slug),
-  urlFor: (slug, name, outlinePath) => thumbUrl(slug, name, vaultIdOf(outlinePath)),
+  render: (opts) => renderThumbnails({ ...opts, cacheDir: '', background: true, memoryOnly: true }),
   documentId: (html, previewKey) => thumbnailDocumentId(html, previewKey),
+  fitEnvironmentFingerprint: outlinePath => fitEnvironmentFingerprint(assetRootsFor(outlinePath)),
   inputsFingerprint: (outlinePath, content) => {
     return mediaFingerprint(outlinePath, resolvePooledRefs(content, outlinePath))
   }
 })
+// Fonts can change outside the standard install folders while the app is away.
+app.on('browser-window-focus', () => renderVariantThumbnail.forgetFitRefusals())
 ipcMain.handle('layout:variant-thumbnail', createVariantThumbnailHandler(outlineRefused, renderVariantThumbnail))
 ipcMain.on('layout:release-variant-batch', (event, batchId: unknown) => {
   const scope = variantThumbnailBatchScope(event.sender.id, batchId)
@@ -3663,12 +3685,15 @@ ipcMain.handle('slide:render-preview', async (_event, outlinePath: string, outli
           authoringSlide: { slideId, contextual: fallbackToDeck === true, ...(typeof headingLine === 'number' && Number.isSafeInteger(headingLine) && headingLine > 0 ? { headingLine } : {}) }
         }, controller.signal).catch(() => null)
         if (controller.signal.aborted) return null
-        if (typeof focused?.model.fullHtml === 'string' && typeof focused.model.slideId === 'string') {
-          const marked = focused.previewKey
-            ? { key: focused.previewKey, html: focused.model.fullHtml }
-            : await prepareAuthoringSlide.markPreview({
-                outlinePath, content: outlineContent, fullHtml: focused.model.fullHtml
-              }, embedPreviewArtwork, controller.signal)
+        if (typeof focused?.model.slideId !== 'string') return null
+        if (focused.editorDeck) {
+          authoringPreviewStore.set(focused.editorDeck.key, focused.editorDeck)
+          return slidePreviewUrl(focused.editorDeck.key, focused.model.slideId)
+        }
+        if (typeof focused.model.fullHtml === 'string') {
+          const marked = await prepareAuthoringSlide.markPreview({
+            outlinePath, content: outlineContent, fullHtml: focused.model.fullHtml
+          }, embedPreviewArtwork, controller.signal)
           controller.signal.throwIfAborted()
           authoringPreviewStore.set(marked.key, marked.html)
           return slidePreviewUrl(marked.key, focused.model.slideId)
@@ -3678,12 +3703,13 @@ ipcMain.handle('slide:render-preview', async (_event, outlinePath: string, outli
     }
     const prepared = await prepareTalk(outlinePath, outlineContent, undefined, undefined, 'live', undefined, { editor: true })
     const fullHtml = prepared?.model.fullHtml
-    if (controller.signal.aborted || typeof fullHtml !== 'string') return null
-    if (prepared?.markedEditorPreview && prepared.previewKey) {
-      const id = prepared.previewKey.slice(0, 24)
-      slidePreviewStore.set(id, fullHtml)
+    if (controller.signal.aborted) return null
+    if (prepared?.editorDeck) {
+      const id = prepared.editorDeck.key.slice(0, 24)
+      slidePreviewStore.set(id, prepared.editorDeck)
       return slidePreviewUrl(id)
     }
+    if (typeof fullHtml !== 'string') return null
     return slidePreviewUrl((await previewDocument(outlinePath, outlineContent, fullHtml, controller.signal)).id)
   } catch (e) {
     if (!controller.signal.aborted) console.error('[slide:render-preview]', e)
@@ -3983,7 +4009,13 @@ async function warmSearchIndex(): Promise<void> {
 // uncached (the explicit 'prewarm' lane, behind every live compile), and its model is
 // dropped as soon as its pictures are written. Renders take the lowest place in the render queue.
 const PREWARM_RENDER_KEY = 'prewarm'
-type PrewarmDeckHeld = { fullHtml: string | null; deckKey?: string; cacheDir: string }
+function thumbnailDocumentOf(prepared: PreparedTalk): ThumbnailDocument | null {
+  if (prepared.editorDeck) return { editorDeck: prepared.editorDeck }
+  const { fullHtml } = prepared.model
+  return typeof fullHtml === 'string' ? { fullHtml } : null
+}
+
+type PrewarmDeckHeld = { document: ThumbnailDocument | null; cacheDir: string }
 const prewarmDecks = new WeakMap<object, PrewarmDeckHeld>()
 const thumbnailPrewarm = createThumbnailPrewarm({
   listTalks: () => {
@@ -4013,19 +4045,21 @@ const thumbnailPrewarm = createThumbnailPrewarm({
     if (!mediaOptions) return null // never the standing defaults: inlining every video is the crash
     const content = await readFileAsync(talk.outlinePath, 'utf8')
     const prepared = await prepareTalk(talk.outlinePath, content, undefined, mediaOptions, 'prewarm')
-    if (!prepared || typeof prepared.model.fullHtml !== 'string') return null
-    const fullHtml = prepared.model.fullHtml
-    const slides = thumbnailSlides((prepared.rows ?? []) as Parameters<typeof thumbnailSlides>[0], thumbnailDocumentId(fullHtml, prepared.previewKey))
-    const held: PrewarmDeckHeld = { fullHtml, deckKey: prepared.previewKey, cacheDir: talkThumbCacheDir(talk.outlinePath, prepared.slug) }
-    const deck = { slides, release: () => { held.fullHtml = null } }
+    if (!prepared) return null
+    const document = thumbnailDocumentOf(prepared)
+    if (!document) return null
+    const documentId = thumbnailDocumentId(document.fullHtml ?? '', prepared.previewKey)
+    const slides = thumbnailSlides((prepared.rows ?? []) as Parameters<typeof thumbnailSlides>[0], documentId)
+    const held: PrewarmDeckHeld = { document, cacheDir: talkThumbCacheDir(talk.outlinePath, prepared.slug) }
+    const deck = { slides, release: () => { held.document = null } }
     prewarmDecks.set(deck, held)
     return deck
   },
   render: async (_talk, deck, slides, paceMs, shouldYield) => {
     const held = prewarmDecks.get(deck)
-    if (!held?.fullHtml) return { interrupted: false }
+    if (!held?.document) return { interrupted: false }
     const { interrupted } = await renderThumbnailsIdle({
-      fullHtml: held.fullHtml, deckKey: held.deckKey, slides, cacheDir: held.cacheDir, requestKey: PREWARM_RENDER_KEY, paceMs, shouldYield
+      ...held.document, slides, cacheDir: held.cacheDir, requestKey: PREWARM_RENDER_KEY, paceMs, shouldYield
     })
     return { interrupted }
   },
@@ -4703,7 +4737,7 @@ async function attemptEditorOutlineSave(_event: Electron.IpcMainInvokeEvent, out
   if (layoutRepair) {
     // Rebuild the bounded edit before writing. This checks the reviewed bytes outside the slide
     // and checks for any change the save would still make, including slide IDs.
-    const plan = planCompetingLayoutRepair(layoutRepair.before, layoutRepair.headingLine, layoutRepair.kind)
+    const plan = planCompetingLayoutRepair(layoutRepair.before, layoutRepair.headingLine, layoutRepair.kind, layoutRepair.token)
     if (!plan.ok) return repairRefusal(plan.error)
     if (plan.text !== content) return repairRefusal('The text to save differs from the reviewed fix. Review it again.')
     const acknowledged = outlineDiskGuard.acknowledged(String(_event.sender.id), outlinePath)
@@ -4790,9 +4824,11 @@ async function attemptEditorOutlineSave(_event: Electron.IpcMainInvokeEvent, out
   if (journalSource?.realPath === savedPath) {
     journalSource.baseDiskHash = journalSource.acknowledgedSaveHash = editorTextHash(written.text)
   }
-  try { editorJournal.acknowledge(savedPath, written.text, content) } catch (error) { console.error('[editor-journal] acknowledge', error) }
+  // Reserve both recovery operations before yielding to a later refused save.
+  void editorJournal.acknowledge(savedPath, written.text, content)
+    .catch(error => console.error('[editor-journal] acknowledge', error))
   lastUnsavedText.delete(savedPath)
-  await outlineRecovery.clear(savedPath).catch(() => undefined)
+  void outlineRecovery.clear(savedPath).catch(() => undefined)
   notifyPathwaysChanged(outlinePath)
   // Share for comments: a shared talk pushes this save in the background (switch 1). Returns at
   // once and never throws — a push failure lands on the share, never on the save.
@@ -4927,8 +4963,7 @@ function layoutScan(root: string): LayoutDoctorTalk[] {
   return report
 }
 
-// Doctor: every outline's unresolved trigger findings. The panel filters to one talk; the
-// vault view shows the whole report. Main only reports — fixes go through the editor.
+// Only the open talk uses verification compiles. The vault report reads source.
 ipcMain.handle('layout:doctor', () => {
   const root = currentVaultRoot()
   return root ? layoutScan(root) : []
@@ -7622,7 +7657,7 @@ const latestThumbnailRequest = createLatestThumbnailRequestHandler(
     prepareTalk(outlinePath, content, undefined, mediaOptions, 'live', undefined, { editor: true }),
   async (input, prepared, owner, isCurrent): Promise<Record<string, string> | null> => {
     if (!prepared) return null
-    const { slug, model } = prepared
+    const { slug } = prepared
     const rows = (prepared.rows ?? []) as Array<{
       content_hash?: string
       render_hash?: string
@@ -7633,8 +7668,9 @@ const latestThumbnailRequest = createLatestThumbnailRequestHandler(
     }>
     // Key on render_hash (layout + block model), NOT content_hash: a layout/trigger change keeps
     // the same content_hash, so keying on it served a STALE thumbnail after every layout edit.
-    const fullHtml = model.fullHtml as string
-    const documentId = thumbnailDocumentId(fullHtml, prepared.previewKey)
+    const document = thumbnailDocumentOf(prepared)
+    if (!document) return null
+    const documentId = thumbnailDocumentId(document.fullHtml ?? '', prepared.previewKey)
     const slides = thumbnailSlides(rows, documentId)
     const cacheDir = talkThumbCacheDir(input.outlinePath, slug)
     const vaultId = vaultIdOf(input.outlinePath)
@@ -7644,9 +7680,10 @@ const latestThumbnailRequest = createLatestThumbnailRequestHandler(
       // (supersedeThumbnailRender below), which lets the capture under way finish and be cached; a
       // closed window or a switched talk still cancels it at once (cancelEditorThumbnails).
       rendered = await renderThumbnails({
-        fullHtml, deckKey: prepared.previewKey, slides, cacheDir, requestKey: `editor:${owner}`,
+        ...document, slides, cacheDir, requestKey: `editor:${owner}`,
         yieldToVariants: input.lane === '',
         prune: input.lane === '' ? 'deck' : undefined,
+        reuseMatchingArtwork: input.lane === '',
         onProgress: input.progress ? (pictures) => {
           if (!isCurrent()) return
           const map: Record<string, string> = {}
@@ -8205,13 +8242,13 @@ const outlineRecovery = createOutlineRecovery(join(app.getPath('userData'), 'rec
 {
   const rekeyRecoveryCopy = outlineRecovery.rekey
   outlineRecovery.rekey = async (from, to, opts) => {
-    try { editorJournal.rekey(from, to, opts) } catch (error) { console.error('[editor-journal] rekey', error) }
-    await rekeyRecoveryCopy(from, to, opts)
+    const journalMove = editorJournal.rekey(from, to, opts).catch(error => console.error('[editor-journal] rekey', error))
+    await rekeyRecoveryCopy(from, to, opts, journalMove)
   }
 }
 const editorJournalSources = new Map<number, {
   outlinePath: string; realPath: string; baseDiskHash: string
-  acknowledgedSaveHash?: string; journalSequence?: number
+  acknowledgedSaveHash?: string
 }>()
 
 // Windows whose close the person confirmed (the close sheet), and whether ⌘Q is under way.
@@ -8309,6 +8346,10 @@ const outlineSlideMerge = createOutlineSlideMerge({
 quitSequence.add({ name: 'Stop directory watch process', stage: 'will-quit', timeoutMs: 0, run: directoryWatchService.stop })
 quitSequence.add({ name: 'Release scratchpad subscriptions', stage: 'will-quit', timeoutMs: 0, run: scratchpadIpc.closeAll })
 quitSequence.add({ name: 'Dispose outline disk guard', stage: 'will-quit', timeoutMs: 0, run: () => outlineDiskGuard.dispose() })
+quitSequence.add({
+  name: 'Flush editor recovery journal', stage: 'will-quit', timeoutMs: 3000,
+  when: () => writeQueuesBusy().includes('editor-journal'), run: editorJournal.flush,
+})
 quitSequence.add({ name: 'Release outline disk watchers', stage: 'will-quit', timeoutMs: 0, run: () => outlineDiskWatchers.releaseAll() })
 configureTalkWriter({
   diskGuard: outlineDiskGuard,
@@ -9175,7 +9216,7 @@ function talkIpcHost() {
     ipcMain, BrowserWindow, E2E, TAKES_ENABLED, app, assetRootsFor, attachLivePageHost, attachLiveWindow,
     browserThumbnailMediaOptions, buildHandoutPagesOffThread, buildTalkPresentFile, buildVaultAssetIndex,
     cancelQuitAttempt, checkEmbedUrl, crossVaultTools, currentVaultRoot, deckWindowOpenOpts, dialog,
-    editorJournal, editorJournalSources, editorRevisions, editorWindows, extractDeckEmbeds, findTalks, getCompilerPath, getConfig, guideLearn,
+    editorJournal, editorJournalSources, editorRevisions, editorWindows, extractDeckEmbeds, findTalks, fingerprintDoctorCompile, getCompilerPath, getConfig, guideLearn,
     handoutPublishing, htmlPageRunImport, invalidateVaultCaches, lastSaveFailed, lastUnsavedText,
     latestThumbnailRequest, ledgerSeal, livePageAllowance, livePageHosts, livePresenterContexts,
     localHandoutWorkerBaseUrl, logThumbnails, maybeOfferOutlineMigration, metadataDefaults, mkdirInVault,
@@ -9361,7 +9402,7 @@ app.whenReady().then(async () => {
   // A second instance on this user-data folder is quitting (the lock above): it starts nothing.
   if (!holdsInstanceLock) return
   openTalks.reset()
-  try { editorJournal.prune() } catch (error) { console.error('[editor-journal] prune', error) }
+  void editorJournal.prune().catch(error => console.error('[editor-journal] prune', error))
   if (vaultProbeTrigger) watchTestVaultProbeTrigger(vaultProbeTrigger)
   sweepTranscriptionTemps()
   // The agent skill: decide once whether this is a first run (before any vault exists), then refresh the
@@ -9681,22 +9722,8 @@ app.whenReady().then(async () => {
         const html = previewId == null ? undefined : slidePreviewStore.get(previewId) ?? authoringPreviewStore.get(previewId) ?? scratchpadPreviewStore.get(previewId)
         const notFound = (): Response => new Response('Preview not found', { status: 404, headers: { 'content-type': 'text/plain; charset=utf-8' } })
         if (html == null) return notFound()
-        if (typeof html !== 'string') return notFound()
-        // Stream the same way as a file body, without keeping an encoded deck-sized copy
-        // in the main process or asking Chromium to accept a single large body chunk.
-        const encoder = new TextEncoder()
-        let offset = 0
-        const body = new ReadableStream({
-          pull(controller) {
-            let end = Math.min(html.length, offset + 128 * 1024)
-            const last = html.charCodeAt(end - 1)
-            if (end < html.length && last >= 0xd800 && last <= 0xdbff) end -= 1
-            if (end > offset) controller.enqueue(encoder.encode(html.slice(offset, end)))
-            offset = end
-            if (offset === html.length) controller.close()
-          }
-        })
-        return new Response(body, { status: 200, headers: { 'content-type': 'text/html; charset=utf-8' } })
+        if (typeof html !== 'string' && !('gzip' in html)) return notFound()
+        return htmlResponse(html)
       }
       const slug = decodeURIComponent(url.hostname)
       const talk = talkBySlug(slug)

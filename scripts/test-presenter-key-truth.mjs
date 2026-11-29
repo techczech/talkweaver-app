@@ -292,10 +292,12 @@ const SURFACE_KEY_IDS = Object.fromEntries(
   [...(surfaceKeysSource.match(/export const SURFACE_KEYS = \{([\s\S]*?)\}/)?.[1] ?? '').matchAll(/'([^']+)':\s*'([^']+)'/g)]
     .map((match) => [match[1], match[2]])
 )
-assert.equal(Object.keys(SURFACE_KEY_IDS).length, 51, 'all rebindable surface keys are read from surfaceKeys.ts')
+assert.equal(Object.keys(SURFACE_KEY_IDS).length, 58, 'all rebindable surface keys are read from surfaceKeys.ts')
 assert.equal(SURFACE_KEY_IDS['previous-slide'], 'app.previous-slide')
 assert.equal(SURFACE_KEY_IDS['next-slide'], 'app.next-slide')
 assert.equal(SURFACE_KEY_IDS.image, 'app.image-search')
+assert.equal(SURFACE_KEY_IDS['app.find'], 'app.find')
+assert.equal(SURFACE_KEY_IDS['talk-search-go'], 'talk-search-go')
 assert.equal(SURFACE_KEY_IDS['find-slides'], 'app.find-slides')
 assert.equal(SURFACE_KEY_IDS['find-icons'], 'app.find-icons')
 assert.equal(SURFACE_KEY_IDS['vault-explorer.open-window'], 'vault-explorer.open-window')

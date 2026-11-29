@@ -16,6 +16,8 @@
 // (GROUP_PLACE_DEFAULTS); keys inside a surface are never offered by place. scripts/test-places.mjs
 // fails when a command has neither, or when a row names a command the registry does not have.
 
+import { TABLE_COMMAND_IDS } from './objects/table-commands.ts'
+
 export const PLACES = [
   'slide-heading',
   'talk-title',
@@ -97,6 +99,12 @@ export const COMMAND_PLACES: Readonly<Record<string, PlaceDeclaration>> = {
   'set-aside-slides': NOT_BY_PLACE,
   'move-selected-slides-to': NOT_BY_PLACE,
   'search-slides-grid': NOT_BY_PLACE,
+  'replace-in-talk': NOT_BY_PLACE,
+  'talk-search-move-next': NOT_BY_PLACE,
+  'talk-search-move-previous': NOT_BY_PLACE,
+  'talk-search-go': NOT_BY_PLACE,
+  'talk-search-go-previous': NOT_BY_PLACE,
+  'talk-search-close': NOT_BY_PLACE,
   'find-slides': NOT_BY_PLACE,
   'find-icons': NOT_BY_PLACE,
   'go-to-line': NOT_BY_PLACE,
@@ -127,6 +135,8 @@ export const COMMAND_PLACES: Readonly<Record<string, PlaceDeclaration>> = {
   'toggle-inspector': ['slide-heading', 'layout-line', 'strip-slide'],
   'insert-board-slide': ['slide-text'],
   'insert-object-table': ['slide-text'],
+  // The table editor has its own context menu. Ordinary caret places do not identify a table cell.
+  ...Object.fromEntries(TABLE_COMMAND_IDS.map(id => [id, NOT_BY_PLACE])),
   'insert-object-mindmap': ['slide-text'],
   'insert-object-chart': ['slide-text'],
   'insert-object-mermaid': ['slide-text'],

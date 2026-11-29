@@ -1,3 +1,5 @@
+import { splitTableRow, tableColumnAlignment } from '../../../compiler/scripts/lib/table-markup.mjs'
+
 // Lifted from WriteFlex src/shared/object-markup.ts (2026-07-25). Framework-free by design — the editor widgets, the compiler previews and the insert builders all hold this one opinion about object bytes.
 
 export type ObjectKind = 'table' | 'mermaid' | 'markmap' | 'svg'
@@ -10,27 +12,16 @@ export type TableModel = {
   separatorAlignments?: Array<TableAlignment | undefined>
 }
 
-function tableCells(line: string): string[] {
-  return line.trim().replace(/^\|/, '').replace(/\|$/, '').split(/(?<!\\)\|/)
-    .map((value) => value.trim().replace(/\\\|/g, '|').replace(/<br\s*\/?>/gi, '\n'))
-}
-
 export function parseTable(source: string): TableModel | null {
   const lines = source.trim().split('\n')
   if (lines.length < 2) return null
-  const all = lines.map(tableCells)
+  const all = lines.map(splitTableRow)
   const separators = all[1]
   if (!separators.length || !separators.every((value) => /^:?-+:?$/.test(value))) return null
   const width = Math.max(...all.map((row) => row.length))
   const pad = (row: string[]): string[] =>
     Array.from({ length: width }, (_, index) => row[index] ?? '')
-  const parsedAlignments = separators.map((value) =>
-    value.startsWith(':') && value.endsWith(':')
-      ? 'center'
-      : value.endsWith(':')
-        ? 'right'
-        : 'left'
-  )
+  const parsedAlignments = separators.map(value => tableColumnAlignment(value))
   const alignments = Array.from(
     { length: width },
     (_, index): TableAlignment => parsedAlignments[index] ?? 'left'
@@ -81,6 +72,34 @@ export function serialiseTable(table: TableModel): string {
     untouchedSeparatorLine ?? line(separators),
     ...rows.slice(1).map(line),
   ].join('\n')
+}
+
+/** Keep the source spelling of the separator and every untouched field in a same-shape edit. */
+export function serialiseTableChange(source: string, next: TableModel): string {
+  const before = parseTable(source)
+  const canonical = serialiseTable(next)
+  const sameShape = before && before.cells.length === next.cells.length && before.alignments.length === next.alignments.length
+  if (!sameShape) return canonical
+  const fallback = canonical.split('\n')
+  const separators = splitTableRow(fallback[1])
+  return source.split('\n').map((line, index) => {
+    if (index >= fallback.length) return line
+    const fields = line.split(/(?<!\\)\|/)
+    const start = line.trimStart().startsWith('|') ? 1 : 0
+    const end = /(?<!\\)\|$/.test(line.trimEnd()) ? fields.length - 1 : fields.length
+    const row = index === 0 ? 0 : index - 1
+    for (let column = 0; column < next.alignments.length; column += 1) {
+      const original = index === 1 ? before.separatorCells?.[column] ?? explicitSeparator(before.alignments[column]) : before.cells[row]?.[column]
+      const value = index === 1 ? separators[column] : next.cells[row]?.[column]
+      if (value === original || value === undefined) continue
+      if (start + column >= end) return fallback[index]
+      const field = fields[start + column]
+      const leading = field.match(/^\s*/)?.[0] ?? ''
+      const trailing = field.slice(leading.length).match(/\s*$/)?.[0] ?? ''
+      fields[start + column] = leading + tableCell(value) + trailing
+    }
+    return fields.join('|')
+  }).join('\n')
 }
 
 // First-token vocabulary from mermaid@11.16.0's vendored detector registry. Keep aliases because

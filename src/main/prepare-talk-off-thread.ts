@@ -20,6 +20,7 @@
 // (prepare-talk-utility-process.ts); tests pass a fake, or a plain Node child process. This file
 // imports nothing of Electron, so plain-Node tests load it as it is.
 import type { MarkedPreview, MarkPreviewRequest, PrepareTalkJob, PrepareTalkMessage, PrepareTalkReply } from './prepare-talk-worker'
+import type { EncodedEditorDeck } from '../shared/slide-preview'
 import type { PreviewVariant } from './preview-variant'
 
 export type PrepareTalkRequest = Omit<PrepareTalkJob, 'id'>
@@ -27,7 +28,8 @@ export type PrepareTalkAnswer = {
   model: Record<string, unknown>
   rows: Array<Record<string, unknown>> | null
   previewKey?: string
-  markedEditorPreview?: true
+  editorDeck?: EncodedEditorDeck
+  fingerprint?: string | null
   previewReady?: Promise<PreviewVariant | undefined>
 }
 type WithoutId<T> = T extends { id: number } ? Omit<T, 'id'> : never
@@ -62,6 +64,7 @@ type Job<T> = {
   send: (message: Message) => void
   finish: () => void
   variantDeadline: () => void
+  retireIfAlone: (error: Error) => boolean
 }
 type Slot = { child: CompileChild; jobs: Map<number, Waiting>; retired: boolean }
 
@@ -79,14 +82,17 @@ export function createPrepareTalkOffThread(childPath: string, spawn: SpawnCompil
     slot.jobs.clear()
     for (const job of jobs) job.fail(error)
   }
-  /** A job that gets no answer in time: the child is retired and killed, every job it held fails. */
-  function expire(slot: Slot): void {
+  function retire(slot: Slot, error: Error): void {
     if (slot.retired) return
     slot.retired = true
     drop(slot)
     try { slot.child.kill() } catch { /* already gone */ }
-    failAll(slot, new Error(`The talk could not be compiled (the compile took longer than ${formatLimit(deadlineMs)}).`))
+    failAll(slot, error)
     armIdle()
+  }
+  /** A child that gives no answer in time is retired. */
+  function expire(slot: Slot): void {
+    retire(slot, new Error(`The talk could not be compiled (the compile took longer than ${formatLimit(deadlineMs)}).`))
   }
   function drop(slot: Slot): void {
     if (current === slot) current = null
@@ -145,6 +151,11 @@ export function createPrepareTalkOffThread(childPath: string, spawn: SpawnCompil
       const send = (message: Message): void => slot.child.postMessage({ ...message, id })
       const waiting = listen({
         resolve, reject, finish, send,
+        retireIfAlone(error) {
+          if (slot.jobs.size !== 1) return false
+          retire(slot, error)
+          return true
+        },
         variantDeadline: () => {
           clearTimeout(timer)
           timer = setTimeout(() => expire(slot), Math.min(VARIANT_DEADLINE_MS, deadlineMs))
@@ -163,12 +174,14 @@ export function createPrepareTalkOffThread(childPath: string, spawn: SpawnCompil
 
   function prepareTalkOffThread(request: PrepareTalkRequest, signal?: AbortSignal): Promise<PrepareTalkAnswer> {
     if (signal?.aborted) return Promise.reject(signal.reason)
-    return submit<PrepareTalkAnswer>(request, ({ resolve, reject, finish, send, variantDeadline }) => {
+    return submit<PrepareTalkAnswer>(request, ({ resolve, reject, finish, send, variantDeadline, retireIfAlone }) => {
       const done = (): void => {
         signal?.removeEventListener('abort', cancel)
         finish()
       }
       const cancel = (): void => {
+        // The Doctor has a dedicated process. Retiring it stops an in-flight full-deck compile.
+        if (request.doctorFingerprint && retireIfAlone(new Error('Doctor scan cancelled'))) return
         try { send({ kind: 'cancel-preview' }) } catch { /* the child has already stopped */ }
         fail(new Error('Preview cancelled'))
       }
@@ -195,7 +208,7 @@ export function createPrepareTalkOffThread(childPath: string, spawn: SpawnCompil
           } else {
             done()
           }
-          resolve({ model: answer.model, rows: answer.rows, previewKey: answer.previewKey, markedEditorPreview: answer.markedEditorPreview, previewReady })
+          resolve({ model: answer.model, rows: answer.rows, previewKey: answer.previewKey, editorDeck: answer.editorDeck, fingerprint: answer.fingerprint, previewReady })
         }
       }
     })

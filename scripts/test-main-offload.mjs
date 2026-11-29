@@ -17,11 +17,43 @@
  */
 import { strict as assert } from 'node:assert'
 import { createHash } from 'node:crypto'
+import { gunzipSync, gzipSync } from 'node:zlib'
 import { mkdtemp, readFile, readdir, rm, writeFile, mkdir, symlink, lstat, link, unlink, rename as renamePath } from 'node:fs/promises'
 import { existsSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { summariseTypingDelay } from '../e2e/lib/typing-delay.mjs'
+
+{
+  const { htmlResponse } = await import('../src/main/html-response.ts')
+  const html = '<!doctype html>' + 'a'.repeat(128 * 1024 - 16) + '🌱'.repeat(100_000)
+  const response = htmlResponse({ gzip: gzipSync(html), key: 'large-preview' })
+  assert.equal(response.headers.get('content-type'), 'text/html; charset=utf-8')
+  assert.equal(response.headers.get('cache-control'), 'no-store')
+  const chunks = []
+  for await (const chunk of response.body) chunks.push(chunk)
+  assert.ok(chunks.length > 1 && chunks.every(chunk => chunk.byteLength <= 128 * 1024))
+  assert.equal(Buffer.concat(chunks).toString(), html, 'the gzip stream preserves UTF-8 across chunk boundaries')
+  console.log('PASS the preview protocol streams a multi-chunk gzip document')
+}
+
+{
+  const startedAt = 100
+  const first = { start: 110, end: 275 }
+  const second = { start: 275, end: 475 }
+  const third = { start: 475, end: 595 }
+  const result = summariseTypingDelay({ startedAt, samples: [first, second, third], journalFlushes: [
+    { start: 111, end: 260 }, { start: 275, end: 310 }, { start: 320, end: 360 }, { start: 610, end: 750 }
+  ] })
+  assert.deepEqual(result, { max: 200, p95: 200, unaccountedMax: 125, journalStalls: [
+    { after: 10, delay: 165, journalMs: 149, remaining: 16 },
+    { after: 175, delay: 200, journalMs: 75, remaining: 125 }
+  ] })
+  assert.equal(summariseTypingDelay({ startedAt, samples: [third], journalFlushes: [] }).unaccountedMax, 120)
+  assert.equal(summariseTypingDelay({ startedAt, samples: [first], journalFlushes: [{ start: 105, end: 260 }] }).unaccountedMax, 15)
+  console.log('PASS typing delay keeps all unattributed time and deducts only timed journal overlap')
+}
 
 /** The identity a variant descriptor records for the file written this run (preview-variant.ts). */
 async function fileIdentity(path) {
@@ -36,6 +68,7 @@ const { previewVariantBytes: previewVariant, usablePreviewVariant, createPreview
 const { prepareSearchRows } = await src('src/main/search-rows-off-process.ts')
 const { createSearchIndexPersistence } = await src('src/main/search-index-persistence.ts')
 const { writeGeneratedFile, writeTextInSlices } = await src('src/main/generated-file-write.ts')
+const { htmlResponse } = await src('src/main/html-response.ts')
 const { markSlidePreviewHtml } = await src('src/shared/slide-preview.ts')
 const { talkDesignSamples } = await src('src/shared/talk-design-samples.ts')
 const { editFrontmatterText } = await src('src/shared/frontmatter-editor.ts')
@@ -67,13 +100,29 @@ try {
     assert.equal(answer.preview, undefined, 'and no preview')
     assert.equal(answer.previewKey, undefined, 'and no preview key')
 
+    const doctorJob = {
+      compilerDir, outlinePath, text: outline('Doctor fingerprint'), slug: 'talk',
+      options: { allowedAssetRoots: [vault] }
+    }
+    const doctor = await compile({ ...doctorJob, doctorFingerprint: true })
+    assert.match(doctor.fingerprint, /^[a-f0-9]{64}$/)
+    assert.deepEqual(doctor.model, {}, 'no deck reaches main for a Doctor check')
+    assert.equal(doctor.rows, null, 'projection rows stay in the worker for a Doctor check')
+    assert.equal(doctor.previewKey, undefined)
+    assert.equal(doctor.previewReady, undefined)
+    const other = await compile({ ...doctorJob, text: outline('A change in the deck'), doctorFingerprint: true })
+    assert.notEqual(doctor.fingerprint, other.fingerprint)
+
     const live = await compile({
       compilerDir, outlinePath, text: outline('Live editor'), slug: 'talk', editor: true,
       options: { allowedAssetRoots: [vault] }
     })
-    assert.deepEqual(Object.keys(live.model), ['fullHtml'], 'media and the complete model stay in the compiler')
-    assert.equal(live.markedEditorPreview, true)
-    assert.match(live.model.fullHtml, /data-tw-paint-ready/)
+    assert.deepEqual(live.model, {}, 'neither the full HTML nor the complete model crosses to main')
+    assert.equal(live.editorDeck?.key, live.previewKey)
+    const markedEditor = gunzipSync(live.editorDeck.gzip)
+    assert.match(markedEditor.toString(), /data-tw-paint-ready/)
+    assert.equal(createHash('sha256').update(markedEditor).digest('hex'), live.previewKey)
+    assert.deepEqual(Buffer.from(await htmlResponse(live.editorDeck).arrayBuffer()), markedEditor, 'both protocol consumers receive the original marked HTML')
     assert.equal(live.previewReady, undefined, 'editor compiles create no file')
 
     const contextualText = ['---', 'outline_version: 2', '---', '', '### A', '{id=a}', '', 'Other slide.', '',
@@ -84,8 +133,10 @@ try {
       authoringSlide: { slideId: 'b', contextual: true, thumbnail: true }
     })
     assert.deepEqual(contextual.rows?.map(row => row.slide_id), ['b'])
-    assert.match(contextual.model.fullHtml, /<section class="slide[^"]*"[^>]*data-id="b"/)
-    assert.doesNotMatch(contextual.model.fullHtml, /Other slide\./)
+    assert.equal(contextual.model.fullHtml, undefined, 'a focused render keeps its HTML compressed in main')
+    const contextualHtml = await htmlResponse(contextual.editorDeck).text()
+    assert.match(contextualHtml, /<section class="slide[^"]*"[^>]*data-id="b"/)
+    assert.doesNotMatch(contextualHtml, /Other slide\./)
     assert.equal(contextual.previewReady, undefined)
 
     const samples = talkDesignSamples([

@@ -54,7 +54,7 @@ await check('async widget height cache is bounded', () => {
   assert.equal(cache.get('c'), 120)
 })
 
-await check('trigger-table cells strip lexer icon tokens', () => {
+await check('trigger-table cells preserve their authored table icon tokens', () => {
   assert.equal(typeof widgets.triggerTable, 'function', 'triggerTable is not exported for its pure model test')
   const model = widgets.triggerTable([
     '- Role {icon=lucide:brain}',
@@ -62,10 +62,8 @@ await check('trigger-table cells strip lexer icon tokens', () => {
     '- Literal {a, b}',
     '  - Kept'
   ].join('\n'))
-  assert.deepEqual(model.cells, [
-    ['Role', 'Literal {a, b}'],
-    ['Oracle', 'Kept']
-  ])
+  assert.deepEqual(model.header, ['Role {icon=lucide:brain}', 'Literal {a, b}'])
+  assert.deepEqual(model.rows, [['Oracle {brain}', 'Kept']])
 })
 
 await check('empty fenced objects return neutral ready-to-type prompts', () => {

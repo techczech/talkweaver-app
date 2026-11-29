@@ -104,6 +104,8 @@ export function nextPictureStep(
 export interface VariantPictureSlots {
   /** Take a slot if one is free. */
   take(): boolean
+  /** Let active requests finish and defer new ones until the foreground preview is ready. */
+  pause(): () => void
   /** Give a slot back (the answer arrived, stale or not); queues waiting for one are told. */
   release(): void
   /** Be told when a slot frees. Returns the unsubscribe. */
@@ -113,22 +115,38 @@ export interface VariantPictureSlots {
 
 export function createVariantPictureSlots(max: number = VARIANT_PICTURE_POLICY.maxInFlight): VariantPictureSlots {
   let used = 0
+  let pauses = 0
   const listeners: Array<() => void> = []
+  function wake(): void {
+    if (pauses) return
+    // Round robin: the queue told first this time is told last next time, so no surface starves.
+    const turn = [...listeners]
+    if (listeners.length > 1) listeners.push(listeners.shift() as () => void)
+    for (const listener of turn) {
+      if (used >= max) break
+      listener()
+    }
+  }
   return {
     take() {
-      if (used >= max) return false
+      if (pauses || used >= max) return false
       used += 1
       return true
     },
+    pause() {
+      pauses += 1
+      let active = true
+      return () => {
+        if (!active) return
+        active = false
+        pauses -= 1
+        // A React commit can release the compile pause and acquire the paint pause together.
+        if (!pauses) queueMicrotask(wake)
+      }
+    },
     release() {
       used = Math.max(0, used - 1)
-      // Round robin: the queue told first this time is told last next time, so no surface starves.
-      const turn = [...listeners]
-      if (listeners.length > 1) listeners.push(listeners.shift() as () => void)
-      for (const listener of turn) {
-        if (used >= max) break
-        listener()
-      }
+      wake()
     },
     onFree(listener) {
       listeners.push(listener)
@@ -154,6 +172,8 @@ export interface VariantPictureQueue<Request> {
   reset(contentKey: string, request: Request | null, slideKey?: string): void
   /** The keys wanted now, most important first. */
   want(keys: readonly string[]): void
+  /** Allow the next wanted set to recheck these settled keys. */
+  forgetSettled(keys: readonly string[]): void
   /** Requests out from this queue right now and holding a slot, stale text included (for tests). */
   inFlight(): number
   /** Stop: no more requests; answers still out are dropped and their slots freed. */
@@ -245,6 +265,11 @@ export function createVariantPictureQueue<Request>(
       if (leftSlide) abandonRunning()
     },
     want(keys) { wanted = [...keys]; pump() },
+    forgetSettled(keys) {
+      for (const key of keys) {
+        if (done.delete(key)) counts.delete(key)
+      }
+    },
     inFlight: () => running.size,
     dispose() { disposed = true; wanted = []; unsubscribe(); abandonRunning() }
   }

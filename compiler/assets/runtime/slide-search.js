@@ -95,6 +95,7 @@ const SlideSearch = (() => {
   function parseQuery(raw, opts = {}) {
       const operators = opts.operators ?? true;
       const prefixes = opts.prefixes ?? true;
+      const termCase = (text) => opts.matchCase ? text : text.toLowerCase();
       const s = String(raw ?? '');
       const q = { scope: 'all', exact: false, text: s, terms: [], types: [], from: [] };
       const op = operators ? OPERATOR_RE.exec(s) : null;
@@ -102,7 +103,7 @@ const SlideSearch = (() => {
           const which = op[1].toLowerCase();
           const text = stripWrappingQuotes(op[2].trim());
           q.text = text;
-          q.terms = text.toLowerCase().split(/\s+/).filter(Boolean);
+          q.terms = termCase(text).split(/\s+/).filter(Boolean);
           if (which === 'e')
               q.exact = true;
           else
@@ -110,7 +111,7 @@ const SlideSearch = (() => {
           return q;
       }
       if (!prefixes) {
-          q.terms = s.toLowerCase().split(/\s+/).filter(Boolean);
+          q.terms = termCase(s).split(/\s+/).filter(Boolean);
           return q;
       }
       const list = words(s.trim());
@@ -122,7 +123,7 @@ const SlideSearch = (() => {
               const type = TYPE_BY_PREFIX[prefix[1].toLowerCase()];
               if (!q.types.includes(type))
                   q.types.push(type);
-              const rest = prefix[2].replace(/"/g, '').toLowerCase();
+              const rest = termCase(prefix[2].replace(/"/g, ''));
               if (rest)
                   q.terms.push(rest);
               continue;
@@ -132,13 +133,13 @@ const SlideSearch = (() => {
               let value = from[1];
               if (!value && i + 1 < list.length)
                   value = list[++i];
-              value = value.replace(/"/g, '').toLowerCase();
+              value = termCase(value.replace(/"/g, ''));
               if (value)
                   q.from.push(value);
               continue;
           }
           plain.push(word);
-          q.terms.push(word.replace(/"/g, '').toLowerCase());
+          q.terms.push(termCase(word.replace(/"/g, '')));
       }
       q.terms = q.terms.filter(Boolean);
       q.text = plain.length === list.length ? s : plain.join(' ');

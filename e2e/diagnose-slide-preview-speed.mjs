@@ -4,7 +4,7 @@ import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { launchApp, createAppScratch } from './lib/launch-app.mjs'
-import { openTalkByTitle } from './lib/talklist.mjs'
+import { openTalkByTitle, showTalkView } from './lib/talklist.mjs'
 
 const SAMPLES = 5
 const BUDGET_MS = 250
@@ -44,6 +44,16 @@ writeFileSync(outlinePath, [
 writeFileSync(join(scratch.userData, 'config.json'), JSON.stringify({ vaultRoot: vault, openInView: 'markdown' }))
 
 const { app, page } = await launchApp({ scratch })
+const protocolTrace = []
+function recordProtocol(kind, url, detail) {
+  if (!url.startsWith('twpresent://preview/')) return
+  protocolTrace.push({ kind, url, detail, at: performance.timeOrigin + performance.now() })
+  if (protocolTrace.length > 24) protocolTrace.shift()
+}
+page.on('request', request => recordProtocol('request', request.url()))
+page.on('response', response => recordProtocol('response', response.url(), response.status()))
+page.on('requestfailed', request => recordProtocol('failed', request.url(), request.failure()?.errorText))
+
 await app.evaluate(({ BrowserWindow, ipcMain }) => {
   const windows = BrowserWindow.getAllWindows()
   if (windows.some(win => win.isVisible())) throw Error('Expected a hidden test window')
@@ -60,8 +70,13 @@ await app.evaluate(({ BrowserWindow, ipcMain }) => {
       try {
         if (channel === 'slide:render-preview' && globalThis.previewSpeedRefuse) return null
         const result = await handler(...args)
-        if (channel === 'slide:render-preview' && args[4] == null && typeof result === 'string') {
-          deckRevisions.set(result, createHash('sha256').update(args[2]).digest('hex'))
+        if (channel === 'slide:render-preview') {
+          span.surface = args[3]
+          span.focused = args[4] != null
+          span.preview = typeof result === 'string' ? result : null
+          if (!span.focused && span.preview) {
+            deckRevisions.set(result, createHash('sha256').update(args[2]).digest('hex'))
+          }
         }
         return result
       } finally {
@@ -79,17 +94,64 @@ const frames = {
 }
 const active = 'main.deck .slide.active'
 const results = []
-const mod = process.platform === 'darwin' ? 'Meta' : 'Control'
+
+// Keep the failing assertion as the cause, even if one renderer cannot answer diagnostics.
+async function diagnostic(read) {
+  let timer
+  try {
+    return await Promise.race([
+      read(),
+      new Promise(resolve => { timer = setTimeout(() => resolve({ error: 'Diagnostic timed out' }), 5000) })
+    ])
+  } catch (error) {
+    return { error: String(error) }
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+async function previewFailure(view, error, expected) {
+  const visible = page.locator(frames[view])
+  const [stage, documents, ipc] = await Promise.all([
+    diagnostic(() => visible.evaluateAll(nodes => ({
+      heading: document.querySelector('.tw-right-who')?.textContent,
+      previewError: document.querySelector('.tw-inspector-preview-error')?.textContent,
+      frames: nodes.flatMap(node => [...node.parentElement.querySelectorAll('iframe')].map(frame => ({
+        src: frame.getAttribute('src'), hidden: frame.getAttribute('aria-hidden'),
+        visible: !!frame.getClientRects().length && getComputedStyle(frame).visibility === 'visible'
+      })))
+    }))),
+    diagnostic(() => Promise.all(page.frames().filter(frame => frame.parentFrame()).map(async frame => ({
+      url: frame.url(),
+      state: await diagnostic(() => frame.evaluate(() => ({
+        ready: document.readyState, slides: document.querySelectorAll('main.deck .slide').length,
+        active: document.querySelector('main.deck .slide.active')?.dataset.id,
+        text: document.querySelector('main.deck .slide.active')?.textContent?.trim().slice(0, 120)
+      })))
+    })))),
+    diagnostic(() => app.evaluate(() => globalThis.previewSpeedTrace.slice(-24)))
+  ])
+  const surface = view === 'markdown' ? 'detail' : 'workspace'
+  const rereadUrl = stage.frames?.find(frame => frame.hidden !== 'true' && frame.src?.startsWith('twpresent://preview/'))?.src
+    ?? (Array.isArray(ipc) ? ipc.findLast(span => span.surface === surface && span.preview)?.preview : undefined)
+  const reread = rereadUrl && await diagnostic(() => app.evaluate(async ({ net }, url) => {
+    const response = await net.fetch(url, { signal: AbortSignal.timeout(3000) })
+    const body = await response.text()
+    return {
+      url, status: response.status, type: response.headers.get('content-type'), length: body.length,
+      hasLastSlide: body.includes('data-id="field-95"'), hasPreviewBridge: body.includes('data-tw-paint-ready')
+    }
+  }, rereadUrl))
+  return new Error(`Preview readiness failed: ${JSON.stringify({ view, expected, stage, documents, ipc, protocol: protocolTrace, reread })}`,
+    { cause: error })
+}
 
 async function waitForSlide(view, slideId, canary) {
   const locator = page.frameLocator(frames[view]).locator(`${active}[data-id="${slideId}"]`)
   try {
     await locator.getByText(canary, { exact: true }).first().waitFor()
   } catch (error) {
-    const heading = await page.locator('.tw-right-who').allTextContents()
-    const src = await page.locator(frames[view]).evaluateAll(nodes => nodes.map(node => node.src))
-    const shown = await page.frameLocator(frames[view]).locator(active).allTextContents().catch(() => [])
-    throw new Error(JSON.stringify({ view, slideId, canary, heading, src, shown }), { cause: error })
+    throw await previewFailure(view, error, { slideId, canary })
   }
   return locator
 }
@@ -118,6 +180,11 @@ await page.addInitScript(({ active }) => {
 }, { active })
 
 await openTalkByTitle(page, 'Field notes', { view: 'markdown' })
+try {
+  await page.frameLocator(frames.markdown).locator(active).waitFor()
+} catch (error) {
+  throw await previewFailure('markdown', error, 'initial active slide')
+}
 
 async function watch(view, id, before, after, navigation = false) {
   await page.evaluate(({ selector, id, before, after, navigation }) => {
@@ -190,11 +257,11 @@ async function record(view, kind, sample) {
 
 async function measureNavigation(view) {
   const markdown = '[data-view="markdown"] .cm-content'
-  if (view === 'slide') await page.keyboard.press(`${mod}+4`)
-  await page.locator(markdown).waitFor()
-  await position(markdown, 52, 'Navigation 52')
-  await waitForSlide('markdown', 'field-52', 'Navigation 52')
-  if (view === 'slide') await page.keyboard.press(`${mod}+1`)
+  if (view === 'slide') await enterSlideView(52, 'Navigation 52')
+  else {
+    await position(markdown, 52, 'Navigation 52')
+    await waitForSlide('markdown', 'field-52', 'Navigation 52')
+  }
   // Autosave can adopt normalised Trigger lines into the buffer before the clean navigation run.
   const base = await waitForCurrentDeck(view)
   await page.frameLocator(frames[view]).locator('main.deck:has([data-id="field-95"]) .slide.active[data-id="field-52"]').waitFor()
@@ -224,37 +291,40 @@ async function waitForCurrentDeck(view) {
   const deadline = Date.now() + timeout
   while (Date.now() < deadline) {
     const source = await editor.evaluate(element => element.cmTile.root.view.state.doc.toString())
-    const base = (await page.locator(frames[view]).getAttribute('src'))?.split('#')[0]
+    const src = await page.locator(frames[view]).evaluateAll(nodes => nodes[0]?.src)
+    const base = src?.split('#')[0]
     if (base && readFileSync(outlinePath, 'utf8') === source) {
       const revision = createHash('sha256').update(source).digest('hex')
       const current = await app.evaluate((_electron, { base, revision }) =>
         globalThis.previewSpeedDeckRevisions.get(base) === revision, { base, revision })
-      if (current) return base
+      if (current) {
+        const ready = await page.frameLocator(frames[view]).locator(active).evaluateAll(([node]) =>
+          node?.getClientRects().length && { url: location.href, slideId: node.dataset.id })
+        if (ready && ready.url === src && (!new URL(src).hash || src.endsWith('#' + encodeURIComponent(ready.slideId)))) return base
+      }
     }
     await delay(25)
   }
-  throw Error(`The saved outline and the loaded ${view} deck did not converge`)
+  throw await previewFailure(view, new Error('The saved outline and the painted deck did not converge'), 'current deck')
+}
+
+async function enterSlideView(index, text) {
+  // Do not retarget the Inspector while it is still restoring the previous view's selection.
+  await showTalkView(page, 'markdown')
+  await waitForCurrentDeck('markdown')
+  await position('[data-view="markdown"] .cm-content', index, text)
+  await waitForSlide('markdown', `field-${index}`, text)
+  await showTalkView(page, 'slide')
 }
 
 for (const view of ['markdown', 'slide']) {
-  await page.keyboard.press(`${mod}+${view === 'markdown' ? 4 : 1}`)
   const editable = `[data-view="${view}"] .cm-content[contenteditable="true"]`
-  await page.locator(editable).waitFor()
-  await page.frameLocator(frames[view]).locator(active).waitFor()
   for (const [offset, kind] of kinds.entries()) {
     const index = 48 + offset
     const id = `field-${index}`
     const marker = textFor(kind)
     const initial = view === 'slide' ? marker + 'abcde' : marker
-    if (view === 'slide') {
-      const markdown = '[data-view="markdown"] .cm-content'
-      await page.keyboard.press(`${mod}+4`)
-      await page.locator(markdown).waitFor()
-      await position(markdown, index, initial)
-      await waitForSlide('markdown', id, initial)
-      await page.keyboard.press(`${mod}+1`)
-      await page.locator(editable).waitFor()
-    }
+    if (view === 'slide') await enterSlideView(index, initial)
     await position(editable, index, initial)
     const slide = await waitForSlide(view, id, initial)
     for (let sample = 0; sample < SAMPLES; sample++) {
@@ -272,12 +342,7 @@ for (const view of ['markdown', 'slide']) {
 }
 
 // A failed new revision reports the error and keeps the last good picture.
-await page.keyboard.press(`${mod}+4`)
-const markdown = '[data-view="markdown"] .cm-content'
-await page.locator(markdown).waitFor()
-await position(markdown, 52, 'Navigation 52')
-await waitForSlide('markdown', 'field-52', 'Navigation 52')
-await page.keyboard.press(`${mod}+1`)
+await enterSlideView(52, 'Navigation 52')
 await waitForSlide('slide', 'field-52', 'Navigation 52')
 await app.evaluate(() => { globalThis.previewSpeedRefuse = true })
 await position('[data-view="slide"] .cm-content', 52, 'Navigation 52')

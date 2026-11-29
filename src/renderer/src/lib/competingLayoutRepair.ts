@@ -17,7 +17,7 @@ export async function applyCompetingLayoutRepair(
 ): Promise<string | null> {
   const result = await apply(path, async (base) => {
     if (signal?.aborted) throw new Error(CANCELLED)
-    const current = planCompetingLayoutRepair(base, plan.headingLine, plan.kind)
+    const current = planCompetingLayoutRepair(base, plan.headingLine, plan.kind, plan.token)
     if (!current.ok || current.text !== plan.text) throw new Error('The reviewed lines no longer match the repair. Review the fix again.')
     let interrupt!: (error: Error) => void
     const interrupted = new Promise<never>((_resolve, reject) => { interrupt = reject })
@@ -28,7 +28,7 @@ export async function applyCompetingLayoutRepair(
       const identical = await Promise.race([Promise.resolve().then(() => verify(base, plan.text)), interrupted])
       if (signal?.aborted) throw new Error(CANCELLED)
       if (identical === null) throw new Error('The compiler could not check the fix. Try again.')
-      if (!identical) throw new Error(plan.kind
+      if (!identical) throw new Error(plan.kind === 'list-without-points'
         ? 'The repair would change other slides. Check the attributes in Markdown.'
         : 'The compiled slides would change. Check the attributes in Markdown.')
     } finally {
@@ -37,6 +37,6 @@ export async function applyCompetingLayoutRepair(
     }
     onSaving?.()
     return plan.text
-  }, { base: reviewed, ownUndoStep: true, layoutRepair: { before: reviewed, headingLine: plan.headingLine, ...(plan.kind ? { kind: plan.kind } : {}) } })
+  }, { base: reviewed, ownUndoStep: true, layoutRepair: { before: reviewed, headingLine: plan.headingLine, ...(plan.kind ? { kind: plan.kind } : {}), ...(plan.token ? { token: plan.token } : {}) } })
   return result.ok ? null : result.error
 }

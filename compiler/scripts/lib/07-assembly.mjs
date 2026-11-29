@@ -918,8 +918,8 @@ export async function buildDeckHtmlFromModel(model, authoringSlideIndex, illustr
 <body data-tw-illustration><main class="deck"${deckFont}><div class="stage" id="stage">${sample}</div></main></body></html>`;
   }
   let html = updateDeckTitle(replaceSlideSections(templateHtml, allSlides), model.title);
-  // Keep the full export byte-identical for decks that use neither opt-in design.
-  if (slideMarkup.some(markup => /class="slide-table[^"]*\btable-row-bands\b|class="slot" data-slot-side="above"/.test(markup))) {
+  // Keep the extra media layout CSS out of decks that do not use it.
+  if (slideMarkup.some(markup => /class="slot" data-slot-side="above"/.test(markup))) {
     const designCss = await readFile(resolve(scriptDir, "..", "assets/opt-in-slide-designs.css"), "utf8");
     html = html.replace("</style>", () => `${designCss}</style>`);
   }

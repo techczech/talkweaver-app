@@ -42,7 +42,8 @@ import SlidesOrganizer from './src/renderer/src/components/SlidesOrganizer.tsx'
 import GridView from './src/renderer/src/components/GridView.tsx'
 import { publishStripNumbers } from './src/renderer/src/lib/stripNumbers.ts'
 import { publishOutline, resetOutlineCollapseForTests } from './src/renderer/src/lib/outlineCollapseStore.ts'
-import { publishSlideThumbs, publishWidgetTitles, setSlideQuery, pictureTextByRef } from './src/renderer/src/lib/slideSearch.ts'
+import { publishSlideThumbs, setSlideQuery, pictureTextByRef, usePictureTextByRef, useSlideSearchActive } from './src/renderer/src/lib/slideSearch.ts'
+import { createTalkSearchIndex } from './src/renderer/src/lib/inTalkSearch.ts'
 
 const TALK_KEY = ${JSON.stringify(TALK_KEY)}
 const PICTURE = ${JSON.stringify(PICTURE)}
@@ -92,17 +93,21 @@ window.mountBoth = () => {
   publishOutline(TALK_KEY, doc)
   publishStripNumbers(new Map(cards.map((c, i) => [c.line, i + 2])))
   publishSlideThumbs([null, ...cards.map(() => PIX)])
-  publishWidgetTitles(cards, cards.map((card) => card.line))
   function Host() {
     const [active, setActive] = useState(1)
     const [d, setD] = useState(doc)
     window.setDoc = (next) => { publishOutline(TALK_KEY, next); const cs = cardsOf(next); publishStripNumbers(new Map(cs.map((c, i) => [c.line, i + 2]))); flushSync(() => setD(next)) }
     const cards = React.useMemo(() => cardsOf(d), [d])
+    const [index] = useState(createTalkSearchIndex)
+    const pictures = usePictureTextByRef(TALK_KEY, d, useSlideSearchActive(TALK_KEY))
+    const widgetTitles = React.useMemo(() => new Map(cards.flatMap(card => card.widget_titles ? [[card.line, card.widget_titles[0]]] : [])), [cards])
+    const searchIndex = index.read(d, pictures, widgetTitles)
     return React.createElement('div', { style: { display: 'flex', gap: 16 } },
       React.createElement('div', { id: 'nav', style: { width: 300, height: 640, display: 'flex', flexDirection: 'column' } },
-        React.createElement(SlidesOrganizer, { content: d, onJump: (line, opts) => window.jumps.push([line, opts?.takeFocus ?? true]), ops: { move: (line, dir) => window.opMoves.push([line, dir]), reLevel: () => {}, moveTo: () => {}, moveToEnd: () => {}, moveInto: () => {} }, talkKey: TALK_KEY, talkTitle: 'T' })),
+        React.createElement(SlidesOrganizer, { content: d, searchIndex, onJump: (line, opts) => window.jumps.push([line, opts?.takeFocus ?? true]), ops: { move: (line, dir) => window.opMoves.push([line, dir]), reLevel: () => {}, moveTo: () => {}, moveToEnd: () => {}, moveInto: () => {} }, talkKey: TALK_KEY, talkTitle: 'T' })),
       React.createElement('div', { id: 'grid', style: { width: 700, height: 640 } },
         React.createElement(GridView, {
+          searchIndex, searchLines: cards.map(card => card.line ?? null),
           talk: { slug: 't', title: 'T', outlinePath: TALK_KEY }, compiledSlides: cards, triggerFindings: [], thumbnails: null,
           activeIndex: active, columns: 3, onSelectSlide: (i) => { window.activeIndex = i; window.selects.push(i); setActive(i) }, onEdit: () => {},
           slideRefOf: (i) => cards[i] ? { line: cards[i].line, headingText: cards[i].source_markdown ? cards[i].source_markdown.split('\\n')[0] : cards[i].title } : null,
@@ -254,7 +259,7 @@ try {
   pass('operators t: s: i: e: and the slide: / svg: prefixes work in the outline')
 
   await oSearch.fill('widget:decision map')
-  await page.locator(`${ORG} [data-so-snippet] mark`).filter({ hasText: /^Decision$/ }).waitFor()
+  await page.locator(`${ORG} [data-so-snippet] mark`).filter({ hasText: /^Decision Map$/ }).waitFor()
   assert.deepEqual(await oLit(), ['Slide 4'], 'the outline finds the compiled widget title')
   assert.equal(await gSearch.inputValue(), 'widget:decision map')
   assert.deepEqual(await gLit(), ['4'], 'the grid finds the same slide')

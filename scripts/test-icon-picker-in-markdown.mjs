@@ -186,8 +186,10 @@ try {
   })
   await check('the workspace does not gate the command on the tab', async () => {
     const source = readFileSync(join(root, 'src/renderer/src/components/WorkspaceLayout.tsx'), 'utf8')
-    const gate = source.split('\n').find((l) => l.includes('plainIcon.toggle()'))
-    assert.ok(gate && !gate.includes('editorViewMode'), gate)
+    const gate = source.match(/^  toggleIconPickerRef\.current = \(\) => \{([\s\S]*?)^  \}/m)?.[1]
+    assert.ok(gate, 'the workspace command handler is present')
+    assert.match(gate, /\bplainIcon\.toggle\(/, 'the command invokes the shared picker')
+    assert.doesNotMatch(gate, /\beditorViewMode\b/, 'the picker works in either tab')
   })
 
   const cases = [

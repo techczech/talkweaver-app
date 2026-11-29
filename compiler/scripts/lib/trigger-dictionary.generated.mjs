@@ -606,6 +606,15 @@ export const VALUE_TRIGGER_DICTIONARY = {
     "right",
     "above"
   ],
+  "headers": [
+    "row",
+    "column",
+    "both",
+    "none"
+  ],
+  "empty": [
+    "blank"
+  ],
   "table-header": [
     "on",
     "off"

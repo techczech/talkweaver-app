@@ -17,7 +17,7 @@ import { createHash, randomUUID } from 'crypto'
 import { mkdir, open, readFile, readdir, rename, stat, unlink, writeFile } from 'fs/promises'
 import { basename, join, sep } from 'path'
 import type { OutlineRecoveryCopy } from '../shared/outline-disk-change.ts'
-import { stageTextAtomic, writeTextAtomic, type StagedWrite } from './atomic-file.ts'
+import { stageTextAtomic, stageTextAtomicAsync, writeTextAtomic, type StagedWrite } from './atomic-file.ts'
 import { trackWrite } from './write-queues.ts'
 
 interface MergeSnapshot { base: string; mine: string; disk: string; draft?: string }
@@ -29,15 +29,15 @@ export interface OutlineRecovery {
   preserveMerge(realPath: string, snapshot: MergeSnapshot, use?: MergeArchiveUse): Promise<string>
   /** Keeps `text` as the recovery copy for the talk at `realPath` (replacing an older one). */
   save(realPath: string, text: string): Promise<void>
-  /** Deletes the talk's recovery copy, if any (after a successful save, Reload, or Discard). */
-  clear(realPath: string): Promise<void>
+  /** Queues deletion now. Reload and Discard can wait for a journal operation in this turn. */
+  clear(realPath: string, after?: Promise<void>): Promise<void>
   /** The talk's recovery copy, or null. */
   read(realPath: string): Promise<OutlineRecoveryCopy | null>
   /** Moves the mutable copy into another durable store while excluding save and clear. */
-  take(realPath: string, preserve: (copy: OutlineRecoveryCopy) => void): Promise<void>
-  /** The app moved `from` to `to`: a copy of `from` (or, with `under`, of any talk inside the folder
-   *  `from`) now belongs to the talk at its new path. */
-  rekey(from: string, to: string, opts?: { under?: boolean }): Promise<void>
+  take(realPath: string, preserve: (copy: OutlineRecoveryCopy) => void | Promise<void>): Promise<void>
+  /** Queues the copy move now, optionally waiting for the journal's move before touching either path.
+   *  With `under`, moves copies of talks inside the folder. */
+  rekey(from: string, to: string, opts?: { under?: boolean }, after?: Promise<void>): Promise<void>
 }
 
 interface IndexEntry { path: string | null; file: string; savedAt: number }
@@ -55,7 +55,7 @@ const MERGE_FILE = /^.+-([0-9a-f]{12})-(?:(\d{4}-\d\d-\d\dT\d\d-\d\d-\d\d-\d{3}Z
 
 export function createOutlineRecovery(dir: string, now: () => number = Date.now, options: {
   syncDirectory?: (folder: string) => Promise<void>
-  preserveMoveCollision?: (target: string, copy: OutlineRecoveryCopy) => void
+  preserveMoveCollision?: (target: string, copy: OutlineRecoveryCopy) => void | Promise<void>
 } = {}): OutlineRecovery {
   const indexPath = join(dir, 'index.json')
   let index: Index | null = null
@@ -145,7 +145,8 @@ export function createOutlineRecovery(dir: string, now: () => number = Date.now,
     return index
   }
   const store = async (next: Index): Promise<void> => {
-    writeTextAtomic(indexPath, JSON.stringify(next, null, 2), { createParent: true })
+    const staged = await stageTextAtomicAsync(indexPath, JSON.stringify(next, null, 2), 0o600)
+    await staged.commit()
   }
 
   // The `.path` note beside a copy: the talk's real outline path, which the path hash cannot give back.
@@ -192,7 +193,7 @@ export function createOutlineRecovery(dir: string, now: () => number = Date.now,
       if (!options.preserveMoveCollision) throw new Error('Recovery move needs a place to keep both drafts')
       for (const name of [...destination, ...files]) {
         const text = await readFile(join(dir, name), 'utf8')
-        options.preserveMoveCollision(toPath, { text, savedAt: parseStamp(FILE.exec(name)![3]) })
+        await options.preserveMoveCollision(toPath, { text, savedAt: parseStamp(FILE.exec(name)![3]) })
       }
       const next = { ...idx }
       delete next[fromHash]
@@ -276,14 +277,17 @@ export function createOutlineRecovery(dir: string, now: () => number = Date.now,
       index = next
       await removeAll(hash, file)
     }),
-    clear: (realPath) => serial(async () => clear(recoveryPathHash(realPath), await load())),
+    clear: (realPath, after) => serial(async () => {
+      if (after) await after
+      await clear(recoveryPathHash(realPath), await load())
+    }),
     take: (realPath, preserve) => serial(async () => {
       const idx = await load()
       const hash = recoveryPathHash(realPath)
       const entry = idx[hash]
       if (!entry) return
       const text = await readFile(join(dir, entry.file), 'utf8')
-      preserve({ text, savedAt: entry.savedAt })
+      await preserve({ text, savedAt: entry.savedAt })
       await clear(hash, idx)
     }),
     read: (realPath) => serial(async () => {
@@ -292,7 +296,8 @@ export function createOutlineRecovery(dir: string, now: () => number = Date.now,
       if (!entry) return null
       try { return { text: await readFile(join(dir, entry.file), 'utf8'), savedAt: entry.savedAt } } catch { return null }
     }),
-    rekey: (from, to, opts = {}) => serial(async () => {
+    rekey: (from, to, opts = {}, after) => serial(async () => {
+      if (after) await after
       const idx = await load()
       const pairs: Array<[string, string]> = []
       if (opts.under) {

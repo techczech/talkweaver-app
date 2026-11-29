@@ -43,3 +43,13 @@ export function sectionSignature({ html, sourceMarkdown }) {
     classes: elements.reduce((count, element) => count + element.classList.length, 0),
   }
 }
+
+/** Count visible brace groups and legacy icon spellings in table cells. */
+export function countLiteralTableBraces(html) {
+  const fragment = JSDOM.fragment(html)
+  let count = 0
+  for (const cell of fragment.querySelectorAll('table.slide-table :is(th, td)')) {
+    count += [...cell.textContent.matchAll(/\{[^{}\n]+\}|(?<![\w:/]):(?:(?:lucide|svgl|tabler):)?[a-z0-9_-]+:(?![\w:/])|\bsvgl:[a-z0-9_-]+/gi)].length
+  }
+  return count
+}

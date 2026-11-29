@@ -14,6 +14,7 @@ export function createPreparedTalkCache<T>(options: {
   maxEntries: number
   maxBytes: number
   retainOversized?: boolean
+  idleMs?: number
   sizeOf: (value: T) => number
 }) {
   const retained = new Map<string, { group: string; value: T; bytes: number }>()
@@ -23,6 +24,18 @@ export function createPreparedTalkCache<T>(options: {
   const pending = new Map<string, { group: string; promise: Promise<T>; owner?: string; shared: boolean }>()
   const latest = new Map<string, string>()
   let bytes = 0
+  let expiry: ReturnType<typeof setTimeout> | undefined
+  function renew(): void {
+    if (options.idleMs === undefined) return
+    if (expiry) clearTimeout(expiry)
+    expiry = setTimeout(() => {
+      expiry = undefined
+      retained.clear()
+      bytes = 0
+      pruneGroups()
+    }, options.idleMs)
+    expiry.unref()
+  }
   function remove(key: string): void {
     const value = retained.get(key)
     if (value) bytes -= value.bytes
@@ -46,6 +59,7 @@ export function createPreparedTalkCache<T>(options: {
       if (hit) {
         retained.delete(key)
         retained.set(key, hit)
+        renew()
         return Promise.resolve(hit.value)
       }
       const running = pending.get(key)
@@ -67,6 +81,7 @@ export function createPreparedTalkCache<T>(options: {
           if (options.retainOversized === false && weight > options.maxBytes) return value
           retained.set(key, { group, value, bytes: weight })
           bytes += weight
+          renew()
           // Retain one oversized current document so compile -> thumbnails does not prepare it
           // twice. It must be the only cached document and is evicted on the next smaller one.
           while (retained.size > 1 && (retained.size > options.maxEntries || bytes > options.maxBytes)) {

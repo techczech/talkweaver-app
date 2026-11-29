@@ -36,7 +36,7 @@ try{
     saveBuffer:save,flush:async()=>{},settle:async()=>{},forceSave:save,onDiscardTalk:()=>{}})
   return <><div><textarea aria-label="Editor" value={text} onChange={e=>{live.current.text=e.target.value;setText(e.target.value)}}/>
     {guard.slideReview&&<SlideMergeCards key={guard.slideReview.generation} path="/fixture/current" title="Fixture" review={guard.slideReview}
-      busy={guard.busy} saving={guard.savingMerge} stale={guard.slideReviewStale} error={guard.slideReviewError} wholeTalk={guard.slideReviewWholeTalk}
+      busy={guard.busy} saving={guard.savingMerge} stillWriting={guard.stillWritingMerge} dismissible={guard.slideReviewDismissible} stale={guard.slideReviewStale} error={guard.slideReviewError} wholeTalk={guard.slideReviewWholeTalk}
       onApply={guard.applySlideReview} onDismiss={guard.dismissMerge} onRefresh={guard.refreshSlideReview}/>}
     {guard.sheet&&<OutlineDiskChangeSheet change={guard.sheet} onAnswer={guard.answerSheet}/>}</div>
     {open&&<Gallery revision={1} onClose={()=>setOpen(false)} onOpen={async()=>{const ok=await guard.guardLeave();window.left=ok;return ok}}/>}</>

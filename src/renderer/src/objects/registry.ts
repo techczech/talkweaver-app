@@ -36,7 +36,9 @@ import {
 } from '../../../../compiler/scripts/lib/03-object-token.mjs'
 import { closedHtmlComments } from '../../../../compiler/scripts/lib/outline-regions.mjs'
 import { cardKind } from '../../../shared/objects/card-kinds.ts'
-import { blankNotesRemoval } from '../../../shared/objects/notes-planner.ts'
+import { blankNotesRemoval, slideAround } from '../../../shared/objects/notes-planner.ts'
+import { compilerFactsOf } from '../../../shared/plain-view-compiler-facts.ts'
+import { minimalChange } from '../lib/minimalChange.ts'
 import { notesBodyRefusal } from '../../../shared/objects/notes-body.ts'
 import { restoreLineEndings } from '../../../shared/objects/line-endings.ts'
 import { mountCardEditor } from './card-editors.ts'
@@ -142,7 +144,8 @@ export function objectEditorReplacement(block: ObjectBlock, inner: string): stri
     : block.source.endsWith('\n')
       ? '\n'
       : ''
-  return `${serialised}${trailing}`
+  const tableWithExactEndings = (block.kind === 'gfm-table' || block.kind === 'trigger-table') && inner.includes('\r\n')
+  return `${tableWithExactEndings ? inner : serialised}${trailing}`
 }
 
 export function objectEditorCommitRefusal(
@@ -218,6 +221,24 @@ function planObjectEditorChange(
   inner: string,
   options?: ObjectEditorCommitOptions
 ): ObjectEditorCommitPlan {
+  if (options?.tableToPipe && block.kind === 'trigger-table') {
+    if (currentDoc.slice(block.from, block.to) !== block.source) {
+      return { ok: false, reason: 'the editor shell was stale and no longer matched the active document' }
+    }
+    const insert = objectEditorReplacement(block, inner)
+    const next = currentDoc.slice(0, block.from) + insert + currentDoc.slice(block.to)
+    const parsed = detectObjectBlocks(next).find(candidate => candidate.from === block.from)
+    if (!parseTable(inner) || parsed?.kind !== 'gfm-table' || parsed.source !== insert) {
+      return { ok: false, reason: 'the aligned table could not be read back as a pipe table' }
+    }
+    const tableLine = next.slice(0, block.from).split('\n').length - 1
+    const slide = slideAround(next, tableLine)
+    if (slide && compilerFactsOf(next).lexedBlocks().some(other =>
+      other.type === 'list' && other.firstLine > slide.heading && other.firstLine < slide.end)) {
+      return { ok: false, reason: 'this slide has another list that would turn into a table. Move the other list to a different slide first' }
+    }
+    return { ok: true, change: { from: block.from, to: block.to, insert } }
+  }
   if (options?.wholeBlock !== undefined && options.wholeBlock !== block.source) {
     return planWholeBlockCommit(block, currentDoc, options.wholeBlock)
   }
@@ -238,6 +259,10 @@ function planObjectEditorChange(
   const replacement = objectEditorReplacement(block, inner)
   const refusal = objectEditorCommitRefusal(block, currentDoc, replacement, inner)
   if (refusal) return { ok: false, reason: refusal }
+  if (block.kind === 'gfm-table' || block.kind === 'trigger-table') {
+    const change = minimalChange(block.source, replacement)
+    return { ok: true, change: { from: block.from + change.from, to: block.from + change.to, insert: change.insert } }
+  }
   if (
     typeof block.bodyFrom === 'number'
     && typeof block.bodyTo === 'number'
@@ -268,24 +293,40 @@ function wrapTriggerTableSerialise(
   original: string
 ): MountedEditor {
   const originalGrid = grid.serialise()
+  let toPipe = false
+  const tableGrid = grid.tableGrid
   return {
     element: grid.element,
+    tableGrid: tableGrid && {
+      ...tableGrid,
+      edit: (edit, resolveLegacyIcon) => {
+        const change = tableGrid.edit(edit, resolveLegacyIcon)
+        if (!change || edit.type !== 'align') return change
+        return {
+          ...change,
+          apply: () => { toPipe = true; change.apply() },
+          restore: () => { toPipe = false; change.restore() },
+        }
+      },
+    },
+    commitOptions: () => toPipe ? { tableToPipe: true } : undefined,
     focus: () => grid.focus(),
     onEscape: grid.onEscape ? () => grid.onEscape?.() === true : undefined,
     destroy: grid.destroy ? () => grid.destroy?.() : undefined,
     serialise: () => {
       const gridSource = grid.serialise()
+      if (toPipe) return gridSource
       if (gridSource === originalGrid) return original
       const model = parseTable(gridSource)
-      return model ? serialiseTriggerTable(model) : gridSource
+      return model ? serialiseTriggerTable(model, original) : gridSource
     },
   }
 }
 
-function triggerGrid(source: string): MountedEditor | null {
+function triggerGrid(source: string, style: ObjectBlock['tableStyle'], runCommand: ObjectEditorApi['runTableCommand']): MountedEditor | null {
   const model = parseTriggerTable(source)
   if (!model) return null
-  const grid = mountTableEditor(serialiseTable(model))
+  const grid = mountTableEditor(serialiseTable(model), style, true, runCommand)
   return grid ? wrapTriggerTableSerialise(grid, source) : null
 }
 
@@ -319,7 +360,9 @@ const SOURCE_EDITORS: Record<string, {
 const OBJECT_EDITORS: Record<ObjectDeclaration['editor'], ObjectEditorMount> = {
   grid: (block, _declaration, inner, markup, api, cheatSheet) => {
     const isTriggerTable = block.kind === 'trigger-table'
-    const parseEditor = isTriggerTable ? triggerGrid : mountTableEditor
+    const parseEditor = (source: string) => isTriggerTable
+      ? triggerGrid(source, block.tableStyle, api.runTableCommand)
+      : mountTableEditor(source, block.tableStyle, false, api.runTableCommand)
     const grid = parseEditor(inner)
     if (!grid) {
       return mountShell({

@@ -1,5 +1,6 @@
 import { AUTHORING_MARKER_BRIDGE } from './authoring-video-markers-runtime.ts'
 import { installAuthoringRevealRuntime } from './authoring-reveal-runtime.ts'
+import { AUTHORING_SEARCH_BRIDGE } from './authoring-search-runtime.ts'
 
 const PREVIEW_STYLE = `<style data-tw-preview-style>
 body[data-tw-preview] .share-footer,
@@ -54,7 +55,10 @@ async function reportPreviewReady() {
   if (location.href !== url || active() !== slide) return;
   // The staging iframe is hidden and Chromium can pause its animation callbacks.
   // Flush layout here so it can report that its fonts, images and slide are ready.
-  if (slide.getBoundingClientRect().width) window.parent.postMessage({ type: 'tw-preview-ready', url, slideId: slide.dataset.id }, '*');
+  if (slide.getBoundingClientRect().width) {
+    document.dispatchEvent(new Event('tw-preview-painted'));
+    window.parent.postMessage({ type: 'tw-preview-ready', url, slideId: slide.dataset.id }, '*');
+  }
 }
 window.addEventListener('DOMContentLoaded', reportPreviewReady, { once: true });
 window.addEventListener('hashchange', reportPreviewReady);
@@ -63,7 +67,8 @@ window.addEventListener('hashchange', reportPreviewReady);
 
 /** A preview document: the HTML text, or the file the compile's process wrote it to (preview-variant.ts),
  *  served from disk so the main process holds no copy of it. */
-export type SlidePreviewDocument = string | { file: string; variant?: unknown }
+export type EncodedEditorDeck = { gzip: Uint8Array; key: string }
+export type SlidePreviewDocument = string | EncodedEditorDeck | { file: string; variant?: unknown }
 
 export type SlidePreviewStore = {
   get: (id: string) => SlidePreviewDocument | undefined
@@ -71,7 +76,7 @@ export type SlidePreviewStore = {
 }
 
 const documentBytes = (html: SlidePreviewDocument | undefined): number =>
-  html === undefined || typeof html !== 'string' ? 0 : html.length * 2
+  typeof html === 'string' ? html.length * 2 : html && 'gzip' in html ? html.gzip.byteLength : 0
 
 /** Create the small FIFO store used by the main process for scheme-hosted preview documents. */
 export function createSlidePreviewStore(maxEntries = 8, maxBytes = 128 * 1024 * 1024): SlidePreviewStore {
@@ -130,6 +135,7 @@ export interface ThumbnailProjectionRow {
 export interface IndexedThumbnailSlide {
   key: string
   cacheKey: string
+  artworkHash?: string
   layout?: string
   index: number
 }
@@ -141,6 +147,7 @@ function thumbnailSlideAt(row: ThumbnailProjectionRow, index: number, documentId
   return {
     key,
     cacheKey: thumbnailDocumentCacheKey(row.thumbnail_hash?.slice(0, 16) || documentId, key),
+    artworkHash: row.thumbnail_hash,
     layout: row.triggers?.layout ?? row.layout,
     index
   }
@@ -159,13 +166,18 @@ export function retainMatchingThumbnails(
   after: readonly ThumbnailProjectionRow[] | null
 ): Record<string, string> {
   if (!pictures || !before || !after) return {}
-  const fingerprints = new Map(before.map(row => [row.render_hash || row.content_hash || row.slide_id, row.thumbnail_hash]))
+  const byArtwork = new Map<string, string>()
+  for (const row of before) {
+    const key = row.render_hash || row.content_hash || row.slide_id
+    if (key && row.thumbnail_hash && pictures[key]) byArtwork.set(row.thumbnail_hash, key)
+  }
   const kept: Record<string, string> = {}
   for (const row of after) {
     const key = row.render_hash || row.content_hash || row.slide_id
-    if (!key || !row.thumbnail_hash || row.thumbnail_hash !== fingerprints.get(key)) continue
-    if (pictures[key]) kept[key] = pictures[key]
-    for (let i = 0; pictures[`${key}__${i}`]; i++) kept[`${key}__${i}`] = pictures[`${key}__${i}`]
+    const prior = row.thumbnail_hash && byArtwork.get(row.thumbnail_hash)
+    if (!key || !prior) continue
+    kept[key] = pictures[prior]
+    for (let i = 0; pictures[`${prior}__${i}`]; i++) kept[`${key}__${i}`] = pictures[`${prior}__${i}`]
   }
   return kept
 }
@@ -218,7 +230,7 @@ export function markSlidePreviewHtml(rawHtml: string, options: { localPages?: bo
   if (withStyle.includes('data-tw-step-bridge')) return withStyle
   const authoring = options.authoring !== false
   const document = authoring ? installAuthoringRevealRuntime(withStyle) : withStyle
-  const bridge = authoring ? AUTHORING_STEP_BRIDGE + AUTHORING_MARKER_BRIDGE + PAINT_READY_BRIDGE : STEP_BRIDGE
+  const bridge = authoring ? AUTHORING_STEP_BRIDGE + AUTHORING_MARKER_BRIDGE + PAINT_READY_BRIDGE + AUTHORING_SEARCH_BRIDGE : STEP_BRIDGE
   const at = document.lastIndexOf('</body>')
   return at < 0
     ? document + bridge

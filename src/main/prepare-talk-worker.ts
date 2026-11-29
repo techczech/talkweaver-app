@@ -32,12 +32,14 @@ import { statSync } from 'node:fs'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { createHash } from 'node:crypto'
-import { markSlidePreviewHtml, type SingleSlideCompileTarget } from '../shared/slide-preview.ts'
+import { gzipSync } from 'node:zlib'
+import { markSlidePreviewHtml, type EncodedEditorDeck, type SingleSlideCompileTarget } from '../shared/slide-preview.ts'
 import { requireCompileOptionsWithRoots } from './compile-roots.ts'
 import { hasRemoteEmbedFrames, replaceRemoteEmbedFrames } from './embed-preview-policy.ts'
 import { writePreviewVariant, type PreviewVariant, type VariantFolder } from './preview-variant.ts'
 import { createSingleFlight } from './single-flight.ts'
 import { withoutPresenterSlides } from './pathways.ts'
+import { compiledOutputFingerprint } from './compiled-slides-match.ts'
 
 export type MarkPreviewRequest = { outlinePath: string; content: string; fullHtml: string }
 type MarkPreviewJob = MarkPreviewRequest & { kind: 'mark-preview'; id: number }
@@ -57,6 +59,8 @@ export type PrepareTalkJob = {
   /** Only the per-slide rows are wanted (the search index, with options.projectionsOnly): the reply's
    *  model is empty and no preview is made, so nothing of the deck crosses to the main process. */
   rowsOnly?: boolean
+  /** Use the bounded media contract and return only the Doctor's comparison fingerprint. */
+  doctorFingerprint?: true
   /** Live authoring needs projection rows and HTML, never inlined asset buffers or the full model. */
   editor?: boolean
   authoringSlide?: SingleSlideCompileTarget
@@ -76,7 +80,8 @@ type CompileReply =
        *  thumbnails' document id and the render window's deck key, worked out here rather than on the
        *  main process's thread (each took 70-90 ms there on a deck of large photographs). */
       previewKey?: string
-      markedEditorPreview?: true
+      editorDeck?: EncodedEditorDeck
+      fingerprint?: string | null
       pendingPreview?: true
     }
   | { id: number; ok: false; error: string }
@@ -92,6 +97,7 @@ export type PrepareTalkReply =
 type Compiler = {
   prepareSource: (...args: unknown[]) => Promise<Record<string, unknown> | null>
   buildPerSlideProjections: (model: unknown, slug: string) => Array<Record<string, unknown>> | null
+  BACKUP_EXPORT_MEDIA_OPTIONS: Record<string, unknown>
 }
 const loaded = new Map<string, Promise<Compiler>>()
 function compiler(dir: string): Promise<Compiler> {
@@ -100,7 +106,11 @@ function compiler(dir: string): Promise<Compiler> {
     found = Promise.all([
       import(pathToFileURL(join(dir, 'lib/08-source-adapters.mjs')).href),
       import(pathToFileURL(join(dir, 'lib/10-projections.mjs')).href),
-    ]).then(([adapters, projections]) => ({ prepareSource: adapters.prepareSource, buildPerSlideProjections: projections.buildPerSlideProjections }))
+    ]).then(([adapters, projections]) => ({
+      prepareSource: adapters.prepareSource,
+      buildPerSlideProjections: projections.buildPerSlideProjections,
+      BACKUP_EXPORT_MEDIA_OPTIONS: adapters.BACKUP_EXPORT_MEDIA_OPTIONS
+    }))
     // A failed load is not kept: the next job tries again.
     found.catch(() => loaded.delete(dir))
     loaded.set(dir, found)
@@ -111,7 +121,7 @@ function compiler(dir: string): Promise<Compiler> {
 async function prepare(job: PrepareTalkJob, signal?: AbortSignal): Promise<CompileReply> {
   // Checked before anything is loaded or read: no roots, no compile.
   const compileOptions = requireCompileOptionsWithRoots(job.options, 'The compile')
-  const { prepareSource, buildPerSlideProjections } = await compiler(job.compilerDir)
+  const { prepareSource, buildPerSlideProjections, BACKUP_EXPORT_MEDIA_OPTIONS } = await compiler(job.compilerDir)
   signal?.throwIfAborted()
   const authority = job.authoringSlide ? undefined : job.options.galleryReadAuthority as Parameters<typeof galleryAcquiredAssets>[0] | undefined
   const acquired = authority ? galleryAcquiredAssets(authority) : undefined
@@ -123,6 +133,7 @@ async function prepare(job: PrepareTalkJob, signal?: AbortSignal): Promise<Compi
     const compile = (focused?: SingleSlideCompileTarget) => prepareSource(
       job.outlinePath, job.text, job.slug, sourceStat, job.defaults, {
         ...compileOptions,
+        ...(job.doctorFingerprint ? BACKUP_EXPORT_MEDIA_OPTIONS : {}),
         ...(acquired ? { galleryAcquiredAssets: acquired } : {}),
         ...(focused ? { authoringSlide: focused, authoringSignal: signal } : {})
       }
@@ -158,20 +169,30 @@ async function prepare(job: PrepareTalkJob, signal?: AbortSignal): Promise<Compi
     const remote = hasRemoteEmbedFrames(model.fullHtml)
     const fullHtml = remote ? model.fullHtml : markSlidePreviewHtml(model.fullHtml, { localPages: true })
     const previewKey = remote ? undefined : createHash('sha256').update(fullHtml).digest('hex').slice(0, 24)
+    // Static Design examples reuse the capture document's DOM. Other focused documents
+    // can use the same compressed transport as the full editor deck.
+    const editorDeck = previewKey && !job.authoringSlide.illustration
+      ? { gzip: gzipSync(fullHtml, { level: 1 }), key: previewKey } : undefined
     return {
-      id: job.id, ok: true, model: { fullHtml, slideId: model.slideId },
+      id: job.id, ok: true, model: { ...(editorDeck ? {} : { fullHtml }), slideId: model.slideId },
       rows: job.authoringSlide.thumbnail ? buildPerSlideProjections(model, job.slug) : null,
-      previewKey
+      previewKey, editorDeck
     }
   }
   if (!model) throw new Error('The compiler returned no deck')
   const rows = buildPerSlideProjections(model, job.slug) ?? null
+  if (job.doctorFingerprint) {
+    return { id: job.id, ok: true, model: {}, rows: null, fingerprint: compiledOutputFingerprint(model, rows) }
+  }
   if (job.rowsOnly) return { id: job.id, ok: true, model: {}, rows }
   const fullHtml = typeof model.fullHtml === 'string' ? model.fullHtml : undefined
   if (job.editor && fullHtml && !hasRemoteEmbedFrames(fullHtml)) {
     const marked = markSlidePreviewHtml(fullHtml, { localPages: true })
     const previewKey = createHash('sha256').update(marked).digest('hex')
-    return { id: job.id, ok: true, model: { fullHtml: marked }, rows, previewKey, markedEditorPreview: true }
+    // Send one lightweight document across the process boundary. Both preview consumers
+    // stream it directly so main does not have to decode or retain a full deck string.
+    const editorDeck = { gzip: gzipSync(marked, { level: 1 }), key: previewKey }
+    return { id: job.id, ok: true, model: {}, rows, previewKey, editorDeck }
   }
   const previewKey = fullHtml !== undefined
     ? createHash('sha256').update(markSlidePreviewHtml(fullHtml)).digest('hex')
@@ -237,8 +258,9 @@ port.on('message', (event: { data: PrepareTalkMessage }) => {
       return
     }
     if (controller) authoring.set(job.id, controller)
+    const lane = job.authoringSlide?.thumbnail ? authoringPass.background : authoringPass
     const preparing = controller
-      ? authoringPass(async () => {
+      ? lane(async () => {
         controller.signal.throwIfAborted()
         return prepare(job, controller.signal)
       })

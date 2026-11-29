@@ -1,3 +1,5 @@
+import { tablePreview } from '../../objects/table-preview.ts'
+import type { SlideObjectPaint } from '../../../../../compiler/scripts/lib/slide-paint.mjs'
 import { cardMediaFacet } from './cardWidgets.ts'
 import { markerCountLabel, videoFileName } from '../../../../shared/video-marker-edits.ts'
 import { isolateHistory } from '@codemirror/commands'
@@ -102,17 +104,19 @@ export class SlideTextObjectWidget extends WidgetType {
   readonly selected: boolean
   readonly blocks: readonly ObjectBlock[]
   readonly range: FocusRange
+  readonly paint?: SlideObjectPaint
 
-  constructor(block: ObjectBlock, selected: boolean, blocks: readonly ObjectBlock[], range: FocusRange) {
+  constructor(block: ObjectBlock, selected: boolean, blocks: readonly ObjectBlock[], range: FocusRange, paint?: SlideObjectPaint) {
     super()
     this.block = block
     this.selected = selected
     this.blocks = blocks
     this.range = range
+    this.paint = paint
   }
 
   eq(other: SlideTextObjectWidget): boolean {
-    return other.block === this.block && other.selected === this.selected && other.range === this.range
+    return other.block === this.block && other.selected === this.selected && other.range === this.range && other.paint?.style === this.paint?.style
   }
 
   get estimatedHeight(): number { return 34 }
@@ -187,6 +191,10 @@ export class SlideTextObjectWidget extends WidgetType {
     })
     head.append(actions)
     card.append(head)
+    if (this.block.kind === 'gfm-table' || this.block.kind === 'trigger-table') {
+      const preview = tablePreview(this.block, this.paint)
+      if (preview) card.append(preview)
+    }
     return card
   }
 }

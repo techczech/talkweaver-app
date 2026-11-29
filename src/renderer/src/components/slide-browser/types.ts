@@ -19,6 +19,7 @@ export type SearchResult = ProjectionRow & {
 }
 
 export interface SlideBrowserProps {
+  initialQuery?: string
   isOpen: boolean
   onClose: () => void
   onInsert: (markdown: string, fromSlug: string, sourceOutlinePath: string) => void

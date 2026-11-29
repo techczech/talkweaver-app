@@ -64,6 +64,8 @@ const talks = readdirSync(BUNDLE, { withFileTypes: true })
   .sort()
 
 const NEW_SYNTAX = /^#{1,6}\s.*\{[^}]*\bicon\s*=|\{[^}]*title-icon|^(?![-*>|#]|\d+[.)]\s).*\{\s*icon\s*=[^}]*\}\s*$/m
+const TABLE_PRACTICE = /^<section [^>]*\bdata-id="practice-table-(?:headers|cells|structure)"/
+const STALL_FEES = /^<section [^>]*\bdata-id="s11"/
 
 const sources = talks.map((slug) => ({ slug, path: join(BUNDLE, slug, `${slug}-outline.md`), example: true }))
 sources.push({ slug: 'braces-that-are-not-icons', path: LITERAL, example: false })
@@ -102,6 +104,15 @@ for (const { slug, path, example } of sources) {
     .map(({ html }) => withoutLaterSlideStamps(withoutClosingTreatment(html), referenceOptions))
   sectionsOf[slug] = sections
   let referenceSections = sections
+  if (slug === 'the-saturday-market') {
+    // Table editing adds three practice slides and changes only the table on Stall fees.
+    // Keep the historical hash for the other slides, the cells' contents and the surrounding slide.
+    referenceSections = sections.filter(html => !TABLE_PRACTICE.test(html)).map(html => STALL_FEES.test(html)
+      ? html.replace(/<table class="slide-table">[\s\S]*?<\/table>/, table => table
+        .replace('<table class="slide-table">', '<table class="slide-table" style="--table-rows:2">')
+        .replace(/<th class="table-align-left(?: num)?" scope="col">/g, '<th>')
+        .replace(/<td class="table-align-left(?: num)?">/g, '<td>')) : html)
+  }
   if (!record && DECK_DEFAULTS.slice(0, 3).includes(slug)) {
     // The historical reference ignored the item pin. Check the rest of that slide
     // against it, then check the automatic icon drawing separately below.
@@ -113,7 +124,7 @@ for (const { slug, path, example } of sources) {
       ? withoutLaterSlideStamps(list.html, referenceOptions) : html)
   }
   actual[slug] = {
-    slides: sections.length,
+    slides: referenceSections.length,
     sha256: createHash('sha256').update(referenceSections.join('\n')).digest('hex')
   }
 }

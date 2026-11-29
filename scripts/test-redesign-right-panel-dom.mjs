@@ -1,7 +1,7 @@
 import { checkSectionSlideText, sectionSlideTextFixture } from './section-slide-text-dom-cases.mjs'
 // Full workspace, real CodeMirror history and compiler projections, fake preload transport.
 import assert from 'node:assert/strict'
-import { copyFileSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -91,7 +91,8 @@ const source = galleryStats ? [
   '### A list', '{id=sample-list}', '', 'The lead paragraph.', '', '- One point', '- Another point',
   '', 'A paragraph after the list.', '', '![A sample picture](beds.png)', '',
   '| Tool | Count |', '| --- | --- |', '| One | 2 |', '',
-  '[Embed: https://example.test/embedded]', '', '[Video: assets/clip.mp4]', ''
+  '[Embed: https://example.test/embedded]', '', '[Video: assets/clip.mp4]', '',
+  '### Another slide', '{id=sample-another}', '', '- A fourth card for the entry checks', ''
 ] : notes ? [
   '---', 'outline_version: 2', 'title: Garden meeting', 'auto_title_slide: false', 'auto_thanks_slide: false', '---',
   '', '### Priorities', '{id=p1}', '', '- Repair the beds', '',
@@ -112,13 +113,14 @@ const source = galleryStats ? [
   '  Examples: { title: top, titlelook: kicker }', '---',
   '', '## In the garden {id=g1}', '', '### Priorities {id=p1}', '', '- Repair the beds',
   '', '### Volunteer shifts {id=p2}', '', '- Monday',
-  ...(findPanel ? ['', '[Simulation: garden-planner.html]'] : []),
+  ...(findPanel ? ['', '- Monday again', '', '[Simulation: garden-planner.html]', '', ':::notes', 'Walk to the garden before opening the gate.', ':::', '', '<!-- Monday private -->', '', '<!-- ' + 'caphit '.repeat(205) + '-->'] : []),
   '', '### Garden photographs {id=p3}',
   '', '- Soil {icon=lucide:sprout}', '- Water {icon=lucide:droplet}', '- Sun {icon=lucide:sun}',
-  '', '![The beds](beds.png)',
+  '', findPanel ? '![Garden beds at dawn](beds.png)' : '![The beds](beds.png)',
   '', '## Greenhouse {id=g2}', '', '### Seedlings {id=p4} {sidebar}',
   '{iconrow}', '', '- Sun', '- Water', '- Soil',
-  '', '### Harvest counts {id=p5}', '', '| Bed | Seedlings |', '| --- | --- |', '| A | 12 |', '| B | 18 |', ''
+  '', '### Harvest counts {id=p5}', '', '| Bed | Seedlings |', '| --- | --- |', findPanel ? '| Garden bed | 12 |' : '| A | 12 |', '| B | 18 |',
+  ...(findPanel ? ['| {icon=lucide:check!} Check crop {mark=column} | 22 |'] : []), ''
 ]).concat(outlinePreview ? Array.from({ length: 14 }, (_, index) =>
   `### Field notes ${index + 1} {id=field-${index + 1}}\n\n- Record the first observations\n`) : []).join('\n')
 writeFileSync(outline, source)
@@ -192,17 +194,22 @@ Object.assign(window.tw.talk, {
   thumbnails: async () => null,
   layoutVariantThumbnail: async (_path, text, _slide, _layout, _width, key, _batch, check) => {
     if (key?.startsWith('panel:title-')) (window.titleVariantInputs ??= {})[key] = text
+    if (${galleryStats} && check && text.includes('{numbered}') && !window.numberedFits) {
+      return { status: 'cannot-take', slideId: 'p3', reason: 'The fixture font is unavailable.' }
+    }
       return check || ${galleryStats} || key?.startsWith('panel:picture:') ? { status: 'ok', slideId: 'p3', url: new URL('beds.png', location.href).href, cached: false } : null
   },
   onOutlineChangedOnDisk: empty,
 })
 window.fixturePreviewText = new Map()
-window.tw.slide.renderPreview = async (_path, text) => {
+window.fixtureFullDeckPreviews = new Set()
+window.tw.slide.renderPreview = async (_path, text, _surface, focused) => {
   if (window.deferNumberedPreview && text.includes('{numbered}')) {
     await new Promise(resolve => { window.completeNumberedPreview = resolve })
   }
   const url = await window.renderFixture(text)
   window.fixturePreviewText.set(url, text)
+  if (!focused) window.fixtureFullDeckPreviews.add(url)
   return url
 }
 window.tw.asset.pasteTalkPictures = async () => window.acceptPicturePaste ? ['beds.png'] : new Promise((_resolve, reject) => {
@@ -236,6 +243,7 @@ window.centerFixtureCaret = () => {
 function Fixture({ path, outlinePath, polish, slideText, videoMarkers, outlinePreview: showOutlinePreview, checkResearch }) {
   const outlinePreview = showOutlinePreview || __TW_FIND_PANEL_FIXTURE__
   const [hasTalk, setHasTalk] = useState(!checkResearch)
+  const [slidesSidebarHidden, setSlidesSidebarHidden] = useState(false)
   const [outlineHost, setOutlineHost] = useState(null)
   const [slidesPanelView, setSlidesPanelView] = useState(outlinePreview ? 'previews' : 'outline')
   const [slideTabView, setSlideTabView] = useState('pages')
@@ -244,7 +252,7 @@ function Fixture({ path, outlinePath, polish, slideText, videoMarkers, outlinePr
   return <div className="app-shell">
     {videoMarkers && <aside ref={setOutlineHost} style={{ width: "clamp(85px, 15vw, 230px)", minWidth: 0 }} />}
     {(polish || slideText) && <div ref={setOutlineHost} style={{ flex: "0 0 190px", minWidth: 0 }} />}
-    {outlinePreview && <aside className="sidebar-wrap" data-slides-mode={slidesPanelView} style={{ width: 262, '--sidebar-width': '262px' }}>
+    {outlinePreview && !slidesSidebarHidden && <aside className="sidebar-wrap" data-slides-mode={slidesPanelView} style={{ width: 262, '--sidebar-width': '262px' }}>
       <SlidesSidebarHeader view={slidesPanelView} onChange={setSlidesPanelView} />
       <div className="sidebar-nav-body" ref={setOutlineHost} />
     </aside>}
@@ -254,7 +262,8 @@ function Fixture({ path, outlinePath, polish, slideText, videoMarkers, outlinePr
         onOpen={async () => { setHasTalk(true); return true }} onDefaultVault={async () => null} onSettings={() => {}}
         actions={{ start: async () => { setHasTalk(true); return null }, chooseVault() {}, examples: async () => null, importPowerPoint() {} }} />}
       vaultRoot={path} startView={polish || outlinePreview ? 'markdown' : undefined} leftPreviewsHost={outlineHost}
-      leftSidebarShown={outlinePreview} slidesPanelView={slidesPanelView}
+      leftSidebarShown={outlinePreview && !slidesSidebarHidden} slidesPanelView={slidesPanelView}
+      onToggleLeftSidebar={__TW_FIND_PANEL_FIXTURE__ ? () => setSlidesSidebarHidden(hidden => !hidden) : undefined}
       slideTabView={slideTabView} onChooseSlideTabView={setSlideTabView} /><Toasts /></div>
 }
 window.mountFixture = props => createRoot(document.getElementById('root')).render(<Fixture {...props} />)
@@ -294,10 +303,10 @@ window.showFixtureNotice = level => notify('Fixture ' + level, level, 'fixture-t
   })
   let renderSequence = 0
   await page.exposeFunction('renderFixture', async text => {
-    if (designSwitch || (!galleryStats && !finalCheckPolish && !crossedIcons && !videoMarkers && !slideText && !notes && !outlinePreview && !/image=above|table-bands=on|id=title-loop|\{[^}]*\bannotated\b/.test(text))) return 'about:blank'
+    if (designSwitch || (!findPanel && !galleryStats && !finalCheckPolish && !crossedIcons && !videoMarkers && !slideText && !notes && !outlinePreview && !/image=above|table-bands=on|id=title-loop|\{[^}]*\bannotated\b/.test(text))) return 'about:blank'
     const model = await prepareSource(outline, text, 'Garden meeting', statSync(outline))
     const file = join(scratch, `preview-${++renderSequence}.html`)
-    writeFileSync(file, videoMarkers ? markSlidePreviewHtml(model.fullHtml) : model.fullHtml)
+    writeFileSync(file, videoMarkers || findPanel ? markSlidePreviewHtml(model.fullHtml) : model.fullHtml)
     return pathToFileURL(file).href
   })
   await page.goto(pathToFileURL(html).href)
@@ -514,7 +523,12 @@ window.showFixtureNotice = level => notify('Fixture ' + level, level, 'fixture-t
     assert.ok(await details.locator('li').count() > 1)
     const stage = page.frameLocator('.workspace-slide-stage iframe:visible')
     await stage.locator('.slide.active[data-id="totals"] .stats-row').waitFor()
+    await details.getByRole('listitem').filter({ hasText: 'The fixture font is unavailable.' }).first().waitFor()
+    await gallery.getByRole('button', { name: 'Close', exact: true }).click()
+    await page.evaluate(() => { window.numberedFits = true })
+    await more.click()
     const numbered = pictures.getByRole('button').filter({ has: page.getByText('Numbered', { exact: true }) })
+    await numbered.locator('img').waitFor()
     await page.evaluate(() => { window.deferNumberedPreview = true })
     await numbered.hover()
     await page.waitForFunction(() => typeof window.completeNumberedPreview === 'function')
@@ -599,7 +613,8 @@ window.showFixtureNotice = level => notify('Fixture ' + level, level, 'fixture-t
       })
       assert.deepEqual(layouts, [layout], label)
       for (const token of ['id=design-switch', 'from=sample#original', 'tags=workbench', 'font-title=l', ...expected]) {
-        assert.equal(tokens.filter(candidate => candidate === token).length, 1, label + ' keeps ' + token)
+        assert.equal(tokens.filter(candidate => candidate === token).length, 1,
+          `${label} keeps ${token}: ${attributes(history.at(-1))} → ${attributes(text)}`)
       }
       for (const token of absent) assert(!tokens.includes(token), label + ' removes ' + token)
       history.push(text)
@@ -617,9 +632,15 @@ window.showFixtureNotice = level => notify('Fixture ' + level, level, 'fixture-t
     await inspector.getByRole('button', { name: 'Back', exact: true }).click()
     await moreLayouts.click()
     await change(gallery, 'Table from outline', 'table', [], ['numbered', 'numbered=styled'])
+    await change(gallery, 'Rows only', 'table', ['table-header=off', 'table-first-column=off', 'table-columns=off'])
     await closeGallery.click()
     await adjust.getByRole('button', { name: /^Table\b/ }).click()
-    await change(inspector.locator('[data-section="table"]'), 'Rows only', 'table', ['table-header=off', 'table-columns=off'])
+    const columnRules = inspector.locator('[data-section="table"] [data-group="table-columns"]')
+    await change(columnRules, 'Grid', 'table', ['table-header=off', 'table-first-column=off'], ['table-columns=off'])
+    await inspector.getByRole('button', { name: 'Back', exact: true }).click()
+    await moreLayouts.click()
+    await change(gallery, 'Row bands', 'table', ['table-header=off', 'table-first-column=off', 'table-bands=on'], ['headers=row'])
+    await closeGallery.click()
     await page.locator('.tw-right-bar').getByRole('button', { name: 'Undo', exact: true }).click()
     await page.waitForFunction(text => window.savedFixture === text && window.compiledFixture === text, history.at(-2))
     const replay = async (key, text) => {
@@ -632,7 +653,7 @@ window.showFixtureNotice = level => notify('Fixture ' + level, level, 'fixture-t
     for (const previous of history.slice(0, -1).reverse()) await replay('ControlOrMeta+z', previous)
     assert.equal(attributes(await buffer()), attributes(source))
     assert.equal(readFileSync(outline, 'utf8'), source)
-    console.log('PASS six gallery and right-panel changes keep one layout, drop orphan options and preserve source tags; Undo and Redo restore each saved outline byte for byte.')
+    console.log('PASS gallery and right-panel changes keep one layout, preserve authored table headers and source tags; Undo and Redo restore each saved outline byte for byte.')
   } else if (videoMarkers) {
     const sourceLine = '![Watering rota demo](watering-rota-demo.webm)'
     const command = detail => page.evaluate(detail => window.dispatchEvent(new CustomEvent('tw-workspace-command', { detail })), detail)
@@ -916,7 +937,7 @@ window.showFixtureNotice = level => notify('Fixture ' + level, level, 'fixture-t
     const stage = page.frameLocator('.workspace-slide-stage iframe[title="Slide preview"]')
     await stage.locator('section.slide.active').getByText(/#\s+Foo/).waitFor()
     assert.doesNotMatch(await stage.locator('section.slide.active').innerText(), /\\# Foo/)
-    assert.equal(await stage.locator('section.slide').count(), 3)
+    assert.equal(await stage.locator('section.slide').count(), 4)
     for (const previous of [afterHash, beforeTyping, before]) {
       await page.keyboard.press(undoKey)
       await waitForBuffer(previous)
@@ -944,7 +965,7 @@ window.showFixtureNotice = level => notify('Fixture ' + level, level, 'fixture-t
       throw error
     })
     assert.match(await renderedPastedLine.innerText(), /# Foo ## Two ### Three ####\s+Four/)
-    assert.equal(await stage.locator('section.slide').count(), 3)
+    assert.equal(await stage.locator('section.slide').count(), 4)
     await page.keyboard.press(undoKey)
     await waitForBuffer(before)
 
@@ -1120,20 +1141,51 @@ window.showFixtureNotice = level => notify('Fixture ' + level, level, 'fixture-t
     await command('view-slides')
     await assertFullStage('Slide view switch reveals the full slide')
     // Every card, entered by double-click and by the View switch, with time for late layout and pictures.
-    const entryCards = await (async () => { await command('view-grid'); return page.locator('.workspace-centre [data-slide-index]').count() })()
-    for (let index = 0; index < Math.min(entryCards, 4); index++) {
+    await command('view-grid')
+    const entryCards = await page.locator('.workspace-centre [data-slide-index]').count()
+    assert.equal(entryCards, 4)
+    const startOffsetProbe = () => page.evaluate(() => {
+      window.slideEntryOffsets = []
+      const sample = () => {
+        const view = document.querySelector('.workspace-slide-view')
+        if (view) window.slideEntryOffsets.push(view.scrollTop)
+      }
+      document.addEventListener('scroll', sample, true)
+      let frame = requestAnimationFrame(function watch() {
+        sample()
+        frame = requestAnimationFrame(watch)
+      })
+      window.stopSlideOffsetProbe = () => {
+        document.removeEventListener('scroll', sample, true)
+        cancelAnimationFrame(frame)
+        sample()
+        return { samples: window.slideEntryOffsets.length, offsets: [...new Set(window.slideEntryOffsets)] }
+      }
+    })
+    const stopOffsetProbe = async label => {
+      const result = await page.evaluate(() => window.stopSlideOffsetProbe())
+      console.log('Slide entry probe', label, result)
+      assert.ok(result.samples > 0)
+      assert.deepEqual(result.offsets, [0])
+    }
+    for (let index = 0; index < entryCards; index++) {
       await command('view-grid')
+      await startOffsetProbe()
       await page.locator(`.workspace-centre [data-slide-index="${index}"]`).dblclick()
       await page.waitForTimeout(1500)
+      await stopOffsetProbe(`double-click ${index}`)
       await assertFullStage(`Double-click on card ${index} leaves the slide fully visible`)
       await command('view-grid')
       await page.locator(`.workspace-centre [data-slide-index="${index}"]`).click()
+      await startOffsetProbe()
       await page.getByRole('group', { name: 'View', exact: true }).getByRole('button', { name: 'Slide', exact: true }).click()
       await page.waitForTimeout(1500)
+      await stopOffsetProbe(`View switch ${index}`)
       await assertFullStage(`The View switch on card ${index} leaves the slide fully visible`)
     }
     assert.equal(await panel.locator('.cm-content').evaluate(node => document.activeElement === node), true)
     await page.setViewportSize(originalViewport)
+    await selectSlide('A list')
     await previousSlide.click()
     await assertCurrentSlide('Return to the quotation for keyboard checks', 'sample-quote')
 
@@ -1240,7 +1292,7 @@ window.showFixtureNotice = level => notify('Fixture ' + level, level, 'fixture-t
     await page.keyboard.press('Escape')
     await assertCurrentSlide('Centre Focus arrow moves the current slide', 'sample-statement')
     await page.locator('.workspace-edit-controls').getByRole('button', { name: 'New slide', exact: true }).click()
-    await page.locator('.workspace-slide-crumb strong').filter({ hasText: 'Slide 2 of 4' }).waitFor()
+    await page.locator('.workspace-slide-crumb strong').filter({ hasText: 'Slide 2 of 5' }).waitFor()
     const newId = await page.evaluate(() => window.compiledRows?.[1]?.slide_id)
     assert.ok(newId)
     assert.notEqual(newId, 'sample-quote')
@@ -1261,7 +1313,7 @@ window.showFixtureNotice = level => notify('Fixture ' + level, level, 'fixture-t
     })
     await panel.locator('[data-slide-text-object="picture"]').waitFor()
     await page.locator('.tw-inspector .tw-right-who strong').filter({ hasText: /^Test slide$/ }).waitFor()
-    await page.locator('.workspace-slide-crumb strong').filter({ hasText: 'Slide 2 of 4' }).waitFor()
+    await page.locator('.workspace-slide-crumb strong').filter({ hasText: 'Slide 2 of 5' }).waitFor()
     assert.match(await buffer(), /^### Test slide\b[\s\S]*!\[\]\(beds\.png\)[\s\S]*### A quotation/m)
     const withPicture = await buffer()
     await assertCurrentSlide('Picture paste keeps the new slide current', newId)
@@ -2184,11 +2236,11 @@ window.showFixtureNotice = level => notify('Fixture ' + level, level, 'fixture-t
     await page.waitForFunction(text => window.compiledFixture === text, changed)
     assert.equal(await right.getAttribute('aria-pressed'), 'true')
 
-    // Escape still belongs to CodeMirror when its search panel has focus.
+    // Escape closes Find before it can close an Inspector page.
     const editor = page.locator('.cm-content')
     await editor.focus()
     await page.keyboard.press(mod + '+f')
-    const search = page.locator('.cm-search')
+    const search = page.getByRole('searchbox', { name: 'Search slides in this talk' })
     await search.waitFor()
     await page.keyboard.press('Escape')
     await search.waitFor({ state: 'hidden' })
@@ -2477,23 +2529,38 @@ window.showFixtureNotice = level => notify('Fixture ' + level, level, 'fixture-t
     assert.equal(await title.innerText(), 'Harvest counts')
     await home.getByRole('button', { name: /^Table\b/ }).click()
     const table = inspector.locator('[data-section="table"]')
-    await table.getByRole('button', { name: /Row bands/ }).click()
-    await table.getByRole('button', { name: /Current.*Row bands/ }).scrollIntoViewIfNeeded()
+    await table.getByRole('group', { name: 'Empty cells' }).waitFor()
+    assert.equal(await table.getByRole('group', { name: 'Headers' }).count(), 0)
+    assert.equal(await table.getByRole('heading', { name: 'Selected cell' }).count(), 0)
+    const bands = table.locator('[data-group="table-bands"]')
+    await bands.getByRole('button', { name: 'Row bands', exact: true }).click()
+    await bands.getByRole('button', { name: 'Row bands', exact: true, pressed: true }).waitFor()
+    // A focused preview may paint first, then be replaced by the full deck.
+    // Measure the committed deck once its frame is the one actually shown.
+    await page.waitForFunction(() => {
+      const text = window.editorView()?.state.doc.toString()
+      const url = document.querySelector('.tw-inspector-stage iframe[title="Inspector live preview"]')?.src.split('#')[0]
+      return text?.includes('table-bands=on') && text === window.savedFixture && text === window.compiledFixture &&
+        window.fixtureFullDeckPreviews.has(url) && window.fixturePreviewText.get(url) === text
+    })
     await preview.locator('section.slide.active[data-id="p5"] .table-row-bands').waitFor()
     await checkLooks('row-bands', 'p5', slide => {
       const table = slide.querySelector('.table-row-bands')
       const [first, second] = table.tBodies[0].rows
-      const marker = getComputedStyle(first.cells[0])
-      const fill = getComputedStyle(first.cells[1])
-      const gap = second.getBoundingClientRect().top - first.getBoundingClientRect().bottom
-      const markerShare = first.cells[0].getBoundingClientRect().width / table.getBoundingClientRect().width
-      return { ok: gap > 0 && marker.fontWeight === '700' && marker.backgroundColor !== fill.backgroundColor &&
-        markerShare < 0.3 && parseFloat(marker.borderTopLeftRadius) > 0 && table.tHead.rows[0].cells.length === 2,
-      rows: table.tBodies[0].rows.length, gap, markerShare, marker: marker.backgroundColor, weight: marker.fontWeight, fill: fill.backgroundColor }
+      const firstFills = [...first.cells].map(cell => getComputedStyle(cell).backgroundColor)
+      const secondFills = [...second.cells].map(cell => getComputedStyle(cell).backgroundColor)
+      const headers = [...table.tHead.rows[0].cells]
+      const topHeader = headers.length === 2 && headers.every(cell => cell.scope === 'col' && getComputedStyle(cell).fontWeight === '700')
+      return { ok: topHeader && first.cells[0].tagName === 'TD' &&
+        firstFills[0] === firstFills[1] && secondFills[0] === secondFills[1] && firstFills[0] !== secondFills[0],
+      topHeader, firstFills, secondFills }
     })
-    await table.getByRole('button', { name: /Plain grid/ }).click()
-    await table.getByRole('button', { name: /Current.*Plain grid/ }).waitFor()
-    assert.doesNotMatch(await page.evaluate(() => window.editorView().state.doc.toString()), /table-bands=on/)
+    await bands.getByRole('button', { name: 'Default', exact: true }).click()
+    await bands.getByRole('button', { name: 'Default', exact: true, pressed: true }).waitFor()
+    await page.waitForFunction(() => {
+      const text = window.editorView()?.state.doc.toString()
+      return text && text === window.compiledFixture && !text.includes('table-bands=on')
+    })
 
     await back.click()
     const titleExamples = [
@@ -2721,7 +2788,7 @@ window.showFixtureNotice = level => notify('Fixture ' + level, level, 'fixture-t
       }
       window.tw.talk.thumbnails = async () => Object.fromEntries((window.compiledRows ?? []).map(row =>
         [row.render_hash || row.content_hash, thumb]))
-      window.tw.talk.slidePictureText = async (_path, pictures) => pictures.map(() => '')
+      window.tw.talk.slidePictureText = async (_path, pictures) => pictures.map(() => 'GARDEN CAM 01')
       window.tw.icons.search = async query => ['phone', 'star'].includes(query) ? [{ key: 'lucide:' + query, source: 'lucide' }] : []
       window.tw.icons.svg = key => window.drawFindFixtureIcon(key)
     }, slideThumb)
@@ -2734,17 +2801,12 @@ window.showFixtureNotice = level => notify('Fixture ' + level, level, 'fixture-t
     const sidebar = page.getByRole('tablist', { name: 'Sidebar' })
     const findTab = sidebar.getByRole('tab', { name: 'Find', exact: true })
     const find = page.getByRole('complementary', { name: 'Find', exact: true })
-    const shot = async mode => {
-      if (process.env.TW_FIND_SCREENSHOTS !== '1') return
-      const png = await page.locator('[data-right-column]').screenshot({ animations: 'disabled' })
-      console.log(`FIND_SCREENSHOT ${mode} ${png.toString('base64')}`)
-    }
+    const float = page.getByRole('complementary', { name: 'Find in this talk', exact: true })
     assert.equal(await findTab.count(), 0, 'Find starts closed')
     await editor.press('ControlOrMeta+Shift+I')
     const imageSearch = page.getByRole('textbox', { name: 'Search images', exact: true })
     await imageSearch.waitFor()
     assert.equal(await find.locator('kbd').innerText(), '⌘⇧I')
-    await shot('images')
     assert.equal(await find.getByRole('button', { name: 'Close Find' }).count(), 0)
     await sidebar.locator('[data-rc-tab="find"]').getByRole('button', { name: 'Close Find' }).click()
     assert.equal(await findTab.count(), 0, 'closing Find removes its tab')
@@ -2785,19 +2847,55 @@ window.showFixtureNotice = level => notify('Fixture ' + level, level, 'fixture-t
     await imageSearch.press('ControlOrMeta+Alt+G')
     const slideSearch = page.getByRole('searchbox', { name: 'Search slides in this talk' })
     await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === 'Search slides in this talk')
+    assert.equal(await slideSearch.inputValue(), 'Priorities', 'Find opens on the sidebar query')
     await slideSearch.fill('widget:watering schedule')
-    const matches = find.getByRole('list', { name: 'Matching slides' }).getByRole('button')
-    await matches.getByText('Volunteer shifts', { exact: true }).waitFor()
-    assert.equal(await matches.count(), 1, 'Find matches the compiled widget title')
+    const results = float.getByRole('list', { name: 'Matching slides' })
+    await results.getByText('Volunteer shifts', { exact: true }).waitFor()
+    await results.getByRole('button', { name: /In an embedded page.*Watering schedule/i }).waitFor()
+    const replaceButton = float.getByRole('button', { name: 'Replace', exact: true })
+    await replaceButton.click()
+    assert.equal(await float.getByRole('button', { name: 'Replace match' }).isDisabled(), true)
+    assert.equal(await float.getByRole('button', { name: 'Replace all 0' }).isDisabled(), true)
+    await replaceButton.click()
     await slideSearch.fill('Monday')
-    const thumb = page.getByRole('button', { name: 'Volunteer shifts', exact: true }).locator('img')
+    const matchCase = float.getByRole('button', { name: 'Match case', exact: true })
+    const wholeWord = float.getByRole('button', { name: 'Whole word', exact: true })
+    assert.equal(await matchCase.getAttribute('aria-pressed'), 'false')
+    assert.equal(await wholeWord.getAttribute('aria-pressed'), 'false')
+    await slideSearch.fill('monday')
+    await replaceButton.click()
+    await float.getByRole('button', { name: 'Replace all 3', exact: true }).waitFor()
+    await matchCase.click()
+    assert.equal(await float.getByRole('button', { name: 'Replace all 0', exact: true }).isDisabled(), true)
+    await slideSearch.fill('Monday')
+    await float.getByRole('button', { name: 'Replace all 3', exact: true }).waitFor()
+    await matchCase.click()
+    await slideSearch.fill('day')
+    await float.getByRole('button', { name: 'Replace all 3', exact: true }).waitFor()
+    await wholeWord.click()
+    assert.equal(await float.getByRole('button', { name: 'Replace all 0', exact: true }).isDisabled(), true)
+    await wholeWord.click()
+    await slideSearch.fill('Monday')
+    await replaceButton.click()
+
+    await editor.evaluate(element => {
+      element.addEventListener('keydown', event => {
+        if (event.key === 'Escape') element.setAttribute('data-received-escape', 'true')
+      }, { once: true })
+    })
+    await editor.press('Escape')
+    assert.equal(await editor.getAttribute('data-received-escape'), 'true')
+    assert.equal(await float.isVisible(), true, 'Escape reaches the editor and leaves its neighbouring search open')
+
+    const thumb = results.locator('.talk-search__thumb img').first()
     await thumb.evaluate(image => image.decode())
     assert.equal(await caret(), beforeFind, 'typing into Find leaves the editor at its original position')
-    assert.equal(await outlineSearch.inputValue(), 'Priorities', 'Find keeps its own query')
+    assert.equal(await outlineSearch.inputValue(), 'Monday', 'the sidebar follows the Find query')
     await slideSearch.press('Escape')
-    await findTab.waitFor({ state: 'detached' })
+    await float.waitFor({ state: 'detached' })
+    assert.equal(await findTab.count(), 1, 'closing the float leaves the Find tab available')
     assert.equal(await caret(), beforeFind, 'Escape leaves the editor at its original position')
-    assert.equal(await outlineSearch.inputValue(), 'Priorities', 'Escape leaves the outline query intact')
+    assert.equal(await outlineSearch.inputValue(), 'Monday', 'the query stays after Find closes')
 
     await editor.press('ControlOrMeta+Shift+I')
     await find.getByRole('tab', { name: 'PowerPoint Imports' }).click()
@@ -2805,18 +2903,70 @@ window.showFixtureNotice = level => notify('Fixture ' + level, level, 'fixture-t
     await imageSearch.press('ControlOrMeta+Alt+G')
     await slideSearch.fill('Monday')
     await thumb.evaluate(image => image.decode())
-    await shot('slides')
+
+    // In Markdown, movement selects an occurrence and keeps Find focused.
+    await page.evaluate(() => window.dispatchEvent(new CustomEvent('tw-workspace-command', { detail: 'view-markdown' })))
+    await editor.press('ControlOrMeta+f')
+    await slideSearch.press('ArrowDown')
     await slideSearch.press('Enter')
+    const selectedLine = (expected) => page.waitForFunction(expected => {
+      const { doc, selection } = window.editorView().state
+      const { from, to, head } = selection.main
+      return doc.sliceString(from, to) === 'Monday' && doc.lineAt(head).text.includes(expected)
+    }, expected)
+    await selectedLine('Monday again')
+    await slideSearch.press('ControlOrMeta+g')
+    await selectedLine('Monday private')
+    await results.locator('button[aria-current="true"]').filter({ hasText: 'Monday private' }).waitFor()
+    await slideSearch.press('Shift+Enter')
+    await selectedLine('Monday again')
+    assert.equal(await slideSearch.evaluate(el => el === document.activeElement), true)
+
+    await float.getByRole('button', { name: 'Replace', exact: true }).click()
+    await float.getByRole('textbox', { name: 'Replacement text' }).fill('Tuesday')
+    await float.getByRole('button', { name: 'Replace all 3' }).click()
     await page.waitForFunction(() => {
-      const view = window.editorView()
-      return view?.state.doc.lineAt(view.state.selection.main.head).text.includes('Volunteer shifts')
+      const text = window.editorView().state.doc.toString()
+      return text.includes('Tuesday again') && text.includes('<!-- Tuesday private -->') &&
+        text.includes('- Tuesday\n') && !text.includes('Monday')
     })
+    await page.waitForFunction(async () => (await window.readFixture()).includes('Tuesday again'))
+    await editor.press('ControlOrMeta+z')
+    await page.waitForFunction(() => {
+      const text = window.editorView().state.doc.toString()
+      return text.includes('Monday again') && text.includes('<!-- Monday private -->') &&
+        text.includes('- Monday\n') && !text.includes('Tuesday')
+    })
+    // Change the editor buffer and use the still-mounted button in the same event turn.
+    await float.getByRole('button', { name: 'Replace all 3' }).evaluate(button => {
+      const view = window.editorView()
+      view.dispatch({ changes: { from: view.state.doc.length, insert: '\nA fresh edit.\n' } })
+      button.click()
+    })
+    await page.getByText('Search again — the talk changed.', { exact: true }).waitFor()
+    assert.match(await page.evaluate(() => window.editorView().state.doc.toString()), /Monday again[\s\S]*A fresh edit\./)
+    await slideSearch.fill('caphit')
+    await float.getByText('Showing 1–200 of 205 matches. Refine your search to narrow the list.', { exact: true }).waitFor()
+    assert.equal(await results.getByRole('button').count(), 200, 'only 200 result buttons are mounted')
+    await float.getByRole('button', { name: 'Replace all 205' }).waitFor()
+    await slideSearch.press('ArrowUp')
+    await float.getByText('Showing 201–205 of 205 matches. Refine your search to narrow the list.', { exact: true }).waitFor()
+    assert.equal(await results.getByRole('button').count(), 5, 'keyboard navigation can reach the remaining matches')
+    await slideSearch.fill('check')
+    await results.getByRole('button', { name: /In a table.*Check crop/i }).waitFor()
+    await float.getByRole('textbox', { name: 'Replacement text' }).fill('Count')
+    await float.getByRole('button', { name: 'Replace all 1', exact: true }).click()
+    const countRow = '| {icon=lucide:check!} Count crop {mark=column} | 22 |'
+    await page.waitForFunction(row => window.editorView().state.doc.toString().includes(row), countRow)
+    await editor.press('ControlOrMeta+z')
+    await page.waitForFunction(row => window.editorView().state.doc.toString().includes(row), countRow.replace('Count crop', 'Check crop'))
     await slideSearch.fill('Repair the beds')
-    await page.getByRole('button', { name: 'Priorities', exact: true }).click()
+    await results.getByRole('button', { name: /In the slide text.*Repair the beds/ }).click()
     await page.waitForFunction(() => {
-      const view = window.editorView()
-      return view?.state.doc.lineAt(view.state.selection.main.head).text.includes('Priorities')
+      const { doc, selection } = window.editorView().state
+      return doc.sliceString(selection.main.from, selection.main.to) === 'Repair the beds'
     })
+    await page.evaluate(() => window.dispatchEvent(new CustomEvent('tw-workspace-command', { detail: 'view-plain' })))
 
     await page.evaluate(() => {
       const view = window.editorView()
@@ -2832,6 +2982,7 @@ window.showFixtureNotice = level => notify('Fixture ' + level, level, 'fixture-t
     assert.equal(await imageSearch.inputValue(), 'earlier lecture')
     assert.equal(await find.getByRole('tab', { name: 'PowerPoint Imports' }).getAttribute('aria-selected'), 'true')
     await find.getByRole('button', { name: 'Slides', exact: true }).click()
+    await slideSearch.waitFor()
     assert.equal(await slideSearch.inputValue(), 'Repair the beds')
     await find.getByRole('button', { name: 'Icons', exact: true }).click()
     assert.equal(await iconSearch.inputValue(), 'phone')
@@ -2842,7 +2993,6 @@ window.showFixtureNotice = level => notify('Fixture ' + level, level, 'fixture-t
     await cross.press('Space')
     assert.equal(await cross.isChecked(), true)
     await phone.locator('svg line[data-icon-cross]').waitFor()
-    await shot('icons')
     await iconSearch.press('Enter')
     await page.waitForFunction(() => /- Repair the beds\s*\{icon=lucide:phone!\}/.test(window.editorView()?.state.doc.toString() ?? ''))
     await iconSearch.fill('star')
@@ -2858,6 +3008,7 @@ window.showFixtureNotice = level => notify('Fixture ' + level, level, 'fixture-t
     await imageSearch.waitFor()
     await imageSearch.press('ControlOrMeta+Shift+I')
     await findTab.waitFor({ state: 'detached' })
+    await page.evaluate(() => window.dispatchEvent(new CustomEvent('tw-workspace-command', { detail: 'view-markdown' })))
     await editor.press('ControlOrMeta+Shift+P')
     await page.getByRole('combobox', { name: 'Command query' }).fill('Go to line')
     await page.locator('[data-command="go-to-line"]').click()
@@ -2865,7 +3016,210 @@ window.showFixtureNotice = level => notify('Fixture ' + level, level, 'fixture-t
     await lineField.fill('1')
     await lineField.press('Enter')
     await page.waitForFunction(() => window.editorView().state.selection.main.head === 0)
-    console.log('Find preserves its three queries and the Images source tab, moves the editor only on slide selection, and closes from its final sidebar tab. Cross out applies to keyboard and click insertions. Go to line runs from the palette.')
+    // Use the normal view buttons and keyboard from each workspace, including Grid's detached editor.
+    const switcher = page.locator('.workspace-view-switch')
+    const inspectorToggle = page.getByTestId('sidebar-toggle')
+    const checkOpen = async () => {
+      await page.keyboard.press('ControlOrMeta+f')
+      await slideSearch.waitFor()
+      await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === 'Search slides in this talk')
+      assert.equal(await findTab.count(), 0, 'Command-F does not mount the right Find tab')
+      const box = await float.boundingBox()
+      const centre = await page.locator('.workspace-centre').boundingBox()
+      assert.ok(box.x >= centre.x + centre.width - 1, `the default float sits beside the slide or editor (panel x ${box.x}, editor right ${centre.x + centre.width})`)
+      return box
+    }
+    for (const [view, name] of [['slide', 'Slide'], ['grid', 'Grid'], ['outline', 'Outline'], ['markdown', 'Markdown']]) {
+      await switcher.getByRole('button', { name, exact: true }).click()
+      await page.locator(`[data-view="${view}"]`).waitFor()
+      await checkOpen()
+      await slideSearch.fill('garden')
+      await results.getByText('In a picture · text in the picture', { exact: true }).waitFor()
+      await slideSearch.press('ArrowDown')
+      await slideSearch.press('Enter')
+      await slideSearch.press('ControlOrMeta+g')
+      await slideSearch.press('ControlOrMeta+Shift+g')
+      await slideSearch.press('ControlOrMeta+Alt+j')
+      const table = results.getByRole('button', { name: /In a table.*Garden bed/ })
+      await table.click()
+      if (view === 'grid') {
+        await page.locator('[data-view="grid"] [data-active="true"][data-search-hit="true"]').filter({ hasText: 'Harvest counts' }).waitFor()
+        assert.ok(await page.locator('[data-view="grid"] [data-search-dim="true"]').count() > 0)
+      } else if (view === 'slide') {
+        await page.locator('.workspace-slide-stage[data-search-match="table"]').waitFor()
+        const frame = page.frameLocator('.workspace-slide-stage iframe[title="Slide preview"]')
+        await frame.locator('.slide.active').filter({ hasText: 'Harvest counts' }).waitFor()
+        try {
+          await frame.locator('[data-tw-search-match]').first().waitFor({ timeout: 4000 })
+        } catch (failure) {
+          const stage = await frame.locator('body').evaluate(body => {
+            const slide = body.querySelector('.slide.active')
+            const cell = Array.from(slide?.querySelectorAll('td, th') ?? []).find(el => el.textContent.includes('Garden'))
+            const script = body.querySelector('[data-tw-preview-search]')
+            return { url: location.href, slideId: slide?.dataset.id, cell: cell?.textContent,
+              visible: cell?.checkVisibility({ opacityProperty: true, visibilityProperty: true }),
+              bounds: cell?.getBoundingClientRect().toJSON(), script: script?.textContent.slice(0, 120) }
+          })
+          throw new Error(JSON.stringify({ stage, errors }), { cause: failure })
+        }
+      } else if (view === 'outline') {
+        await page.locator('.so-row--current [data-so-snippet]').filter({ hasText: 'Garden bed' }).waitFor()
+      } else {
+        await page.locator('.talk-search-source-mark', { hasText: 'Garden' }).waitFor()
+        await results.getByRole('button', { name: /In a picture · text in the picture.*GARDEN CAM 01/i }).click()
+        await page.locator('.talk-search-carrier', { hasText: 'Text in this picture' }).waitFor()
+      }
+      await slideSearch.press('Escape')
+      await float.waitFor({ state: 'detached' })
+      const closedHighlights = {
+        slide: '.workspace-slide-stage[data-search-match], .talk-search-location',
+        grid: '[data-view="grid"] :is([data-search-dim="true"], [data-search-hit="true"])',
+        outline: '.so-row--current [data-so-snippet]',
+        markdown: '.talk-search-source-mark, .talk-search-carrier'
+      }
+      await page.locator(closedHighlights[view]).first().waitFor({ state: 'detached' })
+      if (view === 'slide') {
+        const frame = page.frameLocator('.workspace-slide-stage iframe[title="Slide preview"]')
+        await frame.locator('[data-tw-search-match]').first().waitFor({ state: 'detached' })
+      }
+      if (view === 'markdown') await page.waitForFunction(() => window.editorView().state.selection.main.empty)
+      console.log(`Find keyboard journey passed in ${name}.`)
+    }
+    await switcher.getByRole('button', { name: 'Slide', exact: true }).click()
+    await checkOpen()
+    await slideSearch.fill('Repair the beds')
+    await results.getByRole('button', { name: /In the slide text.*Repair the beds/ }).click()
+    await page.locator('.workspace-slide-text .cm-line').filter({ hasText: 'Repair the beds' }).waitFor()
+    await page.waitForFunction(() => {
+      const view = window.editorView()
+      return view && window.compiledFixture === view.state.doc.toString() &&
+        window.compiledRows?.some(row => row.slide_id === 'p1')
+    })
+    await page.evaluate(() => window.dispatchEvent(new CustomEvent('tw-workspace-command', { detail: 'focus-slide' })))
+    const slideFocus = page.locator('.lt-focus')
+    await slideFocus.waitFor().catch(async failure => {
+      const state = await page.evaluate(() => ({
+        notice: document.querySelector('[data-status-notice]')?.textContent,
+        slide: document.querySelector('.workspace-slide-crumb')?.textContent,
+        query: document.querySelector('[data-talk-search] input')?.value
+      }))
+      throw new Error('Slide Focus did not open: ' + JSON.stringify({ state, errors }), { cause: failure })
+    })
+    await float.waitFor({ state: 'detached' })
+    await page.keyboard.press('Escape')
+    await slideFocus.waitFor({ state: 'detached' })
+    assert.equal(await float.count(), 0, 'exiting Slide Focus leaves search closed')
+    await switcher.getByRole('button', { name: 'Markdown', exact: true }).click()
+    await page.locator('[data-view="markdown"]').waitFor()
+
+    // A single replacement uses the same guarded mutation path as Replace all and is undoable.
+    await checkOpen()
+    await slideSearch.fill('Monday again')
+    await results.getByRole('button', { name: /In the slide text.*Monday again/ }).filter({ has: page.locator('mark', { hasText: /^Monday again$/ }) }).click()
+    await float.getByRole('button', { name: 'Replace', exact: true }).click()
+    await float.getByRole('textbox', { name: 'Replacement text' }).fill('Tuesday again')
+    await float.getByRole('button', { name: 'Replace match' }).click()
+    await page.getByText('Replaced one match.', { exact: true }).waitFor()
+    await page.waitForFunction(async () => (await window.readFixture()).includes('- Tuesday again'))
+    await page.locator('button[data-toast-action="success"]', { hasText: 'Undo' }).click()
+    await page.waitForFunction(async () => (await window.readFixture()).includes('- Monday again'))
+    await slideSearch.press('Escape')
+    await float.waitFor({ state: 'detached' })
+
+    if (await inspectorToggle.getAttribute('aria-pressed') === 'true') await inspectorToggle.click()
+    assert.equal(await page.locator('[data-right-column]').count(), 0)
+    const hideSlides = page.getByRole('button', { name: 'Hide sidebar', exact: true })
+    await hideSlides.click()
+    await outlineSearch.waitFor({ state: 'detached' })
+    const original = await checkOpen()
+    const handle = float.getByRole('button', { name: 'Drag search panel' })
+    const grip = await handle.boundingBox()
+    await page.mouse.move(grip.x + grip.width / 2, grip.y + grip.height / 2)
+    await page.mouse.down()
+    await page.mouse.move(grip.x - 165, grip.y + 55, { steps: 6 })
+    await page.mouse.up()
+    const moved = await float.boundingBox()
+    assert.ok(moved.x < original.x - 100 && moved.y > original.y + 25)
+    assert.deepEqual(await page.evaluate(() => JSON.parse(localStorage.getItem('tw-talk-search-position'))), { x: moved.x, y: moved.y })
+    await float.getByRole('button', { name: 'Collapse search' }).click()
+    assert.equal(await results.count(), 0)
+    assert.ok((await float.boundingBox()).height < 55, 'collapsed to the search row')
+    await slideSearch.press('Escape')
+    await float.waitFor({ state: 'detached' })
+    await page.keyboard.press('ControlOrMeta+f')
+    await slideSearch.waitFor()
+    const returned = await float.boundingBox()
+    assert.equal(returned.x, moved.x)
+    assert.equal(returned.y, moved.y)
+    await handle.press('Enter')
+    await float.getByRole('button', { name: 'Expand search' }).click()
+    await slideSearch.press('Escape')
+    await float.waitFor({ state: 'detached' })
+    await page.getByRole('button', { name: 'Show sidebar', exact: true }).click()
+    await outlineSearch.waitFor()
+    console.log('Find placement and key handling passed with both sidebars hidden.')
+    const screenshotDirectory = process.env.TW_FIND_SCREENSHOTS
+    if (screenshotDirectory) {
+      mkdirSync(screenshotDirectory, { recursive: true })
+      const cleanSource = readFileSync(outline, 'utf8').replace(/\nA fresh edit\.\n?/, '\n')
+      const deck = await prepareSource(outline, cleanSource, 'Garden meeting', statSync(outline))
+      const slideIds = await page.evaluate(() => window.compiledRows.map(row => row.slide_id))
+      const preview = join(scratch, 'search-screenshot-deck.html')
+      writeFileSync(preview, markSlidePreviewHtml(deck.fullHtml))
+      const thumbnailPage = await context.newPage()
+      try {
+        await thumbnailPage.setViewportSize({ width: 1280, height: 720 })
+        const thumbnails = {}
+        for (const id of slideIds) {
+          await thumbnailPage.goto(pathToFileURL(preview).href + '#' + id)
+          const slide = thumbnailPage.locator(`.slide.active[data-id="${id}"]`)
+          await slide.waitFor()
+          await slide.evaluate(async element => {
+            await document.fonts.ready
+            await Promise.allSettled(Array.from(element.querySelectorAll('img'), img => img.decode()))
+          })
+          thumbnails[id] = 'data:image/jpeg;base64,' + (await slide.screenshot({ type: 'jpeg', quality: 72, animations: 'disabled' })).toString('base64')
+        }
+        await page.evaluate(({ pictures, text }) => {
+          window.tw.talk.thumbnails = async () => Object.fromEntries((window.compiledRows ?? []).flatMap(row =>
+            pictures[row.slide_id] ? [[row.render_hash || row.content_hash, pictures[row.slide_id]]] : []))
+          // Refresh the cached preview map via the normal compile and thumbnail path.
+          const view = window.editorView()
+          view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: text } })
+        }, { pictures: thumbnails, text: cleanSource })
+        await page.waitForFunction(text => window.compiledFixture === text && window.savedFixture === text, cleanSource)
+        const notice = page.locator('[data-status-notice] button[aria-label="Dismiss"]')
+        while (await notice.isVisible()) await notice.click()
+      } finally {
+        await thumbnailPage.close()
+      }
+      for (const [width, height, name] of [[1440, 900, 'Slide'], [1000, 631, 'Markdown']]) {
+        await page.setViewportSize({ width, height })
+        await switcher.getByRole('button', { name, exact: true }).click()
+        if (name === 'Slide' && await inspectorToggle.getAttribute('aria-pressed') === 'false') await inspectorToggle.click()
+        if (name === 'Markdown' && await inspectorToggle.getAttribute('aria-pressed') === 'true') await inspectorToggle.click()
+        await checkOpen()
+        await slideSearch.fill('garden')
+        await results.getByRole('button', { name: /In a table.*Garden bed/ }).click()
+        if (name === 'Markdown') {
+          await float.getByRole('button', { name: 'Replace', exact: true }).click()
+          const replacement = float.getByRole('textbox', { name: 'Replacement text' })
+          await replacement.fill('trial plot')
+          await slideSearch.focus()
+        }
+        for (const theme of ['light', 'dark']) {
+          await page.emulateMedia({ colorScheme: theme })
+          await page.waitForFunction(value => document.documentElement.dataset.theme === value, theme)
+          await results.locator('img').first().evaluate(image => image.decode())
+          const screenshot = join(screenshotDirectory, `${width}x${height}-${theme}.png`)
+          await page.screenshot({ path: screenshot, animations: 'disabled', scale: 'css' })
+          console.log(`Screenshot ${screenshot}`)
+        }
+        await slideSearch.press('Escape')
+        await float.waitFor({ state: 'detached' })
+      }
+    }
+    console.log('Find shares the sidebar query, navigates exact Markdown matches, and replaces them in one undo step. The Images source tab and its query are preserved. Cross out applies to keyboard and click insertions. Go to line runs from the palette.')
   }
   assert.deepEqual(errors, [])
 } finally {

@@ -1,3 +1,5 @@
+import { TABLE_ACTIONS, TABLE_COMMAND_IDS, type TableCommandId } from '../../../shared/objects/table-commands'
+import { setTableSetting } from '../../../shared/objects/table-edits'
 import { sectionKindNote, setSlideTextKind, SLIDE_TEXT_KINDS, type SlideTextKind } from '../../../shared/slide-text-kind.ts'
 import { editVideoMarker, scanOutlineVideos, type AuthoredVideo, type VideoMarkerEdit } from '../../../shared/video-marker-edits'
 import type { VideoMarkerPanel } from './VideoMarkerPage'
@@ -39,7 +41,8 @@ import SlideRowMenus, { writeSlideClipboard, type SlideMenuRequest } from './Sli
 import { slideRows } from '../extensions/slideOutline'
 import { pressAttachOnStrip } from '../extensions/workStrips'
 import { moveSubject } from '../lib/moveDestinations'
-import { publishSlideThumbs, publishWidgetTitles, searchSurface } from '../lib/slideSearch'
+import { publishSlideThumbs, searchSurface, setSlideQuery, slideQuery, usePictureTextByRef, useSlideQueryMatches, useSlideSearchActive } from '../lib/slideSearch'
+import { createTalkSearchIndex, STALE_TALK_SEARCH, type TalkSearchHit, type TalkSearchOptions } from '../lib/inTalkSearch'
 import { getStripNumbers, outlineMarksToPublish, outlineNumbers, publishOutlineMarks, publishStripNumbers, stripNumbersToPublish, subscribeStripNumbers } from '../lib/stripNumbers'
 import { getOutlineSelection } from '../lib/outlineSelection'
 import SlideFocus from './SlideFocus'
@@ -126,6 +129,7 @@ import { stampedIdOf, type MergeRequest } from './slideBrowserModel'
 import { tagsOfBlock } from '../../../shared/tags'
 import { DropHint, IMAGE_DRAG_TYPE, OLD_SLIDE_DRAG_TYPE, OLD_SLIDE_DROP_EVENT } from './ImageDrawer'
 import FindPanel, { type FindMode } from './FindPanel'
+import TalkSearchPanel, { readTalkSearchPosition, type SearchAction } from './TalkSearchPanel'
 import { insertSlideAfterCaret, OLD_SLIDE_REFUSED, oldSlideMarkdown } from '../../../shared/old-slide'
 import type { ImageSearchHit } from '../../../shared/image-search'
 import IconPicker from './IconPicker'
@@ -887,6 +891,7 @@ export default function WorkspaceLayout({ researchJump, onResearchJump, activeTa
   // so nothing sets searchOpen any more, but the palette stays mounted (and unreachable).
   const [searchOpen, setSearchOpen] = useState(false)
   const [browserOpen, setBrowserOpen] = useState(false)
+  const [browserInitialQuery, setBrowserInitialQuery] = useState('')
   // Propagation checklist (A5): the version being adopted across presentations, or null.
   // Opened from the Browser filmstrip's 'Adopt this version in…'; stacks over the Browser.
   const [adoptTarget, setAdoptTarget] = useState<{ slideId: string; version: AdoptVersion } | null>(null)
@@ -924,7 +929,7 @@ export default function WorkspaceLayout({ researchJump, onResearchJump, activeTa
   const plainIcon = usePlainIconPicker(plainIconToolsRef)
   const toggleIconPickerRef = useRef<() => void>(() => {})
   toggleIconPickerRef.current = () => {
-    if (!iconPickerOpen && plainIcon.toggle()) return
+    if (!iconPickerOpen && plainIcon.toggle(editorCmdsRef.current?.tableCell(true) ?? undefined)) return
     setIconPickerOpen((prev) => !prev)
   }
   const [slideMenu, setSlideMenu] = useState<{
@@ -944,7 +949,7 @@ export default function WorkspaceLayout({ researchJump, onResearchJump, activeTa
   // takeFocus distinguishes deliberate "go edit this" jumps (outline sidebar, deck ⌘E — the caret
   // should land in the editor) from strip/grid card CLICKS, which only aim the editor's viewport:
   // stealing focus there killed the strip's own arrow-key navigation for mouse users.
-  const [focusLine, setFocusLine] = useState<{ line: number; takeFocus: boolean; editTitle?: boolean; selectPlaceholder?: boolean } | null>(null)
+  const [focusLine, setFocusLine] = useState<{ line: number; takeFocus: boolean; editTitle?: boolean; selectPlaceholder?: boolean; match?: TalkSearchHit['anchor'] } | null>(null)
   const [imageMetaId, setImageMetaId] = useState<string | null>(null)
   const [imageEditRequested, setImageEditRequested] = useState(false)
   const imageMetaTalkRef = useRef<string | null>(null)
@@ -956,7 +961,7 @@ export default function WorkspaceLayout({ researchJump, onResearchJump, activeTa
   // Text the palette opens with: Actions here hands over what was typed in its filter.
   const [cmdMenuQuery, setCmdMenuQuery] = useState<string>('')
   // Actions here (⌘K, right-click, Menu key): the panel at the caret or the selected slide.
-  const [actionsHere, setActionsHere] = useState<{ x: number; y: number; place: Place; returnTo: HTMLElement | null } | null>(null)
+  const [actionsHere, setActionsHere] = useState<{ x: number; y: number; place: Place; tableCell: boolean; returnTo: HTMLElement | null } | null>(null)
 
   // Slide Focus scopes the editor to the same current slide as the other workspace views.
   const [focusOpen, setFocusOpen] = useState(false)
@@ -1056,6 +1061,8 @@ export default function WorkspaceLayout({ researchJump, onResearchJump, activeTa
     bulletedList: () => void
     numberedList: () => void
     normalizeTriggers: () => void
+    tableCell: (focused?: boolean) => ReturnType<typeof import('../extensions/objectBlocks/field').openTableCell>
+    finishTable: () => boolean
     setQuoteForm: (form: QuoteFormChoice, compiledLayoutAt?: (headingLine: number) => string | undefined) => void
     deleteSlide: () => void
     flushSave: () => Promise<void>
@@ -1217,8 +1224,44 @@ export default function WorkspaceLayout({ researchJump, onResearchJump, activeTa
     publishSlideThumbs(compiledSlides && thumbnails ? compiledSlides.map((r) => thumbnails[r.render_hash || r.content_hash || r.slide_id || ''] ?? null) : null)
   }, [compiledSlides, thumbnails])
   useEffect(() => () => publishSlideThumbs(null), [])
-  useEffect(() => { publishWidgetTitles(compiledSlides ?? [], slideLines) }, [compiledSlides, slideLines])
-  useEffect(() => () => publishWidgetTitles([], []), [])
+  const searchTalkPath = activeTalk?.outlinePath ?? ''
+  const searchSource = outlineOwner === searchTalkPath ? outlineContent : ''
+  const [talkSearchIndex] = useState(createTalkSearchIndex)
+  const inTalkQueryActive = useSlideSearchActive(searchTalkPath)
+  const pictureSearchText = usePictureTextByRef(searchTalkPath || null, searchSource, inTalkQueryActive)
+  const widgetSearchTitles = useMemo(() => new Map(
+    searchSource === compiledSourceRef.current ? (compiledSlides ?? []).flatMap((row, i) => {
+      const line = slideLines[i]
+      return line != null && row.widget_titles?.length ? [[line, row.widget_titles.join('\n')] as const] : []
+    }) : []
+  ), [compiledSlides, searchSource, slideLines])
+  const preparedTalkSearch = useMemo(() => talkSearchIndex.read(searchSource, pictureSearchText, widgetSearchTitles),
+    [talkSearchIndex, searchSource, pictureSearchText, widgetSearchTitles])
+  const [talkSearchOpen, setTalkSearchOpen] = useState(false)
+  const [searchHost, setSearchHost] = useState<HTMLDivElement | null>(null)
+  const [searchInspector, setSearchInspector] = useState<HTMLDivElement | null>(null)
+  const [talkSearchOptions, setTalkSearchOptions] = useState<TalkSearchOptions>({})
+  const talkSearchAvailable = Boolean(activeTalk) && !browserOpen && focusSlide == null && !sketch.current
+  const talkSearchVisible = talkSearchOpen && talkSearchAvailable
+  const talkSearchOpener = useRef<HTMLElement | null>(null)
+  const [talkSearchPosition, setTalkSearchPosition] = useState(readTalkSearchPosition)
+  const [talkSearchCollapsed, setTalkSearchCollapsed] = useState(false)
+  const [replaceInTalkOpen, setReplaceInTalkOpen] = useState(false)
+  const [pickedSearchHit, setPickedSearchHit] = useState<TalkSearchHit | null>(null)
+  const pickedSearchQuery = useRef<string>()
+  const pickedSearchIsCurrent = useSlideQueryMatches(searchTalkPath, pickedSearchQuery.current)
+  const findActions = useRef<((id: SearchAction) => void) | null>(null)
+  const registerFindAction = useCallback((run: ((id: SearchAction) => void) | null) => { findActions.current = run }, [])
+  useEffect(() => {
+    setTalkSearchOpen(false)
+    setReplaceInTalkOpen(false)
+    setPickedSearchHit(null)
+  }, [searchTalkPath])
+  useEffect(() => {
+    if (talkSearchAvailable) return
+    setTalkSearchOpen(false)
+    setReplaceInTalkOpen(false)
+  }, [talkSearchAvailable])
   useEffect(() => {
     if (compiledSlidesRef.current === compiledSlides) slideLinesRef.current = slideLines
   }, [compiledSlides, slideLines])
@@ -1691,7 +1734,8 @@ export default function WorkspaceLayout({ researchJump, onResearchJump, activeTa
     const place: Place = opts.region === 'strip'
       ? placeAt({ focus: 'strip', row: null, editorPlace: editorPlaceRef.current })
       : editorPlaceRef.current
-    let anchor = opts.at ?? null
+    const table = opts.region === 'editor' ? editorCmdsRef.current?.tableCell(true) : null
+    let anchor = opts.at ?? (table ? { x: table.anchor.left, y: table.anchor.bottom } : null)
     if (!anchor && opts.region === 'strip') {
       const box = selectedCardBounds()
       if (box) anchor = { x: box.left + 24, y: box.top + 24 }
@@ -1702,7 +1746,7 @@ export default function WorkspaceLayout({ researchJump, onResearchJump, activeTa
       anchor = bar ? { x: bar.left + 16, y: bar.bottom + 8 } : { x: 80, y: 80 }
     }
     const active = document.activeElement
-    setActionsHere({ x: anchor.x, y: anchor.y, place, returnTo: active instanceof HTMLElement ? active : null })
+    setActionsHere({ x: anchor.x, y: anchor.y, place, tableCell: !!table, returnTo: active instanceof HTMLElement ? active : null })
   }, [])
   const openActionsHereRef = useRef(openActionsHere)
   useEffect(() => { openActionsHereRef.current = openActionsHere }, [openActionsHere])
@@ -2026,18 +2070,114 @@ export default function WorkspaceLayout({ researchJump, onResearchJump, activeTa
   }
   function openFind(mode: FindMode): void {
     if (!activeTalkRef.current) { notify('Open a talk first.', 'info'); return }
+    if (mode !== 'slides') { setTalkSearchOpen(false); setReplaceInTalkOpen(false) }
     const search = document.querySelector<HTMLInputElement>(`[data-find-panel="${mode}"] input`)
-    if (search) { search.focus(); return }
+    if (search) { search.focus(); search.select(); return }
     setFindMode(mode)
     showTab('find')
+    if (mode === 'slides') openTalkSearch()
   }
   function closeFind(): void {
     replacingPanelImage.current = null
     setFindMode(null)
     closeTab('find')
     setImageDropping(null)
-    focusEditor()
+    if (!gridMode) focusEditor()
+    else requestAnimationFrame(() => document.querySelector<HTMLElement>('.grid-view')?.focus())
   }
+  function openTalkSearch(): void {
+    const path = activeTalkRef.current?.outlinePath
+    if (!path) { notify('Open a talk first.', 'info'); return }
+    if (!talkSearchAvailable) return
+    const search = document.querySelector<HTMLInputElement>('[data-talk-search] input[type="search"]')
+    if (search) { search.focus({ preventScroll: true }); search.select(); return }
+    const focused = document.activeElement
+    talkSearchOpener.current = focused instanceof HTMLElement ? focused : null
+    if (focused?.closest('.cm-content')) {
+      const selection = editorCmdsRef.current?.selectionText().trim()
+      if (selection && selection !== pickedSearchHit?.context.match) setSlideQuery(path, selection, 'detail')
+    }
+    setTalkSearchOpen(true)
+    commandRan('app.find')
+  }
+
+  function closeTalkSearch(): void {
+    setTalkSearchOpen(false)
+    setReplaceInTalkOpen(false)
+    requestAnimationFrame(() => {
+      if (document.querySelector('[data-talk-search]')) return
+      const opener = talkSearchOpener.current
+      if (opener?.isConnected && opener.getClientRects().length && opener !== document.body) {
+        opener.focus({ preventScroll: true })
+      } else if (gridModeRef.current) document.querySelector<HTMLElement>('.grid-view')?.focus({ preventScroll: true })
+      else document.querySelector<HTMLElement>('.cm-content')?.focus({ preventScroll: true })
+    })
+  }
+
+  function navigateTalkSearchHit(hit: TalkSearchHit): void {
+    const doc = editorReadRef.current?.()
+    if (!doc || doc.path !== searchTalkPath || doc.text !== preparedTalkSearch.text) return
+    pickedSearchQuery.current = slideQuery(searchTalkPath)
+    setPickedSearchHit(hit)
+    const line = hit.slide.line
+    revealSlideLine(line)
+    if (gridMode) {
+      const index = slideLinesRef.current.indexOf(line)
+      if (index >= 0) handleSelectSlide(index)
+      return
+    }
+    jumpToOutlineLine(line, { takeFocus: false })
+    setFocusLine({ line: lineOfOffset(doc.text, hit.anchor.from), takeFocus: false, match: hit.anchor })
+  }
+
+  function stepTalkSearch(direction: 1 | -1): void {
+    if (talkSearchVisible && findActions.current) {
+      findActions.current(direction === 1 ? 'search-next' : 'search-previous')
+      return
+    }
+    const { hits } = preparedTalkSearch.search(slideQuery(searchTalkPath), activeTalk?.title ?? activeTalk?.name ?? '', talkSearchOptions)
+    if (!hits.length) {
+      if (!searchSurface()?.step(direction)) notify('Type a search in this talk first.', 'info', 'slide-search')
+      return
+    }
+    const previous = pickedSearchHit ? hits.indexOf(pickedSearchHit) : -1
+    if (previous !== -1) {
+      navigateTalkSearchHit(hits[(previous + direction + hits.length) % hits.length])
+      return
+    }
+    const caret = editorReadRef.current?.()?.caret ?? 0
+    const nearby = direction === 1 ? hits.find(hit => hit.anchor.from >= caret) : hits.findLast(hit => hit.anchor.to <= caret)
+    navigateTalkSearchHit(nearby ?? hits[direction === 1 ? 0 : hits.length - 1])
+  }
+
+  async function replaceTalkMatches(hits: readonly TalkSearchHit[], replacement: string): Promise<void> {
+    try {
+      const doc = editorReadRef.current?.()
+      if (!doc || doc.path !== searchTalkPath || doc.text !== preparedTalkSearch.text) {
+        notify(STALE_TALK_SEARCH, 'warning')
+        return
+      }
+      const current = preparedTalkSearch.search(slideQuery(searchTalkPath), activeTalk?.title ?? activeTalk?.name ?? '', talkSearchOptions)
+      const available = new Set(current.hits)
+      if (!hits.every(hit => available.has(hit))) { notify(STALE_TALK_SEARCH, 'warning'); return }
+      const plan = preparedTalkSearch.planReplace(hits, replacement)
+      if (!plan.count || plan.text === preparedTalkSearch.text) return
+      const reply = await applyOutlineMutation(searchTalkPath, () => plan.text, { base: preparedTalkSearch.text, ownUndoStep: true })
+      if (reply.ok) notify(plan.count === 1 ? 'Replaced one match.' : 'Replaced ' + plan.count + ' matches.', 'success', 'talk-search-replace', {
+        label: 'Undo',
+        onAction: () => {
+          const current = editorReadRef.current?.()
+          if (current?.path === searchTalkPath && current.text === reply.text) editorCmdsRef.current?.undo()
+          else notify('The talk has changed. Undo your later edits first.', 'info', 'talk-search-replace')
+        }
+      })
+      else if (reply.reason === 'moved' || reply.reason === 'not-open') notify(STALE_TALK_SEARCH, 'warning')
+      else if (reply.reason !== 'save-failed') notify(reply.error, 'warning')
+    } catch (error) {
+      notify(error instanceof Error ? error.message : 'Couldn’t replace the matches.', 'warning')
+    }
+  }
+
   const toggleImageDrawerRef = useRef<() => void>(() => {})
   toggleImageDrawerRef.current = () => {
     if (findPanelVisible && findMode === 'images') { closeFind(); commandRan('image') }
@@ -2313,8 +2453,34 @@ export default function WorkspaceLayout({ researchJump, onResearchJump, activeTa
   useEffect(() => {
     function handleGlobalKey(e: KeyboardEvent) {
       if (isWorkspaceCovered() || isSlideMergeReviewOpen() || talkMetadata.isAsking()) return
-      // The edit shell owns keystrokes while its draft is focused, including Escape and Done.
-      if (e.target instanceof HTMLElement && e.target.closest('.oe')) return
+      // The edit shell owns its text and lifecycle keys. A selected table cell also
+      // accepts the existing picker and palette chords, plus its own rebound commands.
+      if (e.target instanceof HTMLElement && e.target.closest('.oe')) {
+        if (e.target.closest('dialog') || e.isComposing || isTypingKey(e) || overlayOpenRef.current || !editorCmdsRef.current?.tableCell(true)) return
+        const command = eventMatchesEffectiveShortcut(e, 'app.icon-picker', 'icon-picker') ? 'icon-picker'
+          : eventMatchesEffectiveShortcut(e, 'app.command-palette') ? 'app.command-palette'
+          : TABLE_COMMAND_IDS.find(id => eventMatchesEffectiveShortcut(e, id))
+        if (command) {
+          e.preventDefault()
+          e.stopPropagation()
+          runRegisteredCommand(command)
+        } else if (eventMatchesEffectiveShortcut(e, 'app.context-menu')) {
+          e.preventDefault()
+          e.stopPropagation()
+          openActionsHereRef.current({ region: 'editor' })
+          commandRan('app.context-menu')
+        }
+        return
+      }
+      if (!e.isComposing && !isTypingKey(e) && !overlayOpenRef.current && activeTalkRef.current) {
+        const tableCommand = TABLE_COMMAND_IDS.find(id => eventMatchesEffectiveShortcut(e, id))
+        if (tableCommand) {
+          e.preventDefault()
+          e.stopPropagation()
+          runRegisteredCommand(tableCommand)
+          return
+        }
+      }
       // ⌃/ toggles the keyboard-shortcuts list — works even WHILE typing in the editor (unlike
       // "?", which is a real character there). ⌘/ is deliberately left to CodeMirror's
       // toggle-comment. Capture-phase here means we see it before the editor's own keymap.
@@ -2392,11 +2558,20 @@ export default function WorkspaceLayout({ researchJump, onResearchJump, activeTa
           e.preventDefault(); e.stopPropagation(); runRegisteredCommand(id); return
         }
       }
-      for (const id of [...Object.values(VIEW_COMMANDS), 'check-for-updates', 'whats-new', 'research-find', 'set-aside-slides', 'search-slides-grid', 'search-next', 'search-previous', 'pathways', 'add-to-pathway', 'present-pathway'] as const) {
+      for (const id of [...Object.values(VIEW_COMMANDS), 'check-for-updates', 'whats-new', 'research-find', 'set-aside-slides', 'search-slides-grid', 'pathways', 'add-to-pathway', 'present-pathway'] as const) {
         if (surfaceKey(e, id)) { e.preventDefault(); e.stopPropagation(); runRegisteredCommand(id); return }
       }
       if (activeTalkRef.current && !e.isComposing && !overlayOpenRef.current && !(isTypingTarget(e.target) && isTypingKey(e))) {
-        for (const id of ['image', 'find-slides', 'find-icons'] as const) {
+        for (const id of ['search-next', 'search-previous'] as const) {
+          if (!surfaceKey(e, id)) continue
+          e.preventDefault()
+          e.stopPropagation()
+          runRegisteredCommand(id)
+          return
+        }
+      }
+      if (activeTalkRef.current && !e.isComposing && !overlayOpenRef.current && !(isTypingTarget(e.target) && isTypingKey(e))) {
+        for (const id of ['image', 'app.find', 'replace-in-talk', 'find-slides', 'find-icons'] as const) {
           if (!surfaceKey(e, id)) continue
           e.preventDefault()
           e.stopPropagation()
@@ -2519,7 +2694,7 @@ export default function WorkspaceLayout({ researchJump, onResearchJump, activeTa
         return
       }
       // ⌘⌥⇧F focuses the current slide (Slide Focus; it was ⌘⇧F, which every app keeps for "Search
-      // everything"). ⌘F stays CodeMirror's find. No-op if already in Focus. Uses refs (handler deps []).
+      // everything"). No-op if already in Focus. Uses refs (handler deps []).
       if ((e.metaKey || e.ctrlKey) && e.altKey && e.shiftKey && e.code === 'KeyF') {
         e.preventDefault()
         e.stopPropagation()
@@ -4532,10 +4707,39 @@ export default function WorkspaceLayout({ researchJump, onResearchJump, activeTa
     if (activeTalkRef.current) window.dispatchEvent(new CustomEvent('tw-new-talk', { detail: view }))
   }
 
+  function runTableCommand(id: TableCommandId, target?: SlideRef): void {
+    const [label, action] = TABLE_ACTIONS[id]
+    const cell = editorCmdsRef.current?.tableCell()
+    if (action.type === 'headers' && cell) {
+      void cell.apply(action)
+      return
+    }
+    if (action.type === 'headers' || action.type === 'empty') {
+      const ref = currentSlideRef()
+      const slide = target ?? (ref && { headingLine: ref.line })
+      const current = compiledSlidesRef.current?.[activeSlideRef.current]
+      if (!slide || (!target && !current?.has_table && !cell)) {
+        notify('Select a slide with a table first.', 'info', 'table-command')
+        return
+      }
+      if (editorCmdsRef.current?.finishTable() === false) return
+      const base = editorReadRef.current?.()?.text
+      if (base !== undefined) changePanelSlide(base, text => setTableSetting(text, slide, action), label)
+      return
+    }
+    if (!cell) {
+      notify('Open the table in Slide text and select a cell first.', 'info', 'table-command')
+      return
+    }
+    if (action.type === 'picker') { plainIcon.toggle(cell); return }
+    void cell.apply(action)
+  }
+
   // Every generated palette, native-menu, and toolbar item reaches renderer behaviour through
   // this typed handler map. It is assigned before the empty-state return because the Talk-free
   // Tools menu uses the same registered commands.
   commandHandlersRef.current = reportingHandlers({
+    ...Object.fromEntries(TABLE_COMMAND_IDS.map(id => [id, () => runTableCommand(id)])) as Record<TableCommandId, () => void>,
     refresh: () => { void handleRefresh() },
     'optimize-images': () => { void handleOptimizeImages() },
     'ocr-index': () => { void handleOcrIndex() },
@@ -4648,7 +4852,19 @@ export default function WorkspaceLayout({ researchJump, onResearchJump, activeTa
     'copy-venue-screen-link': () => { void handleCopyVenueScreenLink() },
     layout: openLayoutPicker,
     image: openImageDrawer,
+    'app.find': openTalkSearch,
     'find-slides': () => openFind('slides'),
+    'replace-in-talk': () => {
+      if (!talkSearchAvailable) return
+      if (!talkSearchVisible) openTalkSearch()
+      setTalkSearchCollapsed(false)
+      setReplaceInTalkOpen(open => !talkSearchVisible || talkSearchCollapsed || !open)
+    },
+    'talk-search-close': () => { if (talkSearchVisible) closeTalkSearch() },
+    'talk-search-move-next': () => findActions.current?.('talk-search-move-next'),
+    'talk-search-move-previous': () => findActions.current?.('talk-search-move-previous'),
+    'talk-search-go': () => findActions.current?.('talk-search-go'),
+    'talk-search-go-previous': () => findActions.current?.('talk-search-go-previous'),
     'find-icons': () => openFind('icons'),
     search: () => setBrowserOpen(true),
     'find-talk': () => {
@@ -4734,8 +4950,8 @@ export default function WorkspaceLayout({ researchJump, onResearchJump, activeTa
       requestAnimationFrame(() => requestAnimationFrame(() => searchSurface('grid')?.focus()))
     },
     'go-to-line': () => editorCmdsRef.current?.goToLine(),
-    'search-next': () => { if (!searchSurface()?.step(1)) notify('Type a search in the outline or the grid first.', 'info', 'slide-search') },
-    'search-previous': () => { if (!searchSurface()?.step(-1)) notify('Type a search in the outline or the grid first.', 'info', 'slide-search') },
+    'search-next': () => stepTalkSearch(1),
+    'search-previous': () => stepTalkSearch(-1),
     'set-aside-slides': () => {
       if (gridModeRef.current && focusSlideRef.current == null) {
         const selected = slideSelectionControls()
@@ -5157,6 +5373,10 @@ export default function WorkspaceLayout({ researchJump, onResearchJump, activeTa
     <PanelLeft size={17} aria-hidden />
   </button>
 
+  const revealedSearchHit = talkSearchVisible && pickedSearchIsCurrent && pickedSearchHit &&
+    preparedTalkSearch.search(slideQuery(searchTalkPath), activeTalk?.title ?? activeTalk?.name ?? '', talkSearchOptions).hits.includes(pickedSearchHit)
+    ? pickedSearchHit : null
+
   if (!activeTalk) {
     return (
       <div className="workspace">
@@ -5248,6 +5468,8 @@ export default function WorkspaceLayout({ researchJump, onResearchJump, activeTa
       registerApplyLayout={(fn) => { editorApplyLayoutRef.current = fn }}
       registerApplyOption={(fn) => { editorApplyOptionRef.current = fn }}
       focusLine={focusLine}
+      searchHit={!gridMode && !scopeOnSlide ? revealedSearchHit : null}
+      talkSearchVisible={talkSearchVisible}
       onCursorLine={reportEditorCursor}
       onNewHeading={(kind, heading) => {
         if (kind === 'slide') void completeWorkspaceSlide(heading)
@@ -5293,6 +5515,7 @@ export default function WorkspaceLayout({ researchJump, onResearchJump, activeTa
       registerInsertObject={(fn) => { editorInsertObjectRef.current = fn }}
       compiledLayoutAt={compiledLayoutAtLine}
       objectPaintAt={objectPaintAtLine}
+      onTableIcon={() => runRegisteredCommand('table-cell-icon')}
       onOpenObjectLayoutFamily={(kind) => openLayoutPicker(kind === 'diagram' ? 'smartart' : kind)}
       onInsertObjectMenu={(coords, consumeFence) => openSlideMenu({
         consumeFence,
@@ -5383,6 +5606,7 @@ export default function WorkspaceLayout({ researchJump, onResearchJump, activeTa
   const editorColumn = scopeOnSlide ? (
     <WorkspaceSlideView
       key={activeTalk.outlinePath} path={activeTalk.outlinePath} outline={ownsOutline ? outlineContent : ''} row={activeRow} headingLine={currentSlideLine}
+      searchHit={revealedSearchHit?.slide.line === currentSlideLine ? revealedSearchHit : undefined}
       markerPreview={ownerVideos.some(candidate => !candidate.player) ? markerPreview : undefined}
       trying={activePanelTry}
       applied={activePanelApplied?.label}
@@ -5659,6 +5883,10 @@ export default function WorkspaceLayout({ researchJump, onResearchJump, activeTa
         preview={activePanelTry}
         applied={activePanelApplied?.label}
         onTry={previewPanelDesign}
+        onTableCommand={(id, slide) => {
+          runTableCommand(id, slide)
+          commandRan(id)
+        }}
         onKeep={keepPanelDesign}
         onUndo={undoPanelEdit}
         onIcon={applyPanelIcon}
@@ -5760,14 +5988,14 @@ export default function WorkspaceLayout({ researchJump, onResearchJump, activeTa
       } }
     ] as const
   }
-  const showPinnedPreview = !rightSidebarShown && !scopeOnSlide && focusSlide == null
+  const showPinnedPreview = !rightSidebarShown && !scopeOnSlide && focusSlide == null && !talkSearchVisible
   const pinnedUrl = activePaneThumb || (currentThumbKey && thumbnails?.[currentThumbKey])
   const pinnedTitle = plainInlineText(activeRow?.nav_title || activeRow?.title || '') || 'New slide'
   const pinnedCaption = paneNode ? paneNode.title : `Slide ${activeSlide + 1} · ${pinnedTitle}`
   const slidesPanel = <div className="tw-structure-panel">
-      <SlidesOrganizer content={outlineContent} onJump={jumpToOutlineLine} ops={outlineOps}
+      <SlidesOrganizer content={outlineContent} searchIndex={preparedTalkSearch} searchOptions={talkSearchOptions} searchHit={revealedSearchHit} onJump={jumpToOutlineLine} ops={outlineOps}
         idlePreviews={slidesPanelView === 'previews' ? stripPane : undefined}
-        currentLine={activeStructureLine} talkKey={activeTalk.outlinePath} talkTitle={activeTalk.title}
+        currentLine={activeStructureLine} talkKey={activeTalk.outlinePath} talkTitle={activeTalk.title ?? activeTalk.name}
         structureRows={structure.nodes} dropStructure={structure} rowStructureItems={structureRowItems}
         cover={compiledSlides?.[0]?.slide_id === 'deck-title' ? plainInlineText(compiledSlides[0].title) : undefined}
         closing={compiledSlides?.at(-1)?.slide_id === 'deck-thanks' ? 'Closing' : undefined}
@@ -5884,9 +6112,24 @@ export default function WorkspaceLayout({ researchJump, onResearchJump, activeTa
     <FindPanel key={activeTalk.outlinePath} mode={findMode} onMode={openFind} onClose={closeFind}
       images={{ currentTalkPath: activeTalk.outlinePath, onInsert: hit => insertDrawerImage(hit.thumbUrl),
         onInsertOldSlide: insertOldSlideAfterCurrent, currentSlide: activeSlide + 1 }}
-      slides={{ talkPath: activeTalk.outlinePath, talkTitle: activeTalk.title ?? activeTalk.name,
-        rows: ownsOutline ? compiledSlides : null, thumbnails, onSelect: handleSelectSlide }}
+      onOpenTalkSearch={openTalkSearch}
       onPickIcon={plainIcon.insertAtCaret} />
+  ) : null
+  const talkSearchPanel = talkSearchVisible ? (
+    <TalkSearchPanel key={activeTalk.outlinePath}
+      host={searchHost} inspector={searchInspector} findDockShown={findPanelVisible}
+      options={talkSearchOptions} onOptions={setTalkSearchOptions}
+      position={talkSearchPosition} setPosition={setTalkSearchPosition}
+      collapsed={talkSearchCollapsed} setCollapsed={setTalkSearchCollapsed}
+      talkPath={activeTalk.outlinePath} talkTitle={activeTalk.title ?? activeTalk.name} searchIndex={preparedTalkSearch}
+      picked={pickedSearchIsCurrent ? pickedSearchHit : null} replaceOpen={replaceInTalkOpen} onCommand={runRegisteredCommand}
+      registerAction={registerFindAction} onSelect={navigateTalkSearchHit} onReplace={replaceTalkMatches}
+      onSearchAll={query => { setBrowserInitialQuery(query); setBrowserOpen(true) }}
+      thumbAt={line => {
+        const index = slideLines.indexOf(line)
+        const row = compiledSlides?.[index]
+        return row ? { url: thumbnails?.[row.render_hash || row.content_hash || row.slide_id], number: index + 1 } : {}
+      }} />
   ) : null
   // The tab's body (R11a). A tab whose reason is gone (the Guide closed, the share stopped) shows the Inspector.
   const talkPane = activeTalk && outlineOwner === activeTalk.outlinePath ? (
@@ -5916,11 +6159,13 @@ export default function WorkspaceLayout({ researchJump, onResearchJump, activeTa
     : columnTab === 'find' ? findPane
     : columnTab === 'feedback' ? feedbackPane
     : inspectorPane
-  const rightSidebar = <div className="pane pane--tabs" data-right-column>{tabsRow(true)}<div className="pane-tabs-body">{sidebarBody}</div></div>
+  const rightSidebar = <div className="pane pane--tabs" data-right-column ref={setSearchInspector}>{tabsRow(true)}<div className="pane-tabs-body">{sidebarBody}</div></div>
 
   const gridPane = (
     <div className="pane pane--grid">
       <GridView
+        searchIndex={preparedTalkSearch} searchLines={slideLines} searchHitLine={revealedSearchHit?.slide.line}
+        searchOptions={talkSearchOptions} detailSearchOpen={talkSearchVisible}
         key={JSON.stringify([activeTalk.outlinePath, talkOpening?.sequence])}
         slideOrder={pathwaysMode ? undefined : pathwayOrder}
         pathwayIds={pathwaysMode ? selectedPathway?.slideIds : undefined}
@@ -6128,6 +6373,8 @@ export default function WorkspaceLayout({ researchJump, onResearchJump, activeTa
         /> : <SketchBreakdowns text={sketchStage.text} pictures={sketchStage.pictures} choose={chooseSketchBreakdown} onBack={() => setSketchReview(null)} />)}
       </SketchView> : <div
         className={`workspace-panes workspace-panes--${gridMode ? 'grid' : paneState}${imageDropping ? ' workspace-panes--dropping' : ''}`}
+        ref={setSearchHost}
+        data-search-gutter={Boolean(talkSearchPanel && !rightSidebarShown && !talkSearchPosition) || undefined}
         onDragOver={handleDrawerDragOver}
         onDragLeave={e => {
           const to = e.relatedTarget
@@ -6146,6 +6393,7 @@ export default function WorkspaceLayout({ researchJump, onResearchJump, activeTa
           />
           return centre
         })()}
+        {talkSearchPanel}
         <DropHint kind={imageDropping} />
       </div>}
       <StatusBar
@@ -6235,6 +6483,7 @@ export default function WorkspaceLayout({ researchJump, onResearchJump, activeTa
         <SlideMergeCards key={diskGuard.slideReview.generation} path={activeTalk.outlinePath} title={activeTalk.title}
           review={diskGuard.slideReview} busy={diskGuard.busy} saving={diskGuard.savingMerge} stale={diskGuard.slideReviewStale}
           error={diskGuard.slideReviewError} wholeTalk={diskGuard.slideReviewWholeTalk}
+          stillWriting={diskGuard.stillWritingMerge} dismissible={diskGuard.slideReviewDismissible}
           onApply={diskGuard.applySlideReview} onDismiss={diskGuard.dismissMerge} onRefresh={diskGuard.refreshSlideReview} />}
       {talkMetadata.question && <TalkMetadataLeaveDialog fields={talkMetadata.question} answer={talkMetadata.answer} />}
       {diskGuard.sheet && <OutlineDiskChangeSheet change={diskGuard.sheet} onAnswer={diskGuard.answerSheet} />}
@@ -6246,8 +6495,8 @@ export default function WorkspaceLayout({ researchJump, onResearchJump, activeTa
         currentTalkSlug={activeTalk?.slug ?? ''}
       />
       <SlideBrowser
-        isOpen={browserOpen}
-        onClose={() => { setBrowserOpen(false); focusEditor() }}
+        isOpen={browserOpen} initialQuery={browserInitialQuery}
+        onClose={() => { setBrowserOpen(false); if (!browserInitialQuery) focusEditor(); setBrowserInitialQuery('') }}
         onInsert={handleSearchInsert}
         onInsertMany={handleSearchInsertMany}
         currentTalkSlug={activeTalk?.slug ?? ''}
@@ -6462,9 +6711,11 @@ export default function WorkspaceLayout({ researchJump, onResearchJump, activeTa
             return 'Save the talk’s other edits, then review the fix again.'
           }
           const error = await applyCompetingLayoutRepair(applyOutlineMutation, scan.outlinePath, scan.text, plan,
-            (before, after) => window.tw.layoutDoctor.verifyRepair(scan.outlinePath, before, after, plan.kind ? plan.headingLine : undefined), { signal, onSaving })
-          if (!error) notify(plan.kind ? 'Removed the list tag. Undo in the editor to restore it.'
-            : 'Fixed the competing layout tags. Undo in the editor to restore the previous text.', 'info')
+            (before, after) => window.tw.layoutDoctor.verifyRepair(scan.outlinePath, before, after,
+              { headingLine: plan.headingLine, kind: plan.kind, token: plan.token }), { signal, onSaving })
+          if (!error) notify(plan.kind === 'no-effect-tag' ? 'Removed the tag. Undo in the editor to restore it.'
+            : plan.kind === 'list-without-points' ? 'Removed the list tag. Undo in the editor to restore it.'
+              : 'Fixed the competing layout tags. Undo in the editor to restore the previous text.', 'info')
           return error
         }}
       />
@@ -6527,7 +6778,7 @@ export default function WorkspaceLayout({ researchJump, onResearchJump, activeTa
         <ActionsHerePanel
           x={actionsHere.x}
           y={actionsHere.y}
-          rows={actionRowsAt(actionsHere.place, { quoteSlide: quoteSlideAtCaret, fileVideo: hasFileVideo })}
+          rows={actionRowsAt(actionsHere.place, { quoteSlide: quoteSlideAtCaret, fileVideo: hasFileVideo, tableCell: actionsHere.tableCell })}
           chordOf={liveShortcutLabel}
           paletteChord={paletteChordText(liveShortcutLabel('app.command-palette'))}
           onRun={runActionRow}

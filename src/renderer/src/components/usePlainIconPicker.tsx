@@ -1,3 +1,4 @@
+import type { openTableCell } from '../extensions/objectBlocks/field'
 // Command-I in the Plain view (ticket 13): opens the icon picker under the caret's line, and
 // applies its choice.
 //
@@ -27,11 +28,12 @@ const PLACE: Record<IconLineKind, string> = { heading: 'title', paragraph: 'para
 
 type Shown =
   | { view: 'picker'; text: string; line: number; anchor: IconAnchor; kind: IconLineKind; current: string | null }
+  | { view: 'table'; target: NonNullable<ReturnType<typeof openTableCell>> }
   | { view: 'note'; anchor: IconAnchor; detail: string }
 
 export function usePlainIconPicker(tools: React.MutableRefObject<PlainIconTools | null>): {
   /** Command-I: open at the caret (or close, when open). False: there is no editor to open it in. */
-  toggle: () => boolean
+  toggle: (table?: NonNullable<ReturnType<typeof openTableCell>>) => boolean
   insertAtCaret: (key: string) => void
   isOpen: boolean
   /** The picker or the message, to be rendered once anywhere in the workspace. */
@@ -49,13 +51,21 @@ export function usePlainIconPicker(tools: React.MutableRefObject<PlainIconTools 
   }, [shown])
 
   const close = useCallback(() => {
+    const previous = shownRef.current
     setShown(null)
+    if (previous?.view === 'table') { previous.target.focus(); return }
     // Focus only: the selection is the editor's own and was never touched.
     tools.current?.focus()
   }, [tools])
 
-  const toggle = useCallback((): boolean => {
-    if (shownRef.current?.view === 'picker') { close(); return true }
+  const toggle = useCallback((table?: NonNullable<ReturnType<typeof openTableCell>>): boolean => {
+    if (shownRef.current?.view === 'picker' || shownRef.current?.view === 'table') { close(); return true }
+    if (table) {
+      setShown({ view: 'table', target: table })
+      void table.pendingIcon?.then(icon => setShown(now => now?.view === 'table' && now.target === table
+        ? { view: 'table', target: { ...table, icon } } : now))
+      return true
+    }
     const at = tools.current?.caret()
     if (!at) return false
     const state = lineIconState(at.text, at.line)
@@ -104,5 +114,19 @@ export function usePlainIconPicker(tools: React.MutableRefObject<PlainIconTools 
       />
     )
   }
-  return { toggle, insertAtCaret, isOpen: shown?.view === 'picker', view }
+  if (shown?.view === 'table') {
+    const target = shown.target
+    const setIcon = async (key: string | null) => {
+      setShown(null)
+      if (key && !isKnownIcon(iconBaseKey(key))) { target.focus(); return }
+      if (await target.apply({ type: 'icon', key })) {
+        if (key) pushRecent(iconBaseKey(key))
+      } else {
+        target.focus()
+      }
+    }
+    view = <PlainIconPicker anchor={target.anchor} place="table cell" current={target.icon}
+      onPick={setIcon} onRemove={() => setIcon(null)} onClose={close} />
+  }
+  return { toggle, insertAtCaret, isOpen: shown?.view === 'picker' || shown?.view === 'table', view }
 }

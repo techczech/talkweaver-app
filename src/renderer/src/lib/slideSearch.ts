@@ -1,24 +1,25 @@
 // What the grid and the outline sidebar share while searching (ticket 2): ONE query string per talk, the slide
 // previews the workspace publishes for the outline, and the picture text the search reads.
 import { useEffect, useMemo, useState, useSyncExternalStore } from 'react'
-import { authoredPictureText, extractImageRefs } from '../../../shared/slide-handling/image-refs'
+import { extractImageRefs } from '../../../shared/slide-handling/image-refs'
 
 // ── The query ──
-let current = { talk: '', query: '' }
+type QuerySource = 'quick' | 'detail'
+let current: { talk: string; query: string; source: QuerySource } = { talk: '', query: '', source: 'quick' }
 const queryListeners = new Set<() => void>()
 const subscribeQuery = (l: () => void): (() => void) => { queryListeners.add(l); return () => { queryListeners.delete(l) } }
 const getQuery = (): typeof current => current
 
-export function setSlideQuery(talk: string, query: string): void {
-  if (current.talk === talk && current.query === query) return
-  current = { talk, query }
+export function setSlideQuery(talk: string, query: string, source: QuerySource = 'quick'): void {
+  if (current.talk === talk && current.query === query && current.source === source) return
+  current = { talk, query, source }
   queryListeners.forEach((l) => l())
 }
 
 /** The query typed in the outline's or the grid's search box (the same string in both). Another talk starts empty. */
-export function useSlideQuery(talk: string): [string, (query: string) => void] {
+export function useSlideQuery(talk: string, source: QuerySource = 'quick'): [string, (query: string) => void] {
   const snap = useSyncExternalStore(subscribeQuery, getQuery)
-  return [snap.talk === talk ? snap.query : '', (q) => setSlideQuery(talk, q)]
+  return [snap.talk === talk ? snap.query : '', (q) => setSlideQuery(talk, q, source)]
 }
 
 // ── Previews for the outline: the compiled slides' thumbnail urls, by compiled index ──
@@ -34,19 +35,21 @@ export function useSlideThumbs(): ReadonlyArray<string | null> | null {
   return useSyncExternalStore(subscribeThumbs, () => thumbs)
 }
 
-// Page titles come from the compiler, which resolves local files in main.
-let widgetTitles = new Map<number, string>()
-const widgetListeners = new Set<() => void>()
-const subscribeWidgets = (listener: () => void): (() => void) => { widgetListeners.add(listener); return () => widgetListeners.delete(listener) }
-
-export function publishWidgetTitles(rows: ReadonlyArray<{ widget_titles?: string[] }>, lines: readonly (number | null)[]): void {
-  widgetTitles = new Map(rows.flatMap((row, i) => lines[i] != null && row.widget_titles?.length
-    ? [[lines[i]!, row.widget_titles.join('\n')] as const] : []))
-  widgetListeners.forEach((listener) => listener())
+export function slideQuery(talk: string): string {
+  return current.talk === talk ? current.query : ''
 }
 
-export function useWidgetTitles(): ReadonlyMap<number, string> {
-  return useSyncExternalStore(subscribeWidgets, () => widgetTitles)
+/** Subscribe only to whether the last revealed occurrence still belongs to the current query. */
+export function useSlideQueryMatches(talk: string, query: string | undefined): boolean {
+  return useSyncExternalStore(subscribeQuery, () => query !== undefined && slideQuery(talk) === query)
+}
+
+export function fromDetailSearch(talk: string): boolean {
+  return current.talk === talk && current.source === 'detail'
+}
+
+export function useSlideSearchActive(talk: string): boolean {
+  return useSyncExternalStore(subscribeQuery, () => Boolean(slideQuery(talk).trim()))
 }
 
 // ── Picture text, asked for only while a search is active ──
@@ -57,6 +60,7 @@ const pictureCache = new Map<string, Promise<string[]>>()
 const pictureKey = (outlinePath: string, blocks: readonly string[]): string => {
   const refs = new Set<string>()
   for (const b of blocks) for (const r of extractImageRefs(b)) refs.add(r.ref)
+  if (!refs.size) return ''
   return `${outlinePath}\u0000${[...refs].sort().join('\u0001')}`
 }
 // The answer is one text per picture reference, so a block's text is the join of its references' text.
@@ -77,10 +81,10 @@ export async function pictureTextByRef(outlinePath: string, key: string): Promis
   const t = await run.then((x) => x, () => refs.map(() => ''))
   return new Map(refs.map((r, i) => [r, t[i] ?? '']))
 }
-/** The text in each block's pictures (one string per block). Asked for after a short pause while `active`; [] meanwhile. */
-export function usePictureText(outlinePath: string | null, blocks: readonly string[], active: boolean): string[] {
+/** Cached OCR text, requested after a short pause and keyed by the current talk's references. */
+export function usePictureTextByRef(outlinePath: string | null, text: string, active: boolean): ReadonlyMap<string, string> | undefined {
   // Drag/selection renders reuse the same blocks; do not rescan the deck on the pointer path.
-  const key = useMemo(() => active && outlinePath ? pictureKey(outlinePath, blocks) : '', [active, outlinePath, blocks])
+  const key = useMemo(() => active && outlinePath ? pictureKey(outlinePath, [text]) : '', [active, outlinePath, text])
   const [got, setGot] = useState<{ key: string; byRef: Map<string, string> } | null>(null)
   const [generation, setGeneration] = useState(0)
   useEffect(() => {
@@ -100,10 +104,7 @@ export function usePictureText(outlinePath: string | null, blocks: readonly stri
     }, 200)
     return () => { cancelled = true; clearTimeout(timer) }
   }, [key, generation]) // eslint-disable-line react-hooks/exhaustive-deps
-  return useMemo(() => {
-    if (!active) return []
-    return blocks.map(b => [authoredPictureText(b), ...extractImageRefs(b).map(r => got?.byRef.get(r.ref) ?? '')].filter(Boolean).join('\n'))
-  }, [got, blocks, active])
+  return got?.key === key ? got.byRef : undefined
 }
 
 // ── The surfaces that can take a search command (the grid when it is showing, else the outline) ──

@@ -7,9 +7,10 @@ import { findSlideSections } from '../compiler/scripts/lib/04-html-extraction.mj
 import { renderQuoteSourcesTag } from '../compiler/scripts/lib/quote-forms-static.mjs'
 import { renderSlideScriptTag } from '../compiler/scripts/lib/slide-script.mjs'
 import { prepareSource } from '../compiler/scripts/lib/08-source-adapters.mjs'
-import { loadCompiledSlidesSignature } from '../src/main/compiled-slides-match.ts'
+import { compiledOutputFingerprint, loadCompiledSlidesSignature } from '../src/main/compiled-slides-match.ts'
 import { scanOutlineTriggers } from '../src/shared/layout-doctor.ts'
 import { outlineSaveChange } from '../src/shared/outline-save-changes.ts'
+import * as repairs from '../src/shared/competing-layout-repair.ts'
 import { competingLayoutFindings, planCompetingLayoutRepair } from '../src/shared/competing-layout-repair.ts'
 import { applyCompetingLayoutRepair } from '../src/renderer/src/lib/competingLayoutRepair.ts'
 import { createOutlineMutator } from '../src/renderer/src/lib/outlineMutation.ts'
@@ -88,6 +89,58 @@ test('the confirmed edit compiles identically and one Undo restores the exact so
   assert.equal(doc.undo(), true)
   assert.equal(doc.state.doc.toString(), before)
   assert.equal(undoDepth(doc.state), 1)
+})
+
+test('Doctor offers a one-token repair only for byte-identical compiled output', async () => {
+  const source = [
+    '---', 'outline_version: 2', 'title: Fixture', 'auto_title_slide: false', 'auto_thanks_slide: false', '---', '',
+    '### List', '{id=list}{list}{role=section-title}{equation=pills}', '', '- One', '- Two', '',
+    '### Table', '{id=table}{table}{contrast=rows}', '', '| A | B |', '| --- | --- |', '| 1 | 2 |', '',
+    '### Columns within a list', '{id=columns}{list}{cols=2}', '', '- One', '- Two', '- Three', '- Four', '',
+    '### Contrast variant', '{id=contrast}{contrast=rows}', '', '- Before', '- After', ''
+  ].join('\n')
+  const fingerprint = async text => (await compile(text)).fullHtml
+  assert.notEqual(await fingerprint(source), await fingerprint(source.replace('{cols=2}', '')))
+  const findings = await repairs.noEffectTagFindings(source, fingerprint)
+  assert.deepEqual(findings.map(({ kind, token }) => [kind, token]), [
+    ['no-effect-tag', 'role=section-title'], ['no-effect-tag', 'equation=pills'], ['no-effect-tag', 'contrast=rows']
+  ])
+  for (const finding of findings) {
+    const expected = source.replace('{' + finding.token + '}', '')
+    const plan = planCompetingLayoutRepair(source, finding.headingLine, finding.kind, { line: finding.line, column: finding.column })
+    assert.equal(plan.ok, true)
+    assert.equal(plan.text, expected)
+    assert.deepEqual(plan.lines, [
+      { line: finding.line, before: source.split('\n')[finding.line - 1], after: expected.split('\n')[finding.line - 1] }
+    ])
+    const doc = editor(source)
+    assert.equal(await applyCompetingLayoutRepair(doc.apply, 'fixture', source, plan, async (base, next) =>
+      await fingerprint(base) === await fingerprint(next)), null)
+    assert.deepEqual(doc.writes, [expected])
+    assert.equal(undoDepth(doc.state), 1)
+    assert.equal(doc.undo(), true)
+    assert.equal(doc.state.doc.toString(), source)
+  }
+  assert.deepEqual(await repairs.noEffectTagFindings(source, async () => null), [])
+})
+
+test('no-effect comparison includes projection roles and section structure', () => {
+  const deck = { fullHtml: '<section>Same picture</section>', assets: [] }
+  const row = { slide_id: 's', role: 'content', section: 'One', source_line: 8, triggers: { equation: 'pills' } }
+  const checked = compiledOutputFingerprint(deck, [row])
+  assert.equal(compiledOutputFingerprint(deck, [{ ...row, source_line: 7, triggers: {} }]), checked)
+  assert.notEqual(compiledOutputFingerprint(deck, [{ ...row, role: 'section-title' }]), checked)
+  assert.notEqual(compiledOutputFingerprint(deck, [{ ...row, section: 'Two' }]), checked)
+})
+
+test('a confirmed no-effect finding replaces the generic conflict for its token', () => {
+  const match = { token: 'equation=pills', line: 8, headingLine: 7, slideTitle: 'Example' }
+  const finding = { ...match, kind: 'no-effect-tag', column: 20 }
+  const elsewhere = { ...match, kind: 'trigger-conflict', line: 10 }
+  assert.deepEqual(repairs.withCompetingLayoutFindings([
+    { ...match, kind: 'trigger-conflict' },
+    elsewhere
+  ], [finding]), [elsewhere, finding])
 })
 
 test('a web page’s stray list tag is removed after checking every other slide', async () => {

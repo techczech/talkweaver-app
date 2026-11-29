@@ -21,10 +21,13 @@ const cases = [
   { name: 'empty-over-nonempty', expected: 'empty-over-nonempty', empty: true, content: '\n' },
   { name: 'ordinary writer failure', expected: false },
   { name: 'thrown error', throws: true },
+  { name: 'successful writer with stuck recovery operations', saved: true },
 ]
 const missing = []
 for (const test of cases) {
   const copies = []
+  const queuedRecovery = []
+  const stuck = new Promise(() => {})
   const env = {
     renewEstablishedGalleryClaims() {},
     galleryEpoch: 0,
@@ -47,13 +50,33 @@ for (const test of cases) {
     readFileAsync: async () => '# Current outline',
     emptyOverNonemptyMessage: () => 'empty save refused',
     getCompilerPath: () => null,
-    writeTalkOutline: async () => ({ ok: false }),
+    writeTalkOutline: async () => test.saved ? { ok: true, text } : { ok: false },
     outlineDiskGuard: { tracks: () => false, pending: () => null },
     canonicalOutlinePath: p => p,
     lastUnsavedText: new Map(),
-    outlineRecovery: { save: async (...copy) => copies.push(copy) },
+    editorJournalSources: new Map(),
+    editorJournal: { acknowledge: (...args) => { queuedRecovery.push(['acknowledge', ...args]); return stuck } },
+    outlineRecovery: {
+      save: async (...copy) => copies.push(copy),
+      clear: (...args) => { queuedRecovery.push(['clear', ...args]); return stuck },
+    },
+    notifyPathwaysChanged() {},
+    sharedTalks: () => ({ noteSaved() {} }),
+    noteAppEdit() {},
+    refreshLivePageSavedViews() {},
+    ledgerRecord: async () => [],
   }
   const save = Function(...Object.keys(env), code + '\nreturn writeOutlineFromEditor')(...Object.values(env))
+  if (test.saved) {
+    const result = await Promise.race([
+      save({ sender }, outline, text),
+      new Promise(resolve => setImmediate(() => resolve('still waiting for recovery'))),
+    ])
+    assert.deepEqual(queuedRecovery, [['acknowledge', outline, text, text], ['clear', outline]])
+    assert.deepEqual(result, { ok: true, collisions: [] }, 'durable outline save replies while recovery operations are stuck')
+    assert.deepEqual(copies, [])
+    continue
+  }
   if (test.throws) await assert.rejects(save({ sender }, outline, text), /injected read failure/)
   else {
     const result = await save({ sender }, outline, test.content ?? text, undefined, undefined, undefined, test.repair)

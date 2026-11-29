@@ -1943,9 +1943,6 @@
   .sigmoid-dot { fill: var(--accent); stroke: var(--tint); stroke-width: 4; }
   .sigmoid-label { font: 700 24px/1.1 var(--sans, system-ui); fill: var(--ink); }
 
-  /* TABLE ({table}) — reuses .slide-table; only the numeric right-align class is new. */
-  .slide-table th.num, .slide-table td.num { text-align: right; font-variant-numeric: tabular-nums; }
-
   /* TIMETABLE ({timetable}) — a day schedule: a fixed-width time column + the session. Break
      rows are tinted and italicised so the eye finds the pauses. Rows are steppable units. */
   .timetable { width: min(960px, 100%); margin: 24px auto 0; border-collapse: collapse; font-size: max(18px, 2cqw); }
@@ -2311,34 +2308,6 @@
      revealed (the last node reaches data-mode-state="full"); otherwise it is always visible. */
   .slide.mode-active .flow-loop .flow-return { visibility: hidden; }
   .slide.mode-active .flow-loop:has(.flow-cycle-row .flow-node[data-mode-state="full"]) .flow-return { visibility: visible; }
-
-  .slide-table {
-    width: 100%;
-    border-collapse: collapse;
-    margin-top: 28px;
-    font-size: max(var(--type-floor), 1.7cqw);
-  }
-  .slide-table th,
-  .slide-table td {
-    border: 1px solid var(--hairline);
-    padding: clamp(12px, 1.6cqh, 20px) clamp(14px, 1.2cqw, 22px);
-    text-align: left;
-    vertical-align: top;
-  }
-  .slide-table thead th {
-    background: var(--tint);
-    color: var(--ink);
-    font-weight: 600;
-    font-size: max(var(--type-floor), 1.08em);
-  }
-  /* First-column row labels read as the mockup's small-caps mono field labels. */
-  .slide-table tbody th:first-child {
-    font-family: var(--mono);
-    font-size: max(var(--type-floor), 0.72em);
-    letter-spacing: 0.14em;
-    text-transform: uppercase;
-    color: var(--accent);
-  }
 
   /* Fenced code + trace blocks. A generic ```lang block is a monospace panel; a ```trace block
      is a dark transcript of role-tagged turns (USER / HARNESS / MODEL / reasoning / TOOL) where
@@ -4946,39 +4915,6 @@
     text-decoration-thickness: 2px;
   }
 
-  /* Table (mockup .ctable): tint column headers with weight, mono accent row headers,
-     hairline grid throughout. */
-  .slide-table { border: 1px solid var(--hairline); border-collapse: collapse; font-size: max(var(--type-floor), 1em); }
-  .slide-table thead th {
-    background: var(--tint);
-    color: var(--ink);
-    font-weight: 700;
-    font-size: max(var(--type-floor), 1.05em);
-    text-align: left;
-    padding: .6em .8em;
-    border-left: 1px solid var(--hairline);
-    letter-spacing: 0;
-    text-transform: none;
-  }
-  .slide-table tbody th:first-child,
-  .slide-table tbody td:first-child {
-    font-family: var(--mono);
-    font-size: max(var(--type-floor), .62em);
-    letter-spacing: .14em;
-    text-transform: uppercase;
-    color: var(--accent);
-    font-weight: 400;
-    vertical-align: middle;
-  }
-  .slide-table tbody td, .slide-table tbody th {
-    padding: .55em .8em;
-    border-top: 1px solid var(--hairline);
-    border-left: 1px solid var(--hairline);
-    line-height: 1.35;
-    /* Ticket 21: cells read at the table's type (the body token), never a step under it. */
-    font-size: max(var(--type-floor), 1em);
-  }
-
   /* Equation (mockup .formula): outlined pills, accent operators, the RESULT fills accent. */
   .equation-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: .6em .8em; max-width: 42em; margin: 0 auto; }
   .equation-row .eq-unit { display: inline-flex; align-items: center; gap: .6em; flex: none; }
@@ -5215,19 +5151,6 @@
     max-width: 24em;
   }
 
-  /* Tables: content is NEVER capsed or mono; row leader reads as a label by colour+weight
-     only. Dense structure → one step smaller than bullet text. */
-  .slide-table { font-size: max(var(--type-floor), .9em); }
-  .slide-table tbody th:first-child,
-  .slide-table tbody td:first-child {
-    font-family: var(--sans);
-    font-size: max(var(--type-floor), 1em);
-    letter-spacing: 0;
-    text-transform: none;
-    color: var(--accent);
-    font-weight: 600;
-  }
-
   /* Icon rows (mockup .quad, corrected): heading is icon+label INLINE and left-aligned;
      sub-items left, grey, hairline-separated; whole grid a step smaller than body. */
   .icon-row { font-size: .85em; width: 100%; max-width: none; gap: 2em; }
@@ -5382,7 +5305,6 @@
   /* Dense grids (#66): ink for content (grey is de-emphasis only), one further step down */
   .icon-row { font-size: .8em; }
   .icon-row .ir-item .ir-desc li { color: var(--ink); font-size: .88em; }
-  .slide-table { font-size: max(var(--type-floor), .85em); }
 
   /* Titles left (#68): title/section headings never centre while other text left-aligns */
   .slide-content.layout-title h1,
@@ -5614,10 +5536,6 @@
     font-weight: 400;
     padding: calc(.15em * var(--list-gap, 1)) 0;
   }
-  /* Ticket 21 (Dominik, 2026-09-13: "larger font — eqv of current xl is minimum"): the table's
-     type is the BODY token, not the dense step. --fs-body is also what the runtime fitter steps,
-     so a table that cannot fit at the token joins the list seam (leading, air, then type). */
-  .slide-table tbody th:first-child, .slide-table tbody td:first-child { font-weight: 500; }
   .columns-grid h4, .columns-grid h3, .columns-grid h2 { font-weight: 500; font-size: var(--fs-label); font-family: var(--mono); letter-spacing: .14em; text-transform: uppercase; color: var(--accent); }
   .slide[data-title-layout="left"] > .slide-content > .slide-head:not(.slide-head-quiet) > h1 { font-size: var(--fs-rail); }
   .card-gallery .card { font-size: max(var(--type-floor), var(--fs-dense)); }
@@ -6201,30 +6119,6 @@
    interface is the system stack, as on the X post card, and quoted words are weight 400 in every
    form (never bold). The card is X's light theme; there is no dark skin yet. The small chrome inside
    it (24 to 42 px) sits outside the type floor like .sim (ADR-0038). */
-  /* === Ticket 21 — TABLE FILLS THE BAND (Dominik: "adjust table size to minimise vertical white
-     space"). Row padding scales with the room the band leaves: --table-band is a conservative
-     estimate of the title-to-footer band (stage minus the 6cqh title offset, the title bar, the
-     slide margins and the footer), and --table-rows is stamped by the compiler. The padding
-     grows up to .75em for short tables and contracts for dense ones; the auto margins give
-     the first/last child keep the table centred with equal air above and below. A table taller than
-     the band is measured by the presenter runtime (fitLists, the Ticket 18 seam): --list-lh steps
-     the cell leading, --list-gap the padding, then --fs-body the type, never below the floor. */
-  .slide-table thead th,
-  .slide-table tbody td,
-  .slide-table tbody th {
-    padding-top: calc(var(--table-row-pad) * var(--list-gap, 1));
-    padding-bottom: calc(var(--table-row-pad) * var(--list-gap, 1));
-    /* Slide round 2 (0.37): cells give up side padding (was .8em) so the width goes to the text. */
-    padding-left: .9cqw;
-    padding-right: .9cqw;
-    line-height: var(--list-lh, 1.35);
-    vertical-align: middle;
-  }
-  /* {table-columns=off}: hairline rules between rows only — no column dividers, no side borders. */
-  /* {table-header=off}: the compiler renders the first row inside tbody, so it already reads as a
-     plain row; the table keeps its top hairline where the tinted header used to sit. */
-  /* Compile-time density for tables — the same two properties the list seam and fitLists write. */
-  .slide-content:has(> .slide-table[data-list-density="dense"]) { --list-lh: 1.18; --list-gap: .64; }
   /* === Ticket 21 — GROUPED / KEY-VALUE LISTS (Dominik: "smaller between-list spacing using subtle
      division lines"). A plain list whose items carry sub-lists is a run of groups: the groups sit
      in a tight hairline-separated rhythm — ~.5em above and below each group, a hairline between
@@ -6259,13 +6153,6 @@
     line-height: 1.25;
     padding: .2em 0 .2em .4em;
   }
-  /* The visible footer band starts 61px above the stage bottom (headless Chromium, 2026-09-13:
-     .footer rect top = 839 at 900; media.css @order 0280 reserves the band the same way for a lone
-     figure): reserve what the slide margin does not already clear, and replace the title bar's
-     fixed gap with the same 2cqh on both sides so the top regime's auto margins split the exact
-     title-to-footer band — equal air above and below the table. */
-  /* 2cqh is the minimum air on both sides: a table that needs the whole band never touches the
-     title rule or the footer. The head's margin sits inside the span fitLists measures. */
   /* The slot fills the band (flex-basis 0 above), so the band must stop above the footer, whose
      band starts 61px above the stage bottom (.footer rect top = 839 at 900): reserve what the slide
      margin does not already clear (the reservation media.css @order 0280 makes for a lone figure).
@@ -6416,6 +6303,18 @@
   --k-call-tint: #fdf0e0; --k-call-edge: #f0cfa3; --k-result-tint: #fae9fb; --k-result-edge: #e8c3ec;
   position: absolute; inset: 0; z-index: 0;
   font: 400 calc(26 * var(--fz))/1.4 var(--sans); color: var(--sim-ink); text-align: left;
+}
+.slide-table {
+  width: 100%;
+  max-width: 100%;
+  table-layout: auto;
+}
+.slide-table {
+  border-collapse: collapse;
+  font-family: var(--sans, system-ui);
+  font-size: max(var(--type-floor, 0px), var(--fs-body, 1em));
+  line-height: var(--list-lh, 1.35);
+  color: var(--ink);
 }
 .tw-mark-tools { display: flex; flex: none; gap: 2px; padding: 2px; border: 1px solid #334552; border-radius: 7px; }
 #presenterPointer[aria-pressed="true"] .tw-ico { color: #ffd86b; }
@@ -11080,30 +10979,59 @@ body.presenter-mode.tw-predrawing .deck { display: block !important; position: f
     padding-left: 0;
   }
 
-  .slide-table { font-size: max(var(--type-floor), var(--fs-body)) !important; }
-  .slide-table {
-    --table-band: calc(77cqh - 150px);
-    --table-row-pad: clamp(.9cqh, calc((var(--table-band) - var(--table-rows, 4) * 1.35em) / (2 * var(--table-rows, 4))), .75em);
-    width: 100%;
-    max-width: none;
-  }
-  /* Let the column widths follow their content: a table can have long labels in any column. */
-  .slide:not([data-font-body]) > .slide-content:has(> .slide-table) { --fs-body: max(var(--type-floor), 2.2cqw); }
-  .slide-table { table-layout: auto; }
-  .slide-table thead th { font-size: max(var(--type-floor), 1em); }
-  .slide-table.table-nocolumns,
-  .slide-table.table-nocolumns thead th,
-  .slide-table.table-nocolumns tbody td,
-  .slide-table.table-nocolumns tbody th {
-    border-left: 0;
-    border-right: 0;
-  }
-  .slide-table.table-noheader tbody tr:first-child td { border-top: 0; }
-  .slide-content:has(> .slide-table[data-list-density="long"]) { --list-lh: 1.25; --list-gap: .82; }
-  .slide[data-title-layout="top"] > .slide-content:has(> .slide-table) {
-    padding-bottom: calc(max(0px, calc(61px - var(--slide-pad-y))) + 2cqh);
-  }
-  .slide[data-title-layout="top"] > .slide-content:has(> .slide-table) > .slide-head { margin-bottom: 2cqh !important; }
+.slide-table :is(th, td) {
+  border: 1px solid var(--hairline);
+  padding: calc(var(--table-pad-y, .38em) * var(--list-gap, 1)) var(--table-pad-x, .65em);
+  vertical-align: middle;
+  overflow-wrap: anywhere;
+}
+.slide-table.table-nocolumns :is(th, td) { border-inline: 0; }
+.slide-table tbody tr:nth-child(even) > * { background: color-mix(in srgb, var(--ink) 4.5%, transparent); }
+.slide-table.table-row-bands tbody tr > * { background: color-mix(in srgb, var(--accent) 10%, transparent); }
+.slide-table.table-row-bands tbody tr:nth-child(even) > * { background: color-mix(in srgb, var(--accent) 17%, transparent); }
+.slide-table th[scope] {
+  background: var(--tint);
+  color: var(--ink);
+  font-weight: 700;
+}
+.slide-table th[scope="col"] { border-bottom: 2px solid var(--ink); }
+.slide-table th[scope="row"] { border-inline-end: 2px solid var(--ink); }
+.slide-table .table-shaded { background: color-mix(in srgb, var(--accent) 24%, var(--paper)) !important; }
+.slide-table .table-align-left { text-align: left; }
+.slide-table .table-align-center { text-align: center; }
+.slide-table .table-align-right { text-align: right; }
+.slide-table .num { font-variant-numeric: tabular-nums; }
+.slide-table .table-empty { opacity: .35; }
+.slide-table .table-icon {
+  display: inline-block;
+  inline-size: 1em;
+  block-size: 1em;
+  vertical-align: -.13em;
+}
+.slide-table .table-icon:not(:last-child) { margin-inline-end: .22em; }
+.slide-table .table-icon svg { display: block; width: 100%; height: 100%; }
+.slide-table .table-icon.check { color: #168244; }
+.slide-table .table-icon.cross { color: #c33939; }
+.slide-table mark { color: inherit; background: var(--hl-bg, #ffe885); }
+
+.slide .slide-table {
+  --table-pad-y: .52em;
+  --table-pad-x: .9cqw;
+  font-size: max(var(--type-floor), var(--fs-body)) !important;
+}
+.slide-content:has(> .slide-table[data-list-density="long"]) { --list-lh: 1.25; --list-gap: .82; }
+.slide-content:has(> .slide-table[data-list-density="dense"]) { --list-lh: 1.18; --list-gap: .64; }
+
+/* A standalone table shares the title-to-footer band. Mixed slides keep normal flow. */
+.slide[data-title-layout="top"] > .slide-content:has(> .slide-table) {
+  padding-bottom: calc(max(0px, 61px - var(--slide-pad-y)) + 2cqh);
+}
+.slide[data-title-layout="top"] > .slide-content:has(> .slide-table) > .slide-head { margin-bottom: 2cqh !important; }
+.slide[data-title-layout="top"] > .slide-content:not(.fit-measuring-table):not(:has(> :not(.slide-head, .slide-table)))
+  > .slide-table:first-of-type:last-of-type {
+  flex: 1 1 auto;
+  margin-block: 0 !important;
+}
 /* ADR-0028 §3 (2026-09-25, round-2 timeline B): more space between stops; the stop labels bold, in
    the deck sans, in the case the author typed and 1.25x the entries; the entries on the body size
    (--fs-body; ADR-0033 §8 moved them off the dense step, labels stay 1.25x). Horizontal and rail only; columns, compact, spine, pills and dynamic are unchanged. */
@@ -12669,10 +12597,7 @@ body.presenter-mode.tw-predrawing .deck { display: block !important; position: f
    picture's scale is fixed at --lc-s, 1.6 stage px to a picture unit) and every length inside is the drawing's value
    divided by that scale. Linear scale from zero, as the scene; no gridlines.
 
-   Table. The scene's open table: a mono uppercase head over an ink rule, hairline rules between rows, every second row
-   banded in a light ink tint (a long table keeps the banding), the first column in the section accent at regular weight.
-   No cell is bold. The column head reads at the type floor (the drawing's 26px is under it). The row padding, the
-   density steps and the fitting seam of skin/table.css are unchanged. */
+   Table. Shared table paint lives in skin/table.css. */
 
 /* ---------- Stats ---------- */
 .slide .stats-row {
@@ -12764,54 +12689,6 @@ body.presenter-mode.tw-predrawing .deck { display: block !important; position: f
 .slide .chart-line .chart-val-svg { font: 400 27.5px/1 var(--sans, system-ui); fill: var(--ink); }
 .slide .chart-line .chart-label-svg { font: 400 23.5px/1 var(--sans, system-ui); fill: var(--muted); }
 
-/* ---------- Table ---------- */
-.slide .slide-table {
-  border: 0;
-  border-collapse: collapse;
-}
-.slide .slide-table thead th {
-  background: none;
-  font-family: var(--sans);
-  font-size: inherit;
-  font-weight: 700;
-  color: var(--accent);
-  text-transform: none;
-  text-align: left;
-  border: 0;
-  border-bottom: .1563cqw solid var(--accent);
-}
-.slide .slide-table tbody td,
-.slide .slide-table tbody th {
-  border: 0;
-  border-bottom: .1042cqw solid var(--hairline);
-  font-weight: 400;
-}
-.slide .slide-table tbody td:first-child,
-.slide .slide-table tbody th:first-child {
-  font-family: var(--sans);
-  font-size: max(var(--type-floor), 1em);
-  letter-spacing: 0;
-  text-transform: none;
-  color: var(--accent);
-  font-weight: 400;
-}
-/* {table-first-column=off}: the first column reads like the others (ink, not the accent) */
-.slide .slide-table.table-plain-first tbody td:first-child,
-.slide .slide-table.table-plain-first tbody th:first-child { color: inherit; }
-.slide .slide-table tbody tr:nth-child(even) > * { background: color-mix(in srgb, var(--ink) 4.5%, transparent); }
-/* A long or dense table (the compiler stamps data-list-density from seven rows) gives up rule weight first: its rules are
-   1px and the head's rule 2px, so the rows keep the room (the fitting ladder in fitLists steps padding, then type). Its head stays on one line:
-   wrapped, a head would make the head row as tall as two body rows, which the ladder cannot take back. */
-.slide .slide-table[data-list-density] thead th { border-bottom-width: max(1px, .1042cqw); white-space: nowrap; }
-.slide .slide-table[data-list-density] tbody td,
-.slide .slide-table[data-list-density] tbody th { border-bottom-width: 1px; }
-/* {table-header=off}: the first row is a plain body row; rules and bands as for any other */
-.slide .slide-table.table-noheader tbody tr:first-child td { border-bottom: .1042cqw solid var(--hairline); }
-/* {table-columns=off} already carries no column rules; the scene's table never has any */
-.slide .slide-table.table-nocolumns,
-.slide .slide-table.table-nocolumns thead th,
-.slide .slide-table.table-nocolumns tbody td,
-.slide .slide-table.table-nocolumns tbody th { border-left: 0; border-right: 0; }
 /* A table that builds row by row (Reveal): the newest row shown is tinted in the section tint while the table builds
    (20-table.html, tr.now). The runtimes already mark that row: data-mode-state="current" on its .mode-el (deck, presenter
    preview clone and handout write the same states). The newest row is tinted at every build step, the last row included;

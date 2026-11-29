@@ -1,3 +1,6 @@
+import { parseHeadingAttrs } from '../../../../compiler/scripts/lib/02-triggers-layout.mjs'
+import { tableStyle } from '../../../../compiler/scripts/lib/table-markup.mjs'
+import { type TableCommandId } from '../../../shared/objects/table-commands'
 import { iconBaseKey, iconIsCrossed, withIconCross } from '../../../../compiler/scripts/lib/icon-cross.mjs'
 import { Fragment, useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react'
 import { ChevronLeft, ChevronRight, Copy, Crop, Film, GalleryHorizontal, Heading, Image, Layers, LayoutGrid, Link2, List, ListOrdered, Palette, Pin, Replace, RotateCcw, SlidersHorizontal, SmilePlus, Trash2 } from 'lucide-react'
@@ -12,7 +15,7 @@ import PlainIconPicker, { type IconAnchor } from './PlainIconPicker'
 import RightPanelPictures, { type PanelTry } from './RightPanelPictures'
 import { useLiveSlidePreview } from './useLiveSlidePreview'
 import FixedDeckPreview from './FixedDeckPreview'
-import { designPictureOrder, groupDesigns, isPointListLayout, option, panelEdit, tableDesigns, TITLE_GROUPS, TITLE_PLACEMENT_GROUPS, TITLE_STYLES, titlePlace, type Design, type PanelEdit, type PictureSide } from './rightPanelDesigns'
+import { designPictureOrder, groupDesigns, isPointListLayout, option, panelEdit, TITLE_GROUPS, TITLE_PLACEMENT_GROUPS, TITLE_STYLES, titlePlace, type Design, type PanelEdit, type PictureSide } from './rightPanelDesigns'
 import { createVariantPictureQueue, isGreyMark, markSettled, pictureMarkUrl, type VariantPictureMarks, type VariantPictureQueue } from '../../../shared/variant-picture-queue'
 import { deckClaimStyleForOutline, defaultTitlePlacementForLayout, statementTitleHidden } from '../../../shared/deck-frame'
 import { statementSelections } from '../../../shared/statement-options'
@@ -110,8 +113,18 @@ export function useCheckedDesignPictures(surface: PanelSurface | null, designs: 
       }
       want()
     }
+    const recheckRefusals = () => {
+      queue?.forgetSettled(keys.filter(key => isGreyMark(marks[candidates[Number(key)].label])))
+    }
+    const onFocus = () => {
+      if (!open) return
+      recheckRefusals()
+      want()
+    }
+    window.addEventListener('focus', onFocus)
     const timer = window.setTimeout(start, FIT_PREVIEW_SETTLE_MS)
     changeScope.current = expanded => {
+      if (expanded && !open) recheckRefusals()
       open = expanded
       if (open || queue) {
         window.clearTimeout(timer)
@@ -120,6 +133,7 @@ export function useCheckedDesignPictures(surface: PanelSurface | null, designs: 
     }
     return () => {
       changeScope.current = undefined
+      window.removeEventListener('focus', onFocus)
       window.clearTimeout(timer)
       if (!queue) return
       queue.dispose()
@@ -392,9 +406,18 @@ export function PointsPage({ surface, tokens, onTalk, children, trigger, deckSty
   </>
 }
 
-export function TablePage({ surface, tokens, children }: { surface: PanelSurface; tokens: Readonly<Record<string, string>>; children: ReactNode }) {
-  return <><h4>Style</h4><RightPanelPictures {...surface} group="table" choices={tableDesigns(tokens)} columns={2} />
-    {children}<p>Edit the cells in the slide text.</p></>
+export function TablePage({ trigger, onCommand, children }: {
+  trigger: string
+  onCommand: (id: TableCommandId) => void
+  children: ReactNode
+}) {
+  const style = tableStyle(parseHeadingAttrs(trigger).attrs)
+  return <>
+    {children}
+    <ChoiceRow label="Empty cells" choice={style.blankEmpty ? 'table-empty-blank' : 'table-empty-dash'}
+      options={[['table-empty-dash', 'Dash'], ['table-empty-blank', 'Blank']]}
+      onChoose={id => onCommand(id as TableCommandId)} />
+  </>
 }
 
 export function PicturePage({ surface, side, children, actions }: {

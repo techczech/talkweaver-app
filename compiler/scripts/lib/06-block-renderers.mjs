@@ -1,3 +1,4 @@
+import { renderTableBlock, tableFromColumns } from "./06-table-renderer.mjs";
 import { mindmapOutline } from "./mindmap-renderer.mjs";
 import { iconIsCrossed } from "./icon-cross.mjs";
 import { audioChipTitle } from "./audio-chip-title.mjs";
@@ -8,7 +9,7 @@ import { slugify, chooseBalancedColumns, escapeHtml, makeQrSvg } from "./01-cli-
 import { displayWebAddress } from "./address-display.mjs";
 import { parseConceptRelations, spineFontScale, timelineDateOf, timelineBlockFields, timelineStopsFromGroups, timelineGroupsForRender, timelineEntriesFromStops, autoTimelineMode, renderInline, TRACE_ROLES, autoSpeakerClass } from "./02-triggers-layout.mjs";
 import { withoutScripts } from "./04-html-extraction.mjs";
-import { resolveIconOverrides, decideFeatureListStyle, iconSvg } from "./05-icons.mjs";
+import { resolveIconOverrides, decideFeatureListStyle, iconSvg, normalizeIconOverrideKey } from "./05-icons.mjs";
 import { parseChartItems, renderChartBlock } from "./06-chart-renderer.mjs";
 import { plainListForcedIcons } from "./11-frame.mjs";
 import { embedLocalFigureMarkup, embedSandboxValue, WIDGET_MEDIA_OMITTED_NOTE } from "./embed-frame.mjs";
@@ -818,28 +819,7 @@ export function renderBlock(block, deckUsed = null, frameIcons = "off") {
     }
     return `<div class="flow flow-${direction}" data-flow="${direction}">${inner}</div>`;
   }
-  if (block.type === "table") {
-    // numericCols (layout batch 2): an all-numeric column right-aligns. Set only by the
-    // {table} outline consumer; markdown pipe tables have no numericCols and render as before.
-    const numClass = (i) => (Array.isArray(block.numericCols) && block.numericCols[i] ? ` class="num"` : "");
-    // Ticket 21 — table options + the long-list fitting seam. `--table-rows` lets the stylesheet
-    // scale row padding to the band (skin/table.css @order 1980); data-list-density is the same
-    // compile-time stamp a long list carries, so print and static renders tighten too and the
-    // presenter runtime (fitLists) steps padding, then type, never below the floor.
-    const rowCount = block.rows.length + 1;
-    const density = rowCount >= 10 ? ' data-list-density="dense"' : rowCount >= 7 ? ' data-list-density="long"' : "";
-    const classes = ["slide-table"];
-    if (block.headerRow === false) classes.push("table-noheader");
-    if (block.columnRules === false) classes.push("table-nocolumns");
-    if (block.firstColumnAccent === false) classes.push("table-plain-first");
-    if (block.rowBands === true) classes.push("table-row-bands");
-    const renderRow = (cells, tag) => `<tr>${cells.map((c, i) => `<${tag}${numClass(i)}>${renderInline(c)}</${tag}>`).join("")}</tr>`;
-    // {table-header=off}: the first row IS a plain row — it lives in tbody with the others (and
-    // steps with them in reveal mode) rather than as a de-styled thead.
-    const head = block.headerRow === false ? "" : `<thead>${renderRow(block.header, "th")}</thead>`;
-    const bodyRows = block.headerRow === false ? [block.header, ...block.rows] : block.rows;
-    return `<table class="${classes.join(" ")}" style="--table-rows:${rowCount}"${density}>${head}<tbody>${bodyRows.map((r) => renderRow(r, "td")).join("")}</tbody></table>`;
-  }
+  if (block.type === "table") return renderTableBlock(block, key => iconSvg(normalizeIconOverrideKey(key) ?? ""), normalizeIconOverrideKey);
   if (block.type === "code") {
     // AI chat / terminal simulation fences (spec: ai-chat-and-terminal-simulation-locked-spec.md).
     if (block.sim) return renderSimulation(block);
@@ -2116,14 +2096,12 @@ export function mapBlocksToLayout(layout, blocks, attrs = {}) {
   // block so .slide-table styling is reused — markdown pipe tables are unaffected. An
   // all-numeric column right-aligns (numericCols rides to the renderer).
   if (layout === "table" && firstList) {
-    const childTrees = Array.isArray(firstList.children) ? firstList.children : [];
-    const header = firstList.items;
-    const cols = header.map((_, i) => (Array.isArray(childTrees[i]) ? childTrees[i] : [])
-      .filter((c) => c && c.text).map((c) => c.text));
-    const depth = Math.max(0, ...cols.map((c) => c.length));
-    const rows = Array.from({ length: depth }, (_, r) => cols.map((c) => c[r] ?? ""));
-    const numericCols = cols.map((c) => c.length > 0 && c.every((cell) => /\d/.test(cell) && !/[a-z]{3,}/i.test(cell)));
-    return featurizeRemainingLists([...rest([firstList]), { type: "table", header, rows, numericCols }]);
+    const columns = firstList.rawTableColumns ?? firstList.items.map((text, i) =>
+      [text, ...(firstList.children?.[i] ?? []).map(child => child.text)]);
+    const cell = (text) => text.replace(/<br\s*\/?>/gi, "\n");
+    const table = tableFromColumns(columns.map(column => cell(column[0])),
+      columns.map(column => column.slice(1).map(cell)));
+    return featurizeRemainingLists([...rest([firstList]), table]);
   }
   // cycle: depth-0 items are the stages around the ellipse; a first child renders as the
   // node's small caption (the pyramid-style detail line).

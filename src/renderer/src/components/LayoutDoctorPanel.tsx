@@ -53,6 +53,7 @@ const KIND_ORDER: DoctorFindingKind[] = [
   'trigger-conflict',
   'competing-layouts',
   'list-without-points',
+  'no-effect-tag',
   'duplicate-layout',
   'duplicate-slide-id',
   'stranded-title-icon'
@@ -65,6 +66,7 @@ const KIND_LABELS: Record<DoctorFindingKind, string> = {
   'trigger-conflict': 'Trigger conflict',
   'competing-layouts': 'Competing layouts',
   'list-without-points': 'List layout on a slide without a list',
+  'no-effect-tag': 'This tag changes nothing on this slide',
   'duplicate-layout': 'Duplicate layout',
   'duplicate-slide-id': 'Duplicate slide id',
   'stranded-title-icon': 'Icon not on the title'
@@ -284,8 +286,9 @@ function CompetingLayoutRow({ finding, scan, waiting, onJump, onApply }: {
   const current = preview && preview.scan.text === scan.text && !waiting ? preview : null
   const review = () => {
     setError(null)
-    const plan = planCompetingLayoutRepair(scan.text, finding.headingLine,
-      finding.kind === 'list-without-points' ? finding.kind : undefined)
+    const kind = finding.kind === 'list-without-points' || finding.kind === 'no-effect-tag' ? finding.kind : undefined
+    const token = finding.column === undefined ? undefined : { line: finding.line, column: finding.column }
+    const plan = planCompetingLayoutRepair(scan.text, finding.headingLine, kind, token)
     if (plan.ok) setPreview({ scan, plan })
     else setError(plan.error)
   }
@@ -399,10 +402,32 @@ export default function LayoutDoctorPanel({
   const competing = usePausedScan(isOpen ? outlineText : null, competingLayoutFindings, talk.outlinePath)
   const competingScan = competing.scanned
   const competingFindings = competingScan?.result
-  const talkFindings = useMemo(
-    () => withCompetingLayoutFindings([...triggerFindings, ...(strandedFindings ?? [])], competingFindings ?? []),
-    [triggerFindings, strandedFindings, competingFindings]
-  )
+  const settledText = competing.pending ? undefined : competingScan?.text
+  const [verified, setVerified] = useState<{ scan: DoctorScan; findings: LayoutDoctorFinding[] } | null>(null)
+  useEffect(() => {
+    if (settledText === undefined) {
+      setVerified(null)
+      return
+    }
+    const scan = { outlinePath: talk.outlinePath, text: settledText }
+    const id = crypto.randomUUID()
+    let cancelled = false
+    window.tw.layoutDoctor.scanNoEffectTags(scan.outlinePath, scan.text, id).then(findings => {
+      if (!cancelled) setVerified({ scan, findings })
+    }).catch(() => {
+      if (!cancelled) setVerified({ scan, findings: [] })
+    })
+    return () => {
+      cancelled = true
+      window.tw.layoutDoctor.cancelNoEffectTags(id)
+    }
+  }, [settledText, talk.outlinePath])
+  const verifiedFindings = verified?.scan.outlinePath === talk.outlinePath && verified.scan.text === settledText
+    ? verified.findings : undefined
+  const talkFindings = useMemo(() => withCompetingLayoutFindings(
+    [...triggerFindings, ...(strandedFindings ?? [])],
+    [...(competingFindings ?? []), ...(verifiedFindings ?? [])]
+  ), [triggerFindings, strandedFindings, competingFindings, verifiedFindings])
   // The text the stranded-icon rows were read from, kept with them: a fix is bound to it (title-icon-restore.ts).
   const strandedText = stranded.scanned?.text
   const talkScan = useMemo(
@@ -507,7 +532,7 @@ export default function LayoutDoctorPanel({
               <span style={S.sectionTitle}>This talk</span>
               <span style={S.sectionCount}>{talkFindings.length}</span>
             </div>
-            {talkFindings.length === 0 && (stranded.pending || competing.pending) ? (
+            {talkFindings.length === 0 && (stranded.pending || competing.pending || !verifiedFindings) ? (
               <div style={S.loading}>Checking this talk’s slide attributes…</div>
             ) : talkFindings.length === 0 ? (
               <EmptyState scope="talk" detail="" />
@@ -521,9 +546,9 @@ export default function LayoutDoctorPanel({
                     <div style={S.kindHeading}>
                       {KIND_LABELS[group.kind]} · {group.findings.length}
                     </div>
-                    {group.findings.map((finding, index) => (finding.kind === 'competing-layouts' || finding.kind === 'list-without-points') && competingScan && onApplyLayoutRepair ? (
+                    {group.findings.map((finding, index) => (finding.kind === 'competing-layouts' || finding.kind === 'list-without-points' || finding.kind === 'no-effect-tag') && competingScan && onApplyLayoutRepair ? (
                       <CompetingLayoutRow
-                        key={`${talk.outlinePath}:${finding.headingLine}`}
+                        key={`${talk.outlinePath}:${finding.headingLine}:${finding.line}:${finding.column ?? 0}`}
                         finding={finding}
                         scan={{ outlinePath: talk.outlinePath, text: competingScan.text }}
                         waiting={competing.pending || competingScan.text !== outlineText}

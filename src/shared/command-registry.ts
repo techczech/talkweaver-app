@@ -1,3 +1,4 @@
+import { TABLE_ACTIONS, TABLE_COMMAND_IDS } from './objects/table-commands.ts'
 import {
   SHORTCUT_REGISTRY,
   shortcutById,
@@ -358,12 +359,24 @@ const PALETTE_COMMANDS = [
   // One command per choice, so each is reachable by name ("Quote form: Tweet") and, while the caret is on a quote slide, in Actions here (command-places.ts, actions-here.ts).
   ...QUOTE_FORM_COMMANDS,
   command({ id: 'image', label: 'Image…', scope: 'app', shortcutId: 'app.image-search', menu: null, toolbar: { menu: 'insert', order: 20, icon: 'image' }, palette: { visible: true, keywords: ['insert', 'image', 'screenshot', 'powerpoint', 'archive', 'slidewell'] }, handlerId: 'image' }),
+  command({ id: 'app.find', label: 'Find in this talk…', scope: 'deck', shortcutId: 'app.find', menu: { path: ['Edit'], order: 170 }, palette: { visible: true, keywords: ['find', 'search', 'match'] }, handlerId: 'app.find' }),
+  command({ id: 'replace-in-talk', label: 'Replace in this talk…', scope: 'deck', shortcutId: 'app.replace-in-talk', menu: { path: ['Edit'], order: 171 }, palette: { visible: true, keywords: ['find', 'search', 'match'] }, handlerId: 'replace-in-talk' }),
+  command({ id: 'talk-search-move-next', label: 'Highlight the next search match', scope: 'talk-search', shortcutId: 'talk-search-move-next', menu: null, palette: { visible: true, keywords: ['find', 'search', 'match'] }, handlerId: 'talk-search-move-next' }),
+  command({ id: 'talk-search-move-previous', label: 'Highlight the previous search match', scope: 'talk-search', shortcutId: 'talk-search-move-previous', menu: null, palette: { visible: true, keywords: ['find', 'search', 'match'] }, handlerId: 'talk-search-move-previous' }),
+  command({ id: 'talk-search-go', label: 'Go to the highlighted search match', scope: 'talk-search', shortcutId: 'talk-search-go', menu: null, palette: { visible: true, keywords: ['find', 'search', 'match'] }, handlerId: 'talk-search-go' }),
+  command({ id: 'talk-search-go-previous', label: 'Go to the previous search match', scope: 'talk-search', shortcutId: 'talk-search-go-previous', menu: null, palette: { visible: true, keywords: ['find', 'search', 'match'] }, handlerId: 'talk-search-go-previous' }),
+  command({ id: 'talk-search-close', label: 'Close in-talk search', scope: 'talk-search', shortcutId: 'talk-search-close', menu: null, palette: { visible: true, keywords: ['find', 'search', 'match'] }, handlerId: 'talk-search-close' }),
   command({ id: 'find-slides', label: 'Find slides in this talk…', scope: 'deck', shortcutId: 'app.find-slides', menu: null, palette: { visible: true, keywords: ['search', 'slide', 'current talk', 'go to'] }, handlerId: 'find-slides' }),
   command({ id: 'find-icons', label: 'Find icons…', scope: 'deck', shortcutId: 'app.find-icons', menu: null, palette: { visible: true, keywords: ['search', 'insert', 'icon', 'glyph'] }, handlerId: 'find-icons' }),
   command({ id: 'search', label: 'Slides from other talks…', scope: 'app', shortcutId: 'app.slide-search', menu: null, toolbar: { menu: 'insert', order: 30, icon: 'slides' }, palette: { visible: true, keywords: ['insert', 'slides', 'search', 'talks'] }, handlerId: 'search' }),
   // ADR-0032 (round-3 A1): Insert › Board slide writes the starter board after the current slide.
   command({ id: 'insert-board-slide', label: 'Board slide', scope: 'editor', menu: null, toolbar: { menu: 'insert', order: 35, icon: 'board' }, palette: { visible: true, keywords: ['insert', 'board', 'feedback', 'cards', 'columns', 'poll', 'keep', 'change', 'try'] }, handlerId: 'insert-board-slide' }),
   command({ id: 'edit-image', label: 'Crop and mark up image…', scope: 'editor', shortcutId: 'app.edit-image', menu: { path: ['Insert'], order: 45 }, palette: { visible: true, keywords: ['image', 'crop', 'markup', 'arrow', 'box', 'highlight', 'label'] }, handlerId: 'edit-image' }),
+  ...TABLE_COMMAND_IDS.map((id, order) => command({
+    id, label: TABLE_ACTIONS[id][0], scope: 'app', handlerId: id, shortcutId: id,
+    menu: { path: ['Edit', 'Table'], order },
+    palette: { visible: true, keywords: ['table', 'edit table', TABLE_ACTIONS[id][1].type] }
+  })),
   command({ id: 'icon-picker', label: 'Insert icon…', scope: 'app', shortcutId: 'app.icon-picker', menu: null, toolbar: { menu: 'insert', order: 40, icon: 'sparkles', menuLabel: 'Icon…' }, palette: { visible: true, keywords: ['insert', 'icon', 'bullet', 'title', 'paragraph', 'list item', 'picture'] }, handlerId: 'icon-picker' }),
   ...OBJECT_PALETTE_COMMANDS,
   ...COMPONENT_INSERT_COMMANDS,
@@ -427,8 +440,8 @@ const PALETTE_COMMANDS = [
   // Search the slides (slide handling 2): the grid's search box, and Next / Previous through the hits of whichever search is showing (grid first, else the outline's).
   command({ id: 'search-slides-grid', label: 'Search slides in the grid', scope: 'app', shortcutId: 'app.grid-search', menu: null, palette: { visible: true, keywords: ['search', 'find', 'slides', 'grid', 'dim', 'highlight'] }, handlerId: 'search-slides-grid' }),
   command({ id: 'go-to-line', label: 'Go to line', scope: 'editor', shortcutId: 'editor.go-to-line', menu: null, palette: { visible: true, keywords: ['jump', 'line', 'number', 'outline'] }, handlerId: 'go-to-line' }),
-  command({ id: 'search-next', label: 'Next search result', scope: 'app', shortcutId: 'app.search-next', menu: null, palette: { visible: true, keywords: ['search', 'next', 'result', 'hit', 'slides', 'outline', 'grid'] }, handlerId: 'search-next' }),
-  command({ id: 'search-previous', label: 'Previous search result', scope: 'app', shortcutId: 'app.search-previous', menu: null, palette: { visible: true, keywords: ['search', 'previous', 'result', 'hit', 'slides', 'outline', 'grid'] }, handlerId: 'search-previous' }),
+  command({ id: 'search-next', label: 'Next search result', scope: 'app', shortcutId: 'app.search-next', menu: { path: ['Edit'], order: 172 }, palette: { visible: true, keywords: ['search', 'next', 'result', 'hit', 'slides', 'outline', 'grid'] }, handlerId: 'search-next' }),
+  command({ id: 'search-previous', label: 'Previous search result', scope: 'app', shortcutId: 'app.search-previous', menu: { path: ['Edit'], order: 173 }, palette: { visible: true, keywords: ['search', 'previous', 'result', 'hit', 'slides', 'outline', 'grid'] }, handlerId: 'search-previous' }),
   command({ id: 'normalize-triggers', label: 'Tidy slide layout lines', scope: 'editor', menu: null, toolbar: { menu: 'deck', order: 60, icon: 'tools', menuLabel: 'Tidy slide layout lines' }, palette: { visible: true, keywords: ['normalise', 'trigger', 'lines'] }, handlerId: 'normalize-triggers' }),
   command({ id: 'undo', label: 'Undo', scope: 'editor', shortcutId: 'editor.undo', menu: null, toolbar: { menu: 'deck', order: 100, icon: 'undo', actionBarOnly: true }, palette: { visible: true, keywords: ['undo', 'history'] }, handlerId: 'undo' }),
   command({ id: 'redo', label: 'Redo', scope: 'editor', shortcutId: 'editor.redo', menu: null, toolbar: { menu: 'deck', order: 110, icon: 'redo', actionBarOnly: true }, palette: { visible: true, keywords: ['redo', 'history'] }, handlerId: 'redo' }),

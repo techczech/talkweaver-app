@@ -6,7 +6,8 @@ import {
 } from '../../../../../compiler/scripts/lib/06-chart-renderer.mjs'
 import { objectLayoutEntryForBlockKind } from '../../../../shared/layout-registry/entries.ts'
 import { escapeHtml } from '../../../../shared/html-escape.ts'
-import { parseTable, type TableModel } from '../../../../shared/objects/object-markup.ts'
+import { tablePreview } from '../../objects/table-preview.ts'
+export { triggerTable } from '../../objects/table-preview.ts'
 import {
   sanitiseRenderedSvg,
   sanitiseSvg
@@ -76,74 +77,7 @@ function whenSized(el: HTMLElement, render: () => void): () => void {
   return () => observer.disconnect()
 }
 
-function fillCell(cell: HTMLElement, value: string): void {
-  value.split(/<br\s*\/?>|\n/gi).forEach((part, index) => {
-    if (index) cell.appendChild(document.createElement('br'))
-    cell.appendChild(document.createTextNode(part))
-  })
-}
-
-function tableElement(model: TableModel, style?: ObjectBlock['tableStyle']): HTMLTableElement {
-  const table = document.createElement('table')
-  table.className = 'tw-obj-table'
-  table.classList.toggle('tw-obj-table-accent-first', style?.firstColumnAccent !== false)
-  const columns = model.cells[0] ?? []
-  const addRow = (section: HTMLTableSectionElement, values: string[], tag: 'th' | 'td') => {
-    const row = section.insertRow()
-    columns.forEach((_column, index) => {
-      const cell = document.createElement(tag)
-      cell.style.textAlign = model.alignments[index] ?? 'left'
-      fillCell(cell, values[index] ?? '')
-      row.appendChild(cell)
-    })
-  }
-  const header = style?.header !== false
-  if (header) addRow(table.createTHead(), columns, 'th')
-  const body = table.createTBody()
-  model.cells.slice(header ? 1 : 0).forEach(row => addRow(body, row, 'td'))
-  return table
-}
-
-type ListNode = { text: string; children: ListNode[] }
 type MarkmapRoot = ReturnType<Transformer['transform']>['root']
-
-function stripListItemIconToken(text: string): string {
-  const explicit = text.match(/\s*\{\s*icon\s*=\s*[^}]+?\s*\}\s*$/i)
-  if (explicit) return text.slice(0, explicit.index).trim()
-  // The compiler resolves only drawable bare names. The widget does not load the multi-megabyte icon
-  // registry, so it recognises the same compact NAME token grammar while preserving ordinary braces.
-  const bare = text.match(/\s*\{\s*(?:[A-Za-z][\w-]*:)?[A-Za-z][\w-]*\s*\}\s*$/)
-  return bare ? text.slice(0, bare.index).trim() : text
-}
-
-export function triggerTable(source: string): TableModel {
-  const roots: ListNode[] = []
-  const stack: Array<{ indent: number; node: ListNode }> = []
-  for (const line of source.split('\n')) {
-    if (!line.trim()) continue
-    const match = /^(\s*)(?:[-*]\s+|\d+[.)]\s+)(.+)$/.exec(line)
-    if (!match) continue
-    const indent = match[1].replace(/\t/g, '  ').length
-    const node = { text: stripListItemIconToken(match[2].trim()), children: [] }
-    while (stack.length && indent <= stack[stack.length - 1].indent) stack.pop()
-    if (stack.length) stack[stack.length - 1].node.children.push(node)
-    else roots.push(node)
-    stack.push({ indent, node })
-  }
-
-  // Mirrors compiler 06-block-renderers.mjs:1561-1570: roots are column headers, each root's
-  // direct children are that column's cells, and short columns pad with an empty string.
-  const header = roots.map((node) => node.text)
-  const columns = roots.map((node) => node.children.filter((child) => child.text).map((child) => child.text))
-  const depth = Math.max(0, ...columns.map((column) => column.length))
-  const rows = Array.from({ length: depth }, (_unused, row) =>
-    columns.map((column) => column[row] ?? '')
-  )
-  return {
-    cells: [header, ...rows],
-    alignments: header.map(() => 'left')
-  }
-}
 
 function fenceBody(source: string): string {
   return source.replace(/^```[^\n]*\n?/, '').replace(/\n?```\s*$/, '')
@@ -205,8 +139,10 @@ export abstract class ObjectWidget extends WidgetType {
       && other.block.to === this.block.to
       && other.block.source === this.block.source
       && other.block.triggerToken === this.block.triggerToken
-      && other.block.tableStyle?.header === this.block.tableStyle?.header
-      && other.block.tableStyle?.firstColumnAccent === this.block.tableStyle?.firstColumnAccent
+      && other.block.tableStyle?.headers === this.block.tableStyle?.headers
+      && other.block.tableStyle?.columnRules === this.block.tableStyle?.columnRules
+      && other.block.tableStyle?.rowBands === this.block.tableStyle?.rowBands
+      && other.block.tableStyle?.blankEmpty === this.block.tableStyle?.blankEmpty
       && other.block.mindmapTitle === this.block.mindmapTitle
       && other.block.simulationVersion === this.block.simulationVersion
       && other.selected === this.selected
@@ -335,14 +271,9 @@ export class GfmTableWidget extends ObjectWidget {
       this.rawSource(shell)
       return shell
     }
-    const parsed = parseTable(this.block.source)
-    if (!parsed) {
-      this.fail(shell, 'This is not a well-formed pipe table — press ↵ to fix the markup.')
-      return shell
-    }
-    const body = bodyElement()
-    body.appendChild(tableElement(parsed, this.block.tableStyle))
-    shell.appendChild(body)
+    const preview = tablePreview(this.block)
+    if (preview) shell.appendChild(preview)
+    else this.fail(shell, 'This is not a well-formed pipe table — press ↵ to fix the markup.')
     return shell
   }
 }
@@ -354,9 +285,8 @@ export class TriggerTableWidget extends ObjectWidget {
       this.rawSource(shell)
       return shell
     }
-    const body = bodyElement()
-    body.appendChild(tableElement(triggerTable(this.block.source), this.block.tableStyle))
-    shell.appendChild(body)
+    const preview = tablePreview(this.block)
+    if (preview) shell.appendChild(preview)
     return shell
   }
 }

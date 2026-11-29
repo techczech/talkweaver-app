@@ -1,4 +1,4 @@
-import { Annotation, Facet, StateEffect } from '@codemirror/state'
+import { Annotation, Facet, StateEffect, StateField } from '@codemirror/state'
 
 /** Markdown leaves speaker notes in the editor's source text. */
 export const editNotesAsSource = Facet.define<boolean, boolean>({
@@ -32,5 +32,18 @@ export const setRawObjectBlock = StateEffect.define<{ from: number; raw: boolean
 export const setExpandedObjectBlock = StateEffect.define<{ from: number; expanded: boolean }>({
   map(value, mapping) {
     return { ...value, from: mapping.mapPos(value.from, -1) }
+  }
+})
+
+/** Temporarily show the source under a search match. Editing still goes through the object guards. */
+export const revealObjectSearchSource = StateEffect.define<{ from: number; to: number } | null>()
+export const objectSearchSource = StateField.define<{ from: number; to: number } | null>({
+  create: () => null,
+  update(value, transaction) {
+    for (const effect of transaction.effects) if (effect.is(revealObjectSearchSource)) return effect.value
+    if (transaction.docChanged) return null
+    const head = transaction.selection?.main.head
+    if (value && head != null && (head < value.from || head > value.to)) return null
+    return value
   }
 })

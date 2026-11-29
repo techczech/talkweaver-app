@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { mock } from 'node:test'
 const module=await import('../src/main/prepared-talk-cache.ts').catch(()=>null)
 assert.ok(module,'prepared cache coalesces concurrent requests and bounds retained revisions')
 const {createPreparedTalkCache}=module
@@ -27,6 +28,24 @@ await assert.rejects(cache.get('fail','failure',async()=>{throw Error('test')}),
 assert.equal(await cache.get('fail','failure',async()=> 'retry'),'retry','failure can retry')
 assert.equal(cache.stats().pending,0)
 console.log('PASS preparation cache: single flight, one revision, byte/count budgets, stale completion, retry')
+
+{
+  mock.timers.enable({ apis: ['setTimeout'] })
+  try {
+    const idle = createPreparedTalkCache({ maxEntries: 1, maxBytes: 20, idleMs: 3000, sizeOf: text => text.length })
+    await idle.get('rev', 'talk', async () => 'deck')
+    mock.timers.tick(2999)
+    assert.equal(await idle.get('rev', 'talk', () => assert.fail('the cached revision expires early')), 'deck')
+    mock.timers.tick(2999)
+    assert.deepEqual(idle.stats(), { entries: 1, bytes: 4, pending: 0 }, 'a hit renews the idle period')
+    mock.timers.tick(1)
+    assert.deepEqual(idle.stats(), { entries: 0, bytes: 0, pending: 0 }, 'idle expiry releases the document and its byte count')
+    assert.equal(await idle.get('rev', 'talk', async () => 'prepared again'), 'prepared again')
+  } finally {
+    mock.timers.reset()
+  }
+  console.log('PASS idle cache expiry renews after a hit and permits a new preparation')
+}
 const {createSlidePreviewStore}=await import('../src/shared/slide-preview.ts')
 const previews=createSlidePreviewStore(8,20)
 previews.set('first','123456')

@@ -36,7 +36,11 @@ window.tw = {
       window.disk = text
       return { ok: true, collisions: [] }
     },
-    journal: (path, text, snapshot) => window.ipcJournal(path, text, snapshot),
+    journal: async (path, text, snapshot) => {
+      const result = await window.ipcJournal(path, text, snapshot)
+      window.lastJournal = text
+      return result
+    },
     editorHistory: (path, text) => window.ipcHistory(path, text),
     outlineRecovery: path => window.ipcRecovery?.(path),
     saveOutlineCopy: async (path, text) => { window.copy = { path, text }; return { ok: true } }
@@ -92,17 +96,20 @@ window.unblockRetry = () => outlineDiskChanges.clear(window.path, 'external')
   for (const mode of ['ownership', 'throw', 'hung', 'ownership-unavailable', 'empty-over-nonempty']) {
     const page = await browser.newPage()
     try {
-      await page.exposeFunction('ipcJournal', (path, text, snapshot) => {
-        if (snapshot?.dirty !== false) journal.save({ outlinePath: path, baseDiskHash: editorTextHash(base), appVersion: 'test' }, text)
-        if (snapshot) journal.saveUndo(path, text, snapshot.history)
+      await page.exposeFunction('ipcJournal', async (path, text, snapshot) => {
+        if (snapshot?.dirty !== false) {
+          await journal.save({ outlinePath: path, baseDiskHash: editorTextHash(base), appVersion: 'test' }, text, snapshot?.history)
+        } else {
+          await journal.saveUndo(path, text, snapshot.history)
+        }
         return true
       })
       await page.exposeFunction('ipcHistory', (path, text) => journal.readUndo(path, text))
-      await page.exposeFunction('ipcRecovery', path => {
-        const draft = journal.read(path)
+      await page.exposeFunction('ipcRecovery', async path => {
+        const draft = await journal.read(path)
         return draft && { ...draft, id: 'fixture-recovery', canRestore: true, baseDiskHash: editorTextHash(base) }
       })
-      journal.discard(path)
+      await journal.discard(path)
       page.on('pageerror', error => errors.push(error.message))
       await page.goto(pathToFileURL(join(scratch, 'fixture.html')).href)
       await page.clock.install({ time: new Date('2026-11-28T15:00:00Z') })
@@ -121,6 +128,7 @@ window.unblockRetry = () => outlineDiskChanges.clear(window.path, 'external')
       await page.clock.runFor(2_200)
       assert.equal(await page.evaluate(() => window.attempts), 1, mode)
       if (mode === 'hung') {
+        await page.waitForFunction(expected => window.lastJournal === expected, edited, { timeout: 3000 })
         const entries = await readdir(journalDir)
         const current = entries.find(file => file.endsWith('.md'))
         assert.ok(current, 'the dirty editor writes a journal before the hung outline save settles')
@@ -166,7 +174,7 @@ window.unblockRetry = () => outlineDiskChanges.clear(window.path, 'external')
           window.mount()
         }, {path, base})
         await page.waitForFunction(() => window.recoveryOffer()?.kind === 'recovery')
-        assert.equal(journal.read(path)?.text, edited, 'reopen offers the journalled text')
+        assert.equal((await journal.read(path))?.text, edited, 'reopen offers the journalled text')
         console.log('PASS the journal reaches disk under a hung save and is offered on reopen')
       }
       console.log(`PASS persistent save warning, watchdog and copy actions: ${mode}`)
@@ -244,8 +252,8 @@ window.unblockRetry = () => outlineDiskChanges.clear(window.path, 'external')
   try {
     undoPage.on('pageerror', error => errors.push(error.message))
     const undoPath = join(scratch, 'undo-outline.md')
-    await undoPage.exposeFunction('ipcJournal', (path, text, snapshot) => {
-      if (snapshot) journal.saveUndo(path, text, snapshot.history)
+    await undoPage.exposeFunction('ipcJournal', async (path, text, snapshot) => {
+      if (snapshot) await journal.saveUndo(path, text, snapshot.history)
       return true
     })
     await undoPage.exposeFunction('ipcHistory', (path, text) => journal.readUndo(path, text))
@@ -266,7 +274,8 @@ window.unblockRetry = () => outlineDiskChanges.clear(window.path, 'external')
     await undoPage.clock.runFor(2_500)
     const saved = await undoPage.evaluate(() => window.disk)
     assert.equal(saved, base + '- Undo after reload\n')
-    assert.ok(journal.readUndo(undoPath, saved), 'the journal keeps the saved document’s undo stack')
+    await undoPage.waitForFunction(expected => window.lastJournal === expected, saved, { timeout: 3000 })
+    assert.ok(await journal.readUndo(undoPath, saved), 'the journal keeps the saved document’s undo stack')
     await open(saved)
     assert.equal(await undoPage.evaluate(() => window.undoDepth()), 1, 'the matching stack is installed')
     await undoPage.locator('.cm-content').focus()

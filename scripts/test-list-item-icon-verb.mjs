@@ -77,6 +77,7 @@ const iconOf = (key) => (key ? `lucide:${key.replace(/^lucide:/, '')}` : '')
 // does not draw have the same one.
 // The slides as rendered (the HTML the talk shows).
 const renderedSlides = (text) => renderSlideSections(modelOf(text)).map(String).join('\n')
+const withoutTableIcons = (html) => html.replace(/<span class="table-icon[^"]*" data-table-icon="[^"]+"[^>]*>[\s\S]*?<\/span> ?/g, '')
 const drawnModel = (text) => JSON.stringify(modelOf(text).slides.map(({ sourceMarkdown, sourceLines, scriptSource, scriptSourceLines, scriptSourceMarkdown, ...rest }) => rest))
 // Every icon the model holds beside an item: `has(text)` picks the items. For each, the icon ('' for none).
 function itemIcons(value, has, out = []) {
@@ -282,6 +283,11 @@ function assertModelShowsWrite(beforeText, afterText, text, key, where) {
     const pinned = written.replace('star', 'zap')
     if (expected[0] === 'refused') {
       if (layout === 'contrast') eq(rendered(written), rendered(input), `${where}: the slide is drawn the same with the token`)
+      else if (layout === 'table') {
+        const painted = renderedSlides(written)
+        ok(painted.includes('data-table-icon="star"'), `${where}: the table draws the icon`)
+        eq(withoutTableIcons(painted), renderedSlides(input), `${where}: only the table icon differs`)
+      }
       else eq(drawnModel(written), drawnModel(input), `${where}: the compiler draws the same with the token`)
       eq(refused(input, { heading }, { line: 3 }, 'star'), 'icon-not-drawn-here', `${where}: set`)
       eq(refused(input, { heading }, 1, 'star'), 'icon-not-drawn-here', `${where}: set, by item number`)
@@ -322,6 +328,11 @@ function assertModelShowsWrite(beforeText, afterText, text, key, where) {
     const pinned = written.replace('star', 'zap')
     if (verdict === 'refused') {
       if (layout === 'contrast') eq(rendered(written), rendered(input), `${where}: the slide is drawn the same with the token`)
+      else if (layout === 'table') {
+        const painted = renderedSlides(written)
+        ok(painted.includes('data-table-icon="star"'), `${where}: the table draws the icon`)
+        eq(withoutTableIcons(painted), renderedSlides(input), `${where}: only the table icon differs`)
+      }
       else eq(drawnModel(written), drawnModel(input), `${where}: the compiler draws the same with the token`)
       eq(refused(input, { heading }, { line: 5 }, 'star'), 'icon-not-drawn-here', `${where}: set`)
       eq(refused(pinned, { heading }, { line: 5 }, 'star'), 'icon-not-drawn-here', `${where}: replace`)
@@ -834,7 +845,7 @@ function checkDocument(doc) {
       tally.reasons[result.reason] = (tally.reasons[result.reason] || 0) + 1
       assert.ok(expect === null || expect.mayRefuse, `${where}: refused (${result.reason}) though it addresses the item on line ${expect?.line + 1}`)
       if (expect === null) return
-      // An item under a layout is refused only because the compiler draws the same either way.
+      // A refusal leaves the drawing unchanged outside table-icon spans.
       assert.equal(result.reason, 'icon-not-drawn-here', where)
       tally.notDrawn += 1
       const a = text.split(eol)
@@ -847,7 +858,7 @@ function checkDocument(doc) {
       // A contrast block holds every row's icon by pair, drawn or not (a variant, the panel heads, an
       // empty right side draw none): there the model differs, so the rendered slides are compared.
       if (drawnModel(other) !== before) {
-        assert.equal(renderedSlides(other), renderedSlides(text), `${where}: refused as not drawn, but the compiler draws line ${expect.line + 1} differently with the token ${already ? 'taken out' : 'changed'}`)
+        assert.equal(withoutTableIcons(renderedSlides(other)), withoutTableIcons(renderedSlides(text)), `${where}: the list icon refusal leaves all other markup unchanged`)
       }
       tally.notDrawnChecked += 1
       return

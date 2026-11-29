@@ -20,6 +20,7 @@ import v8 from 'node:v8'
 import { createHash } from 'node:crypto'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { loadBuiltPreviewMarker } from './built-preview-marker.mjs'
 
 app.dock?.hide()
 const repo = process.env.TW_COMPILE_HEAP_REPO
@@ -67,7 +68,7 @@ async function main() {
   pass('the main process answered the next small compile')
 
   // 1b. A very large reply comes back whole: length, content digest and preview key all match.
-  const { markSlidePreviewHtml } = await load('src/shared/slide-preview.ts')
+  const markSlidePreviewHtml = loadBuiltPreviewMarker(childPath)
   const BIG = 175_000_000
   const big = await compile({ ...job(0), options: { ...job(0).options, bigReplyChars: BIG } })
   check(typeof big.model.fullHtml === 'string' && big.model.fullHtml.length === BIG, `the large reply arrived whole (${big.model.fullHtml?.length} characters)`)

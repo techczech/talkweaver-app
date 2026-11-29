@@ -1,3 +1,4 @@
+import { finishOpenTable, openTableCell } from '../extensions/objectBlocks/field'
 import type { SlideObjectPaint } from '../../../../compiler/scripts/lib/slide-paint.mjs'
 import { slideFiles } from '../../../shared/slide-handling/query'
 declare const __TW_SECURITY_TEST__: boolean
@@ -11,6 +12,7 @@ import { cardMediaFacet } from '../extensions/objectBlocks/cardWidgets'
 import { insertSpeakerNotes, objectDeletionNotices, objectStatusRequests } from '../extensions/objectBlocks/commands'
 import { objectStatusSource, setObjectStatuses, type CardFileStatus } from '../extensions/objectBlocks/status'
 import { cardActionHost } from '../extensions/objectBlocks/cardActions'
+import { revealObjectSearchSource } from '../extensions/objectBlocks/effects'
 import { HTML_PAGE_INSERT_TEXT } from '../lib/insertHtmlPage'
 import { imagePlacementForLine, type PlacementRow } from '../../../shared/image-placement.ts'
 import {
@@ -54,11 +56,11 @@ import {
   type VideoSourceDuration,
   type ConsumeInsertFence
 } from '../extensions/objectBlocks/field'
-import { Decoration, EditorView, type DecorationSet, keymap, highlightActiveLine, showPanel, showTooltip } from '@codemirror/view'
+import { Decoration, EditorView, WidgetType, type DecorationSet, keymap, highlightActiveLine, showPanel, showTooltip } from '@codemirror/view'
 import { ChangeSet, EditorState, EditorSelection, Prec, Compartment, Annotation, StateEffect, StateField, Transaction, type Extension } from '@codemirror/state'
 import { history, historyField, isolateHistory, redoDepth, undoDepth } from '@codemirror/commands'
 import { editorBaseKeymap } from '../extensions/editorBaseKeymap'
-import { search, highlightSelectionMatches, openSearchPanel, gotoLine } from '@codemirror/search'
+import { highlightSelectionMatches, gotoLine } from '@codemirror/search'
 import { commandRan } from '../commands/command-ran'
 import { viewModeExtension, type PlainViewOptions } from '../extensions/plainView'
 import { plainTypeExtension } from '../extensions/plainView/theme'
@@ -201,7 +203,9 @@ interface Props {
   vaultRoot?: string | null
   /** Jump target. takeFocus=true moves keyboard focus into the editor (sidebar/⌘E jumps);
    *  false only aims the viewport/caret (strip card clicks keep their own keyboard nav). */
-  focusLine?: { line: number; takeFocus: boolean; editTitle?: boolean; selectPlaceholder?: boolean } | null
+  searchHit?: import('../lib/inTalkSearch').TalkSearchHit | null
+  talkSearchVisible?: boolean
+  focusLine?: { line: number; takeFocus: boolean; editTitle?: boolean; selectPlaceholder?: boolean; match?: { from: number; to: number } } | null
   // Slide Focus (ADR-0032, Task 8): when set, the editor shows/edits ONLY this slide's line range
   // (absolute doc offsets [from, to)); every other line is hidden and edit-guarded — a scoped view
   // onto the SAME outline doc, never a copy. null / undefined = normal full-outline editing (today's
@@ -247,6 +251,7 @@ interface Props {
   registerInsert?: (fn: (text: string) => void) => void
   /** Registered object insertion door shared by the slide menu, command palette and `{` picker. */
   registerInsertObject?: (fn: ObjectInsertHandler) => void
+  onTableIcon?: () => void
   /** Diagram remains a layout family until its object renderer arrives. */
   onOpenObjectLayoutFamily?: (kind: 'chart' | 'diagram') => void
   /** Triple-backtick object door, anchored at the live editor coordinates. */
@@ -269,6 +274,8 @@ interface Props {
     bulletedList: () => void
     numberedList: () => void
     normalizeTriggers: () => void
+    tableCell: (focused?: boolean) => ReturnType<typeof openTableCell>
+    finishTable: () => boolean
     setQuoteForm: (form: QuoteFormChoice, compiledLayoutAt?: (headingLine: number) => string | undefined) => void
     deleteSlide: () => void
     // Flush any pending debounced autosave to disk NOW and resolve once written. Slide Focus's
@@ -444,6 +451,28 @@ const pictureProgressField = StateField.define<PictureProgress | undefined>({
   })
 })
 
+const setTalkSearchMark = StateEffect.define<DecorationSet>()
+const talkSearchMark = StateField.define<DecorationSet>({
+  create: () => Decoration.none,
+  update(mark, transaction) {
+    for (const effect of transaction.effects) if (effect.is(setTalkSearchMark)) return effect.value
+    return transaction.docChanged ? Decoration.none : mark
+  },
+  provide: field => EditorView.decorations.from(field)
+})
+class SearchCarrier extends WidgetType {
+  constructor(readonly label: string, readonly match: string) { super() }
+  eq(other: SearchCarrier): boolean { return this.label === other.label && this.match === other.match }
+  toDOM(view: EditorView): HTMLElement {
+    const badge = view.dom.ownerDocument.createElement('span')
+    badge.className = 'talk-search-carrier'
+    const mark = view.dom.ownerDocument.createElement('mark')
+    mark.textContent = this.match
+    badge.append(this.label, ' ', mark)
+    return badge
+  }
+}
+
 const setPictureDropMarks = StateEffect.define<DecorationSet>()
 const pictureDropMarks = StateField.define<DecorationSet>({
   create: () => Decoration.none,
@@ -483,6 +512,8 @@ export default function Editor({
   onDirty,
   onSaveStalled,
   vaultRoot,
+  searchHit,
+  talkSearchVisible,
   focusLine,
   focusRange,
   slideTextPanel = false,
@@ -507,6 +538,7 @@ export default function Editor({
   registerInsert,
   registerInsertObject,
   onOpenObjectLayoutFamily,
+  onTableIcon,
   onInsertObjectMenu,
   registerEditorCommands,
   registerIconContext,
@@ -609,6 +641,8 @@ export default function Editor({
     ) => void
   ) | null>(null)
   const insertObjectRef = useRef<ObjectInsertHandler | null>(null)
+  const onTableIconRef = useRef(onTableIcon)
+  useEffect(() => { onTableIconRef.current = onTableIcon }, [onTableIcon])
   const onOpenObjectLayoutFamilyRef = useRef(onOpenObjectLayoutFamily)
   useEffect(() => { onOpenObjectLayoutFamilyRef.current = onOpenObjectLayoutFamily }, [onOpenObjectLayoutFamily])
   const onInsertObjectMenuRef = useRef(onInsertObjectMenu)
@@ -1104,6 +1138,7 @@ export default function Editor({
           }),
           markdownHeadingStyles,
           pictureDropMarks,
+          talkSearchMark,
           pictureProgressField,
           historyCompartment.of(history({ minDepth: 200 })),
           // A web link pasted or typed into a quote slide's source line makes the slide a web page in the same undo step (spec 3.1).
@@ -1169,6 +1204,7 @@ export default function Editor({
           // RIVER object blocks: slide-white rendered widgets in the warm-paper outline flow.
           objectBlocksExtension({
             mountSource: mountMarkdownSourceEditor,
+            onTableIcon: () => onTableIconRef.current?.(),
             objectPaintAt: (line) => objectPaintAtRef.current?.(line),
             onInsertMenu: (coords, consumeFence) => onInsertObjectMenuRef.current?.(coords, consumeFence),
             cheatSheet: {
@@ -1249,11 +1285,7 @@ export default function Editor({
               currentTalkRef.current.replace(/\/[^/]*$/, '') || null
             )
           }),
-          // Plain-text find (⌘F opens the search panel) + match highlighting.
-          search({ top: true }),
           highlightSelectionMatches(),
-          // ⌘F opens CodeMirror's find panel (Find in outline, app.find); the Guide counts it when it opened.
-          keymap.of([{ key: 'Mod-f', run: (view) => { const opened = openSearchPanel(view); if (opened) commandRan('app.find'); return opened }, scope: 'editor search-panel' }]),
           // One list (extensions/editorBaseKeymap.ts): the Plain view's guard is built from the same one.
           keymap.of(editorBaseKeymap.filter(binding => binding.run !== gotoLine)),
           markdownEditingKeymap('outline'),
@@ -1776,6 +1808,8 @@ export default function Editor({
       bulletedList: () => { const v = viewRef.current; if (v) runActionBarEditing(v, 'bulleted-list') },
       numberedList: () => { const v = viewRef.current; if (v) runActionBarEditing(v, 'numbered-list') },
       normalizeTriggers: () => { const v = viewRef.current; if (v) normalizeTriggersCommand(v) },
+      tableCell: (focused) => viewRef.current ? openTableCell(viewRef.current, focused) : null,
+      finishTable: () => !viewRef.current || finishOpenTable(viewRef.current),
       setQuoteForm: (form, compiledLayoutAt) => { const v = viewRef.current; if (v) { setQuoteFormAtCursor(v, form, compiledLayoutAt); v.focus() } },
       deleteSlide: () => { const v = viewRef.current; if (v) { deleteSlideAtCursor(v); v.focus() } },
       // Cancel the pending debounce and write the CURRENT doc immediately, so a caller that reads the
@@ -2276,6 +2310,39 @@ export default function Editor({
     viewRef.current?.dispatch({ effects: setPictureProgress.of(pictureProgress) })
   }, [pictureProgress])
 
+  useEffect(() => {
+    const view = viewRef.current
+    if (!view) return
+    let marks: DecorationSet = Decoration.none
+    if (searchHit && searchHit.anchor.to <= view.state.doc.length) {
+      const { from, to } = searchHit.anchor
+      const { match } = searchHit.context
+      if (from < to && view.state.doc.sliceString(from, to) === match) {
+        marks = Decoration.set([Decoration.mark({ class: 'talk-search-source-mark' }).range(from, to)])
+      } else {
+        const end = view.state.doc.lineAt(from).to
+        const label = searchHit.kind === 'picture-ocr' ? 'Text in this picture' : 'Match'
+        marks = Decoration.set([Decoration.widget({ widget: new SearchCarrier(label, match), side: 1 }).range(end)])
+      }
+    }
+    view.dispatch({ effects: [
+      setTalkSearchMark.of(marks),
+      revealObjectSearchSource.of(viewMode === 'markdown' && marks.size ? searchHit?.anchor ?? null : null)
+    ] })
+  }, [searchHit, viewMode])
+
+  const wasTalkSearchVisible = useRef(talkSearchVisible)
+  useEffect(() => {
+    const wasVisible = wasTalkSearchVisible.current
+    wasTalkSearchVisible.current = talkSearchVisible
+    const view = viewRef.current
+    if (!wasVisible || talkSearchVisible || !view || !focusLine?.match) return
+    const selection = view.state.selection.main
+    if (selection.from === focusLine.match.from && selection.to === focusLine.match.to) {
+      view.dispatch({ selection: EditorSelection.cursor(selection.head) })
+    }
+  }, [talkSearchVisible, focusLine])
+
   // Scroll to + place the cursor at focusLine (1-based) whenever it changes.
   useEffect(() => {
     if (focusLine == null) return
@@ -2286,16 +2353,19 @@ export default function Editor({
     const prefix = focusLine.editTitle ? line.text.match(/^#{1,6}[ 	]+/)?.[0].length ?? 0 : 0
     // An untitled divider reserves its second space to separate the name from its ID while typing.
     const reservedSpace = focusLine.editTitle && /^#{2,6} {2}\{id=[\w-]+\}$/.test(line.text) ? 1 : 0
-    const anchor = line.from + prefix - reservedSpace
-    const head = focusLine.selectPlaceholder && line.text[prefix] === '—' ? anchor + 1 : anchor
+    const anchor = focusLine.match?.from ?? line.from + prefix - reservedSpace
+    const head = focusLine.match?.to ?? (focusLine.selectPlaceholder && line.text[prefix] === '—' ? anchor + 1 : anchor)
+    if (Math.max(anchor, head) > view.state.doc.length) return
     const reveal = viewMode === 'markdown' ? revealFoldedLine(view.state, line.from) : []
+    // Grid and Strip still position the caret. A reveal queued while the shared editor is detached
+    // runs on reattachment, where CodeMirror can scroll the whole Slide view to the text panel.
+    const revealCaret = view.dom.isConnected && !slideTextPanel && !(focusRange && startWithBullet)
     view.dispatch({
       selection: { anchor, head },
       // 'start' parks the target line at the TOP of the editor viewport — matching the slide
       // strip/preview, which already scrolls the selected card to the top. 'center' left the
       // jumped-to slide mid-screen, which read as inconsistent with the previews.
-      effects: slideTextPanel || (focusRange && startWithBullet) ? reveal
-        : [...reveal, EditorView.scrollIntoView(line.from, { y: 'start' })]
+      effects: revealCaret ? [...reveal, EditorView.scrollIntoView(line.from, { y: 'start' })] : reveal
     })
     if (focusLine.takeFocus) {
       if (slideTextPanel) view.contentDOM.focus({ preventScroll: true })

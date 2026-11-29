@@ -1,3 +1,4 @@
+import { splitTableRow, tableColumnAlignment } from "./table-markup.mjs";
 // The Markdown lexer itself, with ONE thing passed in: the function that turns an authored icon
 // name into a renderable icon key. The compiler binds its own (05-icons.mjs
 // normalizeIconOverrideKey, which reads the vendored icon sets from disk) in
@@ -222,6 +223,7 @@ export function lexMarkdownBlocksWith(lines, normalizeIconKey) {
       return { text: text.slice(0, token.index).trim(), icon: token.icon };
     };
     const stripDeep = (nodes) => { for (const n of nodes) { n.text = takeItemIcon(n.text, n, false).text; if (n.children) stripDeep(n.children); } };
+    const rawTableColumns = roots.map(node => [node.text, ...node.children.map(child => child.text)]);
     const iconOverrides = roots.map((n) => {
       const r = takeItemIcon(n.text, n, true);
       n.text = r.text;
@@ -233,6 +235,7 @@ export function lexMarkdownBlocksWith(lines, normalizeIconKey) {
     const hasOverride = iconOverrides.some(Boolean);
     const list = { type: "list", ordered, items, children, ...(hasOverride ? { iconOverrides } : {}) };
     if (iconTokens.length) hidden(list, "iconTokens", iconTokens.sort((a, b) => a.line - b.line));
+    hidden(list, "rawTableColumns", rawTableColumns);
     hidden(list, "itemRows", roots.map((n) => {
       const row = sourceOf.get(n);
       return { line: row.line, indentLength: row.indentLength, markLength: row.markLength };
@@ -419,14 +422,15 @@ export function lexMarkdownBlocksWith(lines, normalizeIconKey) {
       continue;
     }
     if (t.startsWith("|") && lines[i + 1] && /^\|[\s:|-]+\|?$/.test(lines[i + 1].trim())) {
-      const header = t.split("|").slice(1, -1).map((c) => c.trim());
+      const header = splitTableRow(t);
+      const alignments = splitTableRow(lines[i + 1]).map(value => tableColumnAlignment(value));
       i += 2;
       const rows = [];
       while (i < lines.length && lines[i].trim().startsWith("|")) {
-        rows.push(lines[i].trim().split("|").slice(1, -1).map((c) => c.trim()));
+        rows.push(splitTableRow(lines[i]));
         i += 1;
       }
-      blocks.push({ type: "table", header, rows });
+      blocks.push({ type: "table", header, rows, alignments });
       continue;
     }
     if (isListRowStart(t)) {

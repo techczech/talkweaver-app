@@ -37,7 +37,8 @@ export type SlideMergeFailure =
   | { ok: false; reason: 'ownership' | 'no-conflict' | 'stale-plan' | 'stale-disk' | 'window-changed' | 'recovery-failed' | 'save-failed' | 'save-timeout'; error: string }
 
 export type SlideMergeReviewReply = ({ ok: true } & SlideMergeReview) | SlideMergeFailure
-export type SlideMergeApplyReply = { ok: true; summary: SlideMergeSummary; savedAt: number } | SlideMergeFailure
+export type SlideMergeApplyResult = { ok: true; summary: SlideMergeSummary; savedAt: number } | SlideMergeFailure
+export type SlideMergeApplyReply = SlideMergeApplyResult | { ok: false; reason: 'still-writing' }
 
 /** Preview the result as choices change. Missing details/order choices also prevent Apply. */
 export function summarizeSlideMerge(review: SlideMergeReview, choices: SlideMergeChoices): SlideMergeSummary {

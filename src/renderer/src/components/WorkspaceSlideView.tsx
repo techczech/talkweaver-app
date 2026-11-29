@@ -1,4 +1,4 @@
-import { useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Bookmark, Check, ChevronDown, ChevronLeft, ChevronRight, ClipboardPaste, Plus, StickyNote, Undo2 } from 'lucide-react'
 import type { ProjectionRow } from '../../../preload/index'
 import type { NotesEntry } from '../../../shared/objects/object-verbs'
@@ -6,10 +6,14 @@ import FixedDeckPreview from './FixedDeckPreview'
 import { useLiveSlidePreview } from './useLiveSlidePreview'
 import { authoringVideoPreview } from '../../../shared/video-marker-edits'
 import { markerPreviewUrl, useMarkerPreviewRead, type useMarkerPreview } from './useMarkerPreview'
+import { SEARCH_LOCATION, type TalkSearchHit } from '../lib/inTalkSearch'
+import { SearchMatchText } from './TalkSearchPanel'
+import type { SlideSearchPreviewMatch } from '../../../shared/authoring-search-runtime'
 import type { PanelTry } from './RightPanelPictures'
 
 interface Props {
   path: string
+  searchHit?: TalkSearchHit
   outline: string
   markerPreview?: Pick<ReturnType<typeof useMarkerPreview>, 'frame' | 'available'>
   trying?: PanelTry | null
@@ -43,7 +47,7 @@ interface Props {
 
 // WN1 / NT1 use Slide Focus's stage and the same scoped editor, with the editor under the stage.
 export default function WorkspaceSlideView({
-  path, outline, markerPreview, trying, applied, layoutGallerySlot, onUndoDesign, onOpenReveal, row, index, count, pathwayNavigation, navigationShortcuts, place, notes, notesKey, notesOpen, onToggleNotes, onNotesChange,
+  path, outline, searchHit, markerPreview, trying, applied, layoutGallerySlot, onUndoDesign, onOpenReveal, row, index, count, pathwayNavigation, navigationShortcuts, place, notes, notesKey, notesOpen, onToggleNotes, onNotesChange,
   attachEditor, onTalkDetails, editable, emptySlide, sourceRecovery, slideKind, section, subslides, addSubslide, subslide, headingLine
 }: Props) {
   const preview = useMemo(() => authoringVideoPreview(trying?.text ?? outline, headingLine ?? null), [trying?.text, outline, headingLine])
@@ -53,24 +57,24 @@ export default function WorkspaceSlideView({
   const frame = useRef<HTMLIFrameElement>(null)
   const previewFrame = markerPreview?.frame ?? frame
   const readPlayback = useMarkerPreviewRead(previewFrame)
-  const open = notesOpen
+  const slideId = row?.slide_id
+  const paintSearchHit = useCallback(() => {
+    const match: SlideSearchPreviewMatch | null = searchHit && slideId ? {
+      slideId, kind: searchHit.kind, ...searchHit.context, picture: searchHit.picture, row: searchHit.row
+    } : null
+    previewFrame.current?.contentWindow?.postMessage({ type: 'tw-preview-search-match', match }, '*')
+  }, [previewFrame, searchHit, slideId])
+  const frameLoaded = useCallback(() => {
+    if (markerPreview) readPlayback()
+    paintSearchHit()
+  }, [markerPreview, readPlayback, paintSearchHit])
+  useLayoutEffect(paintSearchHit, [paintSearchHit])
+  const open = notesOpen || searchHit?.kind === 'notes'
   const showEmptySlide = editable && emptySlide
   const slideView = useRef<HTMLDivElement>(null)
   useLayoutEffect(() => {
-    const view = slideView.current
-    if (!view) return
-    view.scrollTop = 0
-    // The Slide text editor's caret reveal can scroll this view after entry. Hold the slide in view
-    // until the person scrolls or presses a key themselves.
-    let frame = 0
-    const hold = () => { if (view.scrollTop !== 0) view.scrollTop = 0 }
-    const watch = () => { hold(); frame = requestAnimationFrame(watch) }
-    const release = () => { cancelAnimationFrame(frame); view.removeEventListener('scroll', hold) }
-    view.addEventListener('scroll', hold)
-    frame = requestAnimationFrame(watch)
-    const stop = window.setTimeout(release, 4000)
-    for (const type of ['wheel', 'touchstart', 'pointerdown', 'keydown'] as const) view.addEventListener(type, release, { once: true })
-    return () => { window.clearTimeout(stop); release() }
+    if (slideView.current) slideView.current.scrollTop = 0
+
   }, [path, layoutGallerySlot, row?.slide_id])
   useLayoutEffect(() => {
     if (editable) slideView.current?.querySelector<HTMLElement>('.workspace-slide-text .cm-content')?.focus({ preventScroll: true })
@@ -87,11 +91,11 @@ export default function WorkspaceSlideView({
           </div>}
         </div>
         {pathwayNavigation?.empty ? <p className="workspace-slide-message">No slides in this pathway.</p> : <>
-        <div className="workspace-slide-stage" tabIndex={-1} aria-busy={compiling} data-empty-slide={showEmptySlide || undefined} data-panel-trying={!!trying || undefined}>
+        <div className="workspace-slide-stage" tabIndex={-1} aria-busy={compiling} data-search-match={searchHit?.kind} data-empty-slide={showEmptySlide || undefined} data-panel-trying={!!trying || undefined}>
           {!sourceRecovery && (subslide?.thumb ? <img className="tw-subslide-stage-image" src={subslide.thumb} alt="" />
               : previewUrl ? <FixedDeckPreview keepFrame title="Slide preview" src={markerPreview ? markerPreviewUrl(previewUrl) : previewUrl}
-                  trying={trying} applying={applied} compiling={compiling}
-                  iframeRef={previewFrame} onFrameLoad={markerPreview ? readPlayback : undefined}
+                  trying={trying} applying={applied} compiling={compiling} prioritisePreview
+                  iframeRef={previewFrame} onFrameLoad={frameLoaded}
                   onOpenReveal={onOpenReveal} readOnly={!markerPreview?.available} /> : null)}
           {(sourceRecovery || (previewErr && !subslide?.thumb)) && <div
             className={previewUrl && !sourceRecovery ? 'tw-right-bar tw-try-chip' : 'workspace-slide-message'}
@@ -106,6 +110,9 @@ export default function WorkspaceSlideView({
             Trying: {trying.label}. {trying.whatChanges && 'Changes the structure. '}Not applied.{layoutGallerySlot && ' Click it to keep'}
           </div>}
         </div>
+        {searchHit && <div className="talk-search-location" role="status">
+          {SEARCH_LOCATION[searchHit.kind]}{searchHit.row != null ? ` · row ${searchHit.row}` : ''} · <SearchMatchText hit={searchHit} />
+        </div>}
         {applied && <div className="tw-right-bar" role="status"><Check size={15} />Applied: {applied}
             <button type="button" className="toolbar-btn" onClick={onUndoDesign}><Undo2 size={14} />Undo</button>
           </div>}

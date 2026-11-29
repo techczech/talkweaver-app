@@ -103,10 +103,12 @@ const bike = asDom(iconSvg('lucide:bike'))
   eq(paras[0].querySelector('.para-icon-text').textContent.replace(/ /g, ' '), 'A safe lane for the whole trip is the request riders make most often, ahead of price and dock position.', 'first paragraph: its text, token gone')
   eq(paras[1].querySelector('.para-icon-text').textContent.replace(/ /g, ' '), 'The set {a, b} is written as it is.', 'braces in the text stay')
   ok(!slide('s-lane').querySelector('.title-with-icon'), 'a title with no icon has none')
-  // What is not a top-level paragraph is unchanged.
+  // The paragraph icon renderer remains confined to top-level paragraphs.
   const plain = slide('s-plain')
   ok(plain.querySelector('blockquote').textContent.includes('{icon=lucide:bike}'), 'quotation: as written')
-  ok(plain.querySelector('table').textContent.includes('{icon=lucide:bike}'), 'table cell: as written')
+  const cell = plain.querySelector('table [data-table-icon="lucide:bike"]')
+  eq(cell?.innerHTML, bike, 'the table renderer paints its own cell icon')
+  ok(!cell.parentElement.textContent.includes('{icon=lucide:bike}'), 'the table icon token does not print')
   ok(!plain.querySelector('[data-para-icon], .title-with-icon'), 'no icon column and no title icon on that slide')
   // Unknown names: the list item's behaviour, and no warning (a list item raises none).
   const unknown = slide('s-unknown')
@@ -135,14 +137,13 @@ const bike = asDom(iconSvg('lucide:bike'))
   // Nothing a person reads shows a raw token: every slide, and the handout page built from them.
   const visible = (root) => [...root.querySelectorAll('section.slide')].map((s) => s.textContent).join('\n')
   const tokens = (text) => (text.match(/\{(?:icon|title-icon)=[^}]*\}/g) ?? [])
-  // The quotation, the list item's neighbour and the table cell above are written with a token on purpose.
-  eq(tokens(visible(dom.window.document)).sort(), ['{icon=lucide:bike}', '{icon=lucide:bike}'], 'slides: only the quotation and the table cell show a token')
+  eq(tokens(visible(dom.window.document)), ['{icon=lucide:bike}'], 'slides: only the quotation shows a token')
   const handout = buildShareHtml({ title: model.title, slides: extractSlides(model.fullHtml), styles: extractStyles(model.fullHtml), includeNotes: false, slug: 'icons-on-titles' })
   const hd = new JSDOM(handout).window.document
   ok(hd.querySelector('.title-with-icon[data-title-icon="above"] .title-icon svg'), 'handout: the title icon is there')
   eq(hd.querySelectorAll('p.content-p[data-para-icon] > .para-icon svg').length >= 3, true, 'handout: the paragraph icons are there')
   ok(/\.title-with-icon/.test(handout) && /data-para-icon/.test(handout), 'handout: carries the icon styles')
-  eq(tokens(visible(hd)).length, 2, 'handout slides: no other raw token')
+  eq(tokens(visible(hd)), ['{icon=lucide:bike}'], 'handout slides: only the quotation shows a token')
   // The phone text view of the handout is rendered from the outline: no token there either.
   const script = handout.match(/var SLIDE_SCRIPT = (\[[\s\S]*?\]);\n/)
   ok(script, 'handout: the phone text view payload is there')

@@ -4,31 +4,34 @@ import { app, BrowserWindow, session } from 'electron'
 import { hardenLivePageSession, livePageWebPreferences, type LivePageSession } from './live-page-host'
 import { authoringRendererAllowed, helperWindowsAllowed, markHiddenRenderer } from './window-kinds'
 import type { NativeImage } from 'electron'
-import { join } from 'path'
+import { basename, join } from 'path'
 import { constants, existsSync, mkdirSync, writeFileSync } from 'fs'
 import { open, rename, unlink, writeFile } from 'fs/promises'
-import { randomBytes, webcrypto } from 'crypto'
+import { createHash, randomBytes } from 'crypto'
+import { htmlChunks, htmlResponse } from './html-response'
 import { createThumbnailQueue } from './thumbnail-queue'
 import { cleanThumbnailFocus, createCapturePlan } from './thumbnail-plan'
-import { markSlidePreviewHtml } from '../shared/slide-preview'
+import { markSlidePreviewHtml, type EncodedEditorDeck } from '../shared/slide-preview'
 import { regularVariantFile, usablePreviewVariant, type PreviewVariant } from './preview-variant'
 import { pruneThumbnailArtwork, pruneThumbnailRevisions, thumbnailArtworkNamespace } from './thumbnail-artwork-prune'
 
 import { measureLayoutPreview } from '../shared/layout-preview-measurement'
 import type { LayoutPreviewCheck, LayoutPreviewEvidence } from '../shared/list-layout-suggestions'
 
-export interface RenderThumbnailsOptions {
+export type ThumbnailDocument = { fullHtml: string; editorDeck?: never } | { fullHtml?: never; editorDeck: EncodedEditorDeck }
+
+export type RenderThumbnailsOptions = {
   inspect?: { check: LayoutPreviewCheck; accepts: (evidence: LayoutPreviewEvidence) => boolean }
   /** A caller-owned staging folder must still have its original identity before each write. */
   beforeWrite?: () => void
-  /** Full compiled single-file presentation HTML (the presenter-popup runtime). */
-  fullHtml: string
   /** Video packages use the presentation step when capturing their stills. */
   authoring?: boolean
   /** A single design tile can request the resolved step count with its picture. */
   onRevealSteps?: (count: number) => void
   /** Legacy conservative preview hint. Kept for callers; live-widget identity hashes preserved HTML. */
   deckKey?: string
+  /** SHA-256 of fullHtml when the worker has already marked it for authoring and checked for remote frames. */
+  markedAuthoringKey?: string
   /** The deck already marked, hashed and written to a file where it was compiled (preview-variant.ts),
    *  made from THIS fullHtml. Given (and its file still there), the main process neither looks for
    *  remote pages (the variant exists only for a deck without any) nor marks, encodes, hashes or writes
@@ -41,8 +44,11 @@ export interface RenderThumbnailsOptions {
   background?: boolean
   /** Prune this talk after a complete current deck, or retain recent layout trial cards. */
   prune?: 'deck' | 'layout'
-  /** Illustrative Talk Design cards return compact PNG data URLs. */
+  reuseMatchingArtwork?: boolean
+  /** Return data URLs for layout trials without touching the thumbnail directory. */
   memoryOnly?: boolean
+  /** Talk Design samples can use the fast path for a static illustration. */
+  illustration?: boolean
   /** The live editor strip can give a waiting layout variant a turn, then resume from cached pictures. */
   yieldToVariants?: boolean
   /** Asked between every two slides and before a picture is written; true stops the run at once (the
@@ -50,7 +56,7 @@ export interface RenderThumbnailsOptions {
   shouldYield?: () => boolean
   /** Ordered slides — one per ProjectionRow, in presentation order. key is the cache key;
    *  layout (when a multi-part one) drives per-part sub-thumbnail capture. */
-  slides: Array<{ key: string; cacheKey?: string; layout?: string; index?: number }>
+  slides: Array<{ key: string; cacheKey?: string; artworkHash?: string; layout?: string; index?: number }>
   /** Absolute directory to write PNGs into. Created if missing. */
   cacheDir: string
   /** Cached pictures first, then one completed slide (and its parts); never incomplete captures. */
@@ -58,7 +64,7 @@ export interface RenderThumbnailsOptions {
   /** A pause between two slides, in ms (the prewarm's pace, so the Mac stays responsive). Default: one
    *  turn of the event loop, as before. */
   paceMs?: number
-}
+} & ThumbnailDocument
 
 // ADR-0022: per-part sub-thumbnails are captured ONLY for a CAROUSEL — a slide whose rendered
 // content carries `.card-gallery[data-exclusive]` (stepped full-bleed sub-slides from #### cards or
@@ -67,6 +73,10 @@ export interface RenderThumbnailsOptions {
 // multi-part layouts (columns, contrast, image-grid, cards-grid, gallery) now get exactly ONE
 // thumbnail. The carousel marker on the active slide is the only trigger.
 const CAROUSEL_SELECTOR = '.card-gallery[data-exclusive]'
+const DECK_WIDTH = 1280
+const DECK_HEIGHT = 720
+const EXAMPLE_WIDTH = 480
+const EXAMPLE_HEIGHT = 270
 
 // Persistent hidden render window. Every edit pause used to spawn a fresh BrowserWindow (and
 // tear it down) just to re-capture the one slide that changed — window creation plus a cold
@@ -76,7 +86,8 @@ const CAROUSEL_SELECTOR = '.card-gallery[data-exclusive]'
 let renderWin: BrowserWindow | null = null
 let renderWinHtmlKey: string | null = null
 let loadedIllustrationHead: string | null = null
-let renderDocument: { url: string; bytes: Uint8Array<ArrayBuffer> } | null = null
+let illustrationPixels = false
+let renderDocument: { url: string; html: string | EncodedEditorDeck } | null = null
 let renderWinIdleTimer: NodeJS.Timeout | null = null
 // True while a render is using the window (the queue runs one at a time).
 let rendering = false
@@ -91,6 +102,7 @@ function destroyRenderWin(): void {
   renderWin = null
   renderWinHtmlKey = null
   loadedIllustrationHead = null
+  illustrationPixels = false
 }
 
 // Responsiveness (0.38.2): everything below that touches a whole deck or a whole picture is kept off
@@ -120,13 +132,14 @@ async function rendererWork<T>(work: Promise<T>, signal: AbortSignal): Promise<T
   finally { signal.removeEventListener('abort', abort); window?.removeListener('closed', abort) }
 }
 
-/** The deck's identity (sha256 of the marked HTML) and its bytes for the capture session. The
- *  hash runs on the thread pool (WebCrypto); only the string-to-bytes copy runs here. */
-async function deckBytesAndKey(fullHtml: string): Promise<{ bytes: Buffer<ArrayBuffer>; key: string }> {
-  const bytes = Buffer.from(fullHtml, 'utf8')
-  await nextTurn()
-  const digest = await webcrypto.subtle.digest('SHA-256', bytes)
-  return { bytes, key: Buffer.from(digest).toString('hex') }
+async function deckKey(html: string): Promise<string> {
+  const hash = createHash('sha256')
+  let chunks = 0
+  for (const chunk of htmlChunks(html)) {
+    hash.update(chunk)
+    if (++chunks % 8 === 0) await nextTurn()
+  }
+  return hash.digest('hex')
 }
 
 type Sharp = typeof import('sharp').default // sharp 0.35 types the module's named exports; the callable is `default`
@@ -206,13 +219,23 @@ function illustrationIn(html: string): { head: string; slide: string } | null {
   return { head: html.slice(0, at), slide: html.slice(at + stage.length, end + '</section>'.length) }
 }
 
-async function ensureDeckLoaded(deck: string | PreviewVariant, signal: AbortSignal, authoring: boolean,
-  shouldYield?: () => boolean, memoryOnly?: boolean): Promise<BrowserWindow> {
+// Zoom keeps the stylesheet's CSS viewport at 1280×720 while the hidden window
+// only paints the pixels needed for an example card.
+function sizeIllustrationWindow(win: BrowserWindow, compact: boolean): void {
+  if (illustrationPixels !== compact) {
+    win.setContentSize(compact ? EXAMPLE_WIDTH : DECK_WIDTH, compact ? EXAMPLE_HEIGHT : DECK_HEIGHT)
+  }
+  win.webContents.setZoomFactor(compact ? EXAMPLE_WIDTH / DECK_WIDTH : 1)
+  illustrationPixels = compact
+}
+
+async function ensureDeckLoaded(deck: string | PreviewVariant | EncodedEditorDeck, signal: AbortSignal, authoring: boolean,
+  shouldYield?: () => boolean, illustration?: boolean, markedAuthoringKey?: string): Promise<BrowserWindow> {
   const checkCancelled = (): void => {
     if (signal.aborted || !helperWindowsAllowed() || shouldYield?.()) throw new Error('Thumbnail render cancelled')
   }
   checkCancelled()
-  const example = memoryOnly && typeof deck === 'string' ? illustrationIn(deck) : null
+  const example = illustration && typeof deck === 'string' ? illustrationIn(deck) : null
   if (example && loadedIllustrationHead === example.head && renderWin && !renderWin.isDestroyed()) {
     const win = renderWin
     const swapped = await rendererWork(win.webContents.executeJavaScript(`(() => {
@@ -222,24 +245,18 @@ async function ensureDeckLoaded(deck: string | PreviewVariant, signal: AbortSign
       return true;
     })()`), signal)
     checkCancelled()
-    if (swapped) {
+    if (swapped && illustrationPixels) {
       renderWinHtmlKey = null
       return win
     }
   }
-  let bytes: Uint8Array<ArrayBuffer> | null = null
-  let key: string
-  if (typeof deck === 'string') {
-    // knownKey strips widget documents and cannot identify the live local-page render.
-    const marked = markSlidePreviewHtml(deck, { localPages: true, authoring })
-    await nextTurn()
-    ;({ bytes, key } = await deckBytesAndKey(marked))
-  } else {
-    // The same document, marked, hashed and written off this thread: same bytes, same key, its own file.
-    key = deck.key
-  }
+  // A conservative deckKey alone says nothing about the local widget documents in this HTML.
+  const html = typeof deck === 'string'
+    ? markedAuthoringKey ? deck : markSlidePreviewHtml(deck, { localPages: true, authoring })
+    : 'gzip' in deck ? deck : null
+  const key = typeof deck === 'string' ? markedAuthoringKey ?? await deckKey(html as string) : deck.key
   checkCancelled() // hashing/marking above yielded: Quit may have started meanwhile
-  if (renderWin && !renderWin.isDestroyed() && renderWinHtmlKey === key) return renderWin
+  if (renderWin && !renderWin.isDestroyed() && renderWinHtmlKey === key && illustrationPixels === !!example) return renderWin
   let win = renderWin
   if (!win || win.isDestroyed()) {
     if (!authoringRendererAllowed('thumbnail')) throw new Error('Thumbnail renderer is already in use')
@@ -250,9 +267,7 @@ async function ensureDeckLoaded(deck: string | PreviewVariant, signal: AbortSign
     isolated.protocol.handle('twpresent', (request) => {
       const document = renderDocument
       if (request.method !== 'GET' || request.url !== document?.url) return new Response(null, { status: 404 })
-      return new Response(document.bytes, {
-        headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' }
-      })
+      return htmlResponse(document.html)
     })
     isolated.webRequest.onBeforeRequest({ urls: ['<all_urls>'] }, (details, callback) => {
       if (details.resourceType === 'mainFrame' && details.url.startsWith('file:')) {
@@ -269,8 +284,8 @@ async function ensureDeckLoaded(deck: string | PreviewVariant, signal: AbortSign
     // A real (not offscreen) hidden window — offscreen rendering is unreliable for capturePage.
     win = new BrowserWindow({
       show: false,
-      width: 1280,
-      height: 720,
+      width: DECK_WIDTH,
+      height: DECK_HEIGHT,
       // Capture the full 16:9 content area, independent of the window frame.
       useContentSize: true,
       // disableDialogs: an alert / confirm / prompt from a page in a slide would otherwise put a
@@ -284,7 +299,12 @@ async function ensureDeckLoaded(deck: string | PreviewVariant, signal: AbortSign
     // Register cleanup before containment yields: shutdown can destroy this window during it.
     win.on('closed', () => {
       releaseProxy()
-      if (renderWin === win) { renderWin = null; renderWinHtmlKey = null; loadedIllustrationHead = null }
+      if (renderWin === win) {
+        renderWin = null
+        renderWinHtmlKey = null
+        loadedIllustrationHead = null
+        illustrationPixels = false
+      }
       isolated.protocol.unhandle('twpresent')
       void Promise.allSettled([isolated.clearStorageData(), isolated.clearCache()])
     })
@@ -303,14 +323,16 @@ async function ensureDeckLoaded(deck: string | PreviewVariant, signal: AbortSign
   const url = `twpresent://thumbnail/${key}.html`
   try {
     checkCancelled()
-    if (bytes) {
-      renderDocument = { url, bytes }
+    if (!example && illustrationPixels) sizeIllustrationWindow(win, false)
+    if (html !== null) {
+      renderDocument = { url, html }
       await rendererWork(win.loadURL(url), signal)
     } else {
       const variant = deck as PreviewVariant
       if (!regularVariantFile(variant)) throw new Error('The preview variant is gone or refused.')
       await rendererWork(win.loadFile(variant.path), signal)
     }
+    if (example) sizeIllustrationWindow(win, true)
     checkCancelled()
     if (!await rendererWork(captureNetworkReady(win.webContents), signal)) throw Error('Thumbnail capture containment unavailable')
     // Online players cannot load in this network-isolated capture window. Keep their
@@ -463,6 +485,35 @@ async function renderThumbnailsSerialized(
   }
 }
 
+// A saved projection can name an unchanged picture differently. Remember the
+// actual file for each exact artwork identity from the last complete Grid render.
+const gridArtwork = new Map<string, { pictures: Map<string, string>; bytes: number }>()
+const GRID_ARTWORK_BYTES = 512 * 1024
+let gridArtworkBytes = 0
+
+function rememberGridArtwork(cacheDir: string, slides: RenderThumbnailsOptions['slides'], result: Record<string, string>): void {
+  gridArtworkBytes -= gridArtwork.get(cacheDir)?.bytes ?? 0
+  gridArtwork.delete(cacheDir)
+  const pictures = new Map<string, string>()
+  let bytes = 0
+  for (const slide of slides) {
+    const png = result[slide.key]
+    if (!slide.artworkHash || !png || pictures.has(slide.artworkHash)) continue
+    if (!basename(png).startsWith(slide.artworkHash.slice(0, 16) + '-')) continue
+    bytes += (slide.artworkHash.length + png.length) * 2
+    if (bytes > GRID_ARTWORK_BYTES) return
+    pictures.set(slide.artworkHash, png)
+  }
+  if (!pictures.size) return
+  while (gridArtworkBytes + bytes > GRID_ARTWORK_BYTES) {
+    const oldest = gridArtwork.keys().next().value!
+    gridArtworkBytes -= gridArtwork.get(oldest)!.bytes
+    gridArtwork.delete(oldest)
+  }
+  gridArtwork.set(cacheDir, { pictures, bytes })
+  gridArtworkBytes += bytes
+}
+
 async function renderThumbnailsInWindow(
   opts: RenderThumbnailsOptions,
   signal: AbortSignal,
@@ -474,15 +525,21 @@ async function renderThumbnailsInWindow(
   // Its file may have been pruned since (preview-variant.ts): then mark fullHtml here, as before.
   const given = authoring ? usablePreviewVariant(opts.preview) : undefined
   const preview = given && regularVariantFile(given) ? given : undefined
-  const fullHtml = preview ? opts.fullHtml : await withRemoteEmbedArtwork(opts.fullHtml, signal, opts.shouldYield)
+  const markedAuthoringKey = authoring ? opts.markedAuthoringKey : undefined
+  const fullHtml = preview || markedAuthoringKey || opts.editorDeck
+    ? opts.fullHtml : await withRemoteEmbedArtwork(opts.fullHtml, signal, opts.shouldYield)
+  const document = opts.editorDeck ?? fullHtml
+  if (!document) return {}
   // Public-page pictures can refresh without a compiler model change. Preserve the model-key
   // suffix for thumbnail protocol lookups, but include actual remote artwork in persisted names.
-  const artwork = preview ? '' : [...fullHtml.matchAll(/<img data-tw-embed-artwork[^>]*>/g)].map(match => match[0]).join('')
-  const artworkKey = artwork ? (await deckBytesAndKey(artwork)).key.slice(0, 16) + '-' : ''
+  const artwork = preview || fullHtml === undefined ? '' : [...fullHtml.matchAll(/<img data-tw-embed-artwork[^>]*>/g)].map(match => match[0]).join('')
+  const artworkKey = artwork ? (await deckKey(artwork)).slice(0, 16) + '-' : ''
   const pace = opts.paceMs && opts.paceMs > 0
     ? (): Promise<void> => new Promise((resolve) => setTimeout(resolve, opts.paceMs))
     : nextTurn
   const result: Record<string, string> = {}
+  const canReuseArtwork = opts.reuseMatchingArtwork && opts.editorDeck
+  const priorArtwork = canReuseArtwork ? gridArtwork.get(cacheDir)?.pictures : undefined
 
   opts.beforeWrite?.()
   if (!opts.memoryOnly && !existsSync(cacheDir)) mkdirSync(cacheDir, { recursive: true })
@@ -494,17 +551,16 @@ async function renderThumbnailsInWindow(
     const pictureKey = artworkKey ? artworkKey + baseKey.replace(/^[0-9a-f]{16}-/, '') : baseKey
     const cacheKey = opts.prune === 'layout' ? 'layout-' + pictureKey : pictureKey
     const pngPath = join(cacheDir, `${cacheKey}.png`)
-    const cached = !opts.memoryOnly && existsSync(pngPath)
-    const steps = cached && opts.onRevealSteps ? await readRevealSteps(pngPath + '.reveal-steps') : undefined
+    const prior = slide.artworkHash && priorArtwork?.get(slide.artworkHash)
+    const cached = opts.memoryOnly ? undefined
+      : existsSync(pngPath) ? pngPath : prior && existsSync(prior) ? prior : undefined
+    const steps = cached && opts.onRevealSteps ? await readRevealSteps(cached + '.reveal-steps') : undefined
     if (cached && !opts.inspect && (!opts.onRevealSteps || steps !== undefined)) {
       if (steps !== undefined) opts.onRevealSteps?.(steps)
-      result[slide.key] = pngPath
-      // Re-attach any cached sub-thumbnails (subslides) for this slide.
-      let i = 0
-      while (existsSync(join(cacheDir, `${cacheKey}__${i}.png`))) {
-        result[`${slide.key}__${i}`] = join(cacheDir, `${cacheKey}__${i}.png`)
-        i += 1
-      }
+      result[slide.key] = cached
+      const prefix = cached.slice(0, -'.png'.length)
+      // Re-attach any cached carousel parts under the same filename.
+      for (let i = 0; existsSync(`${prefix}__${i}.png`); i++) result[`${slide.key}__${i}`] = `${prefix}__${i}.png`
     } else {
       pending.push({ index: slide.index ?? arrayIndex, key: slide.key, cacheKey, layout: slide.layout, pngPath })
     }
@@ -521,6 +577,7 @@ async function renderThumbnailsInWindow(
     if (cancelled()) return
     await pruneOlderArtwork()
     if (!opts.memoryOnly && opts.prune && slides.every(slide => result[slide.key])) {
+      if (canReuseArtwork) rememberGridArtwork(cacheDir, slides, result)
       await pruneThumbnailRevisions(cacheDir, thumbnailArtworkNamespace(cacheDir, app.getPath('userData')),
         Object.values(result), opts.prune, cancelled)
     }
@@ -532,13 +589,13 @@ async function renderThumbnailsInWindow(
   try {
     let win: BrowserWindow
     try {
-      win = await ensureDeckLoaded(preview ?? fullHtml, signal, authoring, opts.shouldYield, opts.memoryOnly)
+      win = await ensureDeckLoaded(preview ?? document, signal, authoring, opts.shouldYield, opts.illustration, markedAuthoringKey)
     } catch (error) {
       // The variant's file was pruned or refused between the check above and the load: load the deck
       // from fullHtml instead, as without a variant (no remote page on it, so it is the same document).
       if (!preview || signal.aborted || !helperWindowsAllowed() || opts.shouldYield?.()) throw error
       console.warn('[thumbnails] the preview variant could not be loaded; loading the deck itself', error)
-      win = await ensureDeckLoaded(fullHtml, signal, authoring, opts.shouldYield, opts.memoryOnly)
+      win = await ensureDeckLoaded(document, signal, authoring, opts.shouldYield, opts.illustration, markedAuthoringKey)
     }
 
     // Still one slide at a time in this one window; only the choice of the next slide changes: the
@@ -557,13 +614,17 @@ async function renderThumbnailsInWindow(
       // slides still missing, with the latest viewport focus.
       if (capturedThisTurn && opts.yieldToVariants && yieldToVariant()) break
       try {
-        if (opts.memoryOnly) {
+        if (opts.illustration) {
           const example = await rendererWork(captureCompactExample(win, item.index), signal).catch(() => null)
           if (signal.aborted || opts.shouldYield?.()) break
           if (example) {
             result[item.key] = example
             capturedThisTurn = true
             continue
+          }
+          if (illustrationPixels) {
+            sizeIllustrationWindow(win, false)
+            loadedIllustrationHead = null
           }
         }
         await rendererWork(navigateToSlide(win, item.index), signal)
@@ -601,7 +662,10 @@ async function renderThumbnailsInWindow(
         }
         const img: NativeImage = await rendererWork(win.webContents.capturePage(), signal)
         if (signal.aborted || opts.shouldYield?.()) break
-        const png = await encodePng(opts.memoryOnly ? img.resize({ width: 480 }) : img)
+        const png = await encodePng(opts.memoryOnly ? img.resize({ width: opts.illustration ? EXAMPLE_WIDTH : 960 }) : img)
+        if (opts.onRevealSteps && typeof target.revealSteps === 'string' && /^\d{1,8}$/.test(target.revealSteps)) {
+          opts.onRevealSteps(Number(target.revealSteps))
+        }
         if (opts.memoryOnly) {
           result[item.key] = 'data:image/png;base64,' + png.toString('base64')
           capturedThisTurn = true
@@ -610,7 +674,6 @@ async function renderThumbnailsInWindow(
         await writePicture(item.pngPath, png, opts.beforeWrite)
         result[item.key] = item.pngPath
         if (opts.onRevealSteps && typeof target.revealSteps === 'string' && /^\d{1,8}$/.test(target.revealSteps)) {
-          opts.onRevealSteps(Number(target.revealSteps))
           await writePicture(item.pngPath + '.reveal-steps', Buffer.from(target.revealSteps), opts.beforeWrite).catch(() => {})
         }
         capturedThisTurn = true
@@ -672,25 +735,24 @@ async function navigateToSlide(win: BrowserWindow, index: number): Promise<void>
   )
 }
 
-/** A text-only, one-slide example has no navigation or media to settle. Capture
- * the compositor's reduced pixels directly, without a 1280px bitmap round trip. */
+/** A text-only, one-slide example has no navigation or media to settle. */
 async function captureCompactExample(win: BrowserWindow, index: number): Promise<string | null> {
-  if (index !== 0) return null
-  const scale = await win.webContents.executeJavaScript(`(async () => {
+  if (index !== 0 || !illustrationPixels) return null
+  const painted = await win.webContents.executeJavaScript(`(async () => {
     const slides = document.querySelectorAll('#stage .slide');
     const slide = slides[0];
     if (slides.length !== 1 || !slide?.classList.contains('active') ||
-        slide.querySelector('img, video, canvas, iframe, .mindmap-mm, .mermaid-mm')) return 0;
+        slide.querySelector('img, video, canvas, iframe, .mindmap-mm, .mermaid-mm')) return false;
     await document.fonts.ready;
     await new Promise(requestAnimationFrame);
-    return slide.getBoundingClientRect().width ? 480 / (1280 * devicePixelRatio) : 0;
-  })()`) as number
-  if (!scale) return null
-  const shot = await win.webContents.debugger.sendCommand('Page.captureScreenshot', {
-    format: 'png', fromSurface: true, optimizeForSpeed: true, captureBeyondViewport: false,
-    clip: { x: 0, y: 0, width: 1280, height: 720, scale }
-  })
-  return typeof shot?.data === 'string' && shot.data ? 'data:image/png;base64,' + shot.data : null
+    return Math.abs(innerWidth - ${DECK_WIDTH}) <= 2 && Math.abs(innerHeight - ${DECK_HEIGHT}) <= 2 &&
+      slide.getBoundingClientRect().width > 0;
+  })()`) as boolean
+  if (!painted) return null
+  const shot = await win.webContents.capturePage(undefined, { stayHidden: true })
+  if (shot.isEmpty()) return null
+  const png = await encodePng(shot.resize({ width: EXAMPLE_WIDTH }))
+  return 'data:image/png;base64,' + png.toString('base64')
 }
 
 /**

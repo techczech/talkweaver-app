@@ -137,6 +137,29 @@ Saturdays, eight until one.
 
 > **Try it.** On a selected object, <kbd>⌫</kbd> deletes it whole; Undo brings it back.
 
+### Choose table headers
+{id=practice-table-headers}{titletop}{font-body=xs}
+
+> **Try it.** On Stall fees, use the Table panel or All commands (<kbd>⌘⇧P</kbd>). Try **Table headers: Top row**, **Table headers: First column**, **Table headers: Both** and **Table headers: None**.
+
+> **Try it.** Clear a fee. In All commands (<kbd>⌘⇧P</kbd>), compare **Empty cells: Dash** and **Empty cells: Blank**.
+
+### Format a table cell
+{id=practice-table-cells}{titletop}{font-body=xs}
+
+> **Try it.** Open the Stall fees table and select a cell. Use **Insert icon in table cell…** or <kbd>⌘I</kbd>. Try **Tick** and **Cross**.
+
+> **Try it.** In All commands (<kbd>⌘⇧P</kbd>), use **Bold table cell**, **Italic table cell** and **Highlight table cell**. Then try **Shade table cell**, **Shade table row** and **Shade table column**.
+
+> **Try it.** With <kbd>⌘⇧P</kbd>, choose **Align table column left**, **Centre table column** or **Align table column right**.
+
+### Rearrange a table
+{id=practice-table-structure}{titletop}{font-body=xs}
+
+> **Try it.** Select a body cell. In All commands (<kbd>⌘⇧P</kbd>), choose **Insert table row above** or **Insert table row below**, then **Move table row up**, **Move table row down** or **Delete table row…**.
+
+> **Try it.** Choose **Insert table column left** or **Insert table column right**, then **Move table column left**, **Move table column right** or **Delete table column…**. <kbd>⌘Z</kbd> reverses the last change.
+
 ### Add something
 {id=s12}
 

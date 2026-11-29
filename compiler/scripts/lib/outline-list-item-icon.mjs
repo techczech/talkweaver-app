@@ -271,6 +271,11 @@ function refusedByFullModel(source, result, target, wanted, linePairs) {
   if (!before || !after) return "cannot-place-here";
   const differences = modelDifferences(before, after).filter((entry) => !isSourceCopy(entry, linePairs));
   if (!differences.length) return "icon-not-drawn-here";
+  // A legacy table starts as a list in the lexer. Its cells have their own
+  // icon command, so a change confined to a compiled table is not a list edit.
+  if (differences.every(({ trail }) => trail.some(({ a, b }) => a?.type === "table" && b?.type === "table"))) {
+    return "icon-not-drawn-here";
+  }
   let drawn = true;
   for (const entry of differences) {
     const change = itemIconChange(entry, target.text);

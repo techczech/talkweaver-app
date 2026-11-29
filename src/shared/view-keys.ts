@@ -6,7 +6,7 @@
 import { shortcutsForScope, type ShortcutScope } from './shortcut-registry.ts'
 
 export type ViewKeysId =
-  | 'talks' | 'vault-explorer' | 'slide-picker' | 'studio' | 'runs' | 'notes' | 'importer' | 'slide-focus' | 'image-drawer' | 'pathways'
+  | 'talks' | 'vault-explorer' | 'slide-picker' | 'studio' | 'runs' | 'notes' | 'importer' | 'slide-focus' | 'image-drawer' | 'pathways' | 'talk-search'
 
 export interface ViewKeyRow {
   /** The shortcut id when the row comes from the registry, so a rebound chord shows here too. */
@@ -60,6 +60,7 @@ const VIEWS: readonly ViewDefinition[] = [
     id: 'slide-focus', title: 'Slide focus', scopes: [],
     extra: [['Previous or next slide', '← →'], ['Versions of this slide', 'V'], ['Adopt the current version in other talks', 'A'], ['Detach as a new slide', '⇧D'], ['Back to where you came from', 'Esc'], ['Keyboard shortcuts', '?']]
   },
+  { id: 'talk-search', title: 'Find in this talk', scopes: ['talk-search'], extra: [] },
   { id: 'image-drawer', title: 'Image drawer', scopes: ['image-drawer'], extra: [['Drag an image onto the slide', 'drag']] },
   { id: 'pathways', title: 'Pathways', scopes: ['pathway'], extra: [['Reorder slides', 'drag'], ['Remove a slide from this pathway only (the talk keeps it)', '×']] }
 ]

@@ -571,6 +571,18 @@ try {
   )
   assert.equal(unrecoverable[0].level, 'error', 'the unrecoverable edit raises a persistent error toast')
 
+  const guardedView = fakeView(EditorState.create({
+    doc: legalGfm,
+    selection: { anchor: 0 },
+    extensions: [objectBlocksExtension({}), EditorState.transactionFilter.of(tr => tr.docChanged ? [] : tr)]
+  }))
+  assert.equal(openSelectedObject(guardedView), true)
+  const guardedShell = editorDecorations(guardedView.state)[0].widget.toDOM(guardedView)
+  markupEditor(guardedShell).value = '| changed | b |\n|-|-|\n| 1 | 2 |'
+  guardedShell.querySelector('.oe-done').dispatchEvent(new TestEvent('click'))
+  assert.equal(guardedView.state.doc.toString(), legalGfm, 'a transaction filter leaves the original table in place')
+  assert.equal(guardedShell.classList.contains('oe-commit-refused'), true, 'a rejected transaction leaves the draft open')
+
   const diagnosticView = fakeView(EditorState.create({
     doc: legalGfm,
     selection: { anchor: 0 },
@@ -599,7 +611,7 @@ try {
     'a post-dispatch diagnostic does not report the already-landed write as refused'
   )
   assert.equal(
-    diagnostics.some((message) => message.includes('rejected by a document guard')),
+    diagnostics.some((message) => message.includes('changed after the edit was dispatched')),
     true,
     'a post-dispatch mismatch remains a loud diagnostic'
   )

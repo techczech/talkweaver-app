@@ -1,5 +1,5 @@
 import type { SlideMergeChoices, SlideMergeSide } from '../shared/outline-merge'
-import type { SlideMergeApplyReply, SlideMergeReviewReply } from '../shared/outline-slide-merge'
+import type { SlideMergeApplyReply, SlideMergeApplyResult, SlideMergeReviewReply } from '../shared/outline-slide-merge'
 import type { PublishHistoryAttempt, PublishSiteCheck } from '../shared/publish-history'
 import type { CliPublishUpdate, PublishDiagnostic, PublishProgress } from '../shared/publish-diagnostic'
 import type { SlideTabView, SlidesPanelView, WorkspaceView } from '../shared/workspace-view'
@@ -689,8 +689,11 @@ const api = {
   },
   layoutDoctor: {
     scan: (): Promise<LayoutDoctorTalk[]> => ipcRenderer.invoke('layout:doctor'),
-    verifyRepair: (outlinePath: string, before: string, after: string, headingLine?: number): Promise<boolean | null> =>
-      ipcRenderer.invoke('talk:verify-layout-repair', outlinePath, before, after, headingLine)
+    scanNoEffectTags: (outlinePath: string, text: string, id: string): Promise<LayoutDoctorFinding[]> =>
+      ipcRenderer.invoke('talk:scan-no-effect-tags', outlinePath, text, id),
+    cancelNoEffectTags: (id: string): void => ipcRenderer.send('talk:cancel-no-effect-tags', id),
+    verifyRepair: (outlinePath: string, before: string, after: string, target?: Omit<CompetingLayoutSave, 'before'>): Promise<boolean | null> =>
+      ipcRenderer.invoke('talk:verify-layout-repair', outlinePath, before, after, target)
   },
   vault: {
     getRoot: (): Promise<string | null> => ipcRenderer.invoke('vault:get-root'),
@@ -1021,6 +1024,8 @@ const api = {
       ipcRenderer.invoke('talk:outline-plan-slide-merge', outlinePath),
     applySlideMerge: (outlinePath: string, generation: string, choices: SlideMergeChoices): Promise<SlideMergeApplyReply> =>
       ipcRenderer.invoke('talk:outline-apply-slide-merge', outlinePath, generation, choices),
+    waitForSlideMerge: (outlinePath: string, generation: string): Promise<SlideMergeApplyResult> =>
+      ipcRenderer.invoke('talk:outline-wait-slide-merge', outlinePath, generation),
     slideMergePictures: (outlinePath: string, generation: string, side: SlideMergeSide): Promise<Record<number, string>> =>
       ipcRenderer.invoke('talk:slide-merge-pictures', outlinePath, generation, side),
     // `keepPending`: a save follows. `revision`: captured immediately after a no-write adoption,

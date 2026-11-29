@@ -50,6 +50,7 @@ await test('each queue in the table reports its work under its own name, where i
   const where = {
     'settings-overlay': ['src/main/settings-overlay.ts', /chain = trackWrite\('settings-overlay', chain\.then\(/],
     'talk-writer': ['src/main/talk-writer.ts', /const run = trackWrite\('talk-writer', \(chains\.get\(key\)/],
+    'editor-journal': ['src/main/editor-journal.ts', /trackWrite\('editor-journal', tail\)/],
     'outline-recovery': ['src/main/outline-recovery.ts', /const run = trackWrite\('outline-recovery', chain\.then\(work\)\)/],
     scratchpad: ['src/main/scratchpad-store.ts', /const next = trackWrite\('scratchpad', queue\.then\(run, run\)\)/],
     pathways: ['src/main/index.ts', /const operation = trackWrite\('pathways', \(pathwayMutationQueue\.get\(path\)/],

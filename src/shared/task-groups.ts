@@ -1,3 +1,4 @@
+import { TABLE_COMMAND_IDS } from './objects/table-commands.ts'
 // The task groups every command belongs to, and each command's group and sub-group.
 // Source: docs/design/2026-10-09-onboarding-and-command-help/command-map-talkweaver.json (the
 // locked command map). Keys are command ids, the shortcut ids those commands carry, and
@@ -212,6 +213,13 @@ export const TASK_GROUP_TABLE: Readonly<Record<string, readonly [TaskGroup, stri
   'edit-image': ['Build a slide', 'Images and icons'],
   'image': ['Build a slide', 'Images and icons'],
   'app.image-search': ['Build a slide', 'Images and icons'],
+  'replace-in-talk': ['See the talk', 'Sidebar and outline search'],
+  'talk-search-move-next': ['See the talk', 'Sidebar and outline search'],
+  'talk-search-move-previous': ['See the talk', 'Sidebar and outline search'],
+  'talk-search-go': ['See the talk', 'Sidebar and outline search'],
+  'talk-search-go-previous': ['See the talk', 'Sidebar and outline search'],
+  'talk-search-close': ['See the talk', 'Sidebar and outline search'],
+  'app.replace-in-talk': ['See the talk', 'Sidebar and outline search'],
   'find-slides': ['See the talk', 'Sidebar and outline search'],
   'app.find-slides': ['See the talk', 'Sidebar and outline search'],
   'find-icons': ['Build a slide', 'Images and icons'],
@@ -222,6 +230,7 @@ export const TASK_GROUP_TABLE: Readonly<Record<string, readonly [TaskGroup, stri
   'icon-picker': ['Build a slide', 'Images and icons'],
   'app.icon-picker': ['Build a slide', 'Images and icons'],
   'insert-object-table': ['Build a slide', 'Objects'],
+  ...Object.fromEntries(TABLE_COMMAND_IDS.map(id => [id, ['Build a slide', 'Objects'] as const])),
   'insert-object-mindmap': ['Build a slide', 'Objects'],
   'insert-object-chart': ['Build a slide', 'Objects'],
   'insert-object-mermaid': ['Build a slide', 'Objects'],

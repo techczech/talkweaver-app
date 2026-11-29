@@ -2035,6 +2035,29 @@ def greet():
     cssModule: 'table',
     options: [
       ...GLOBAL_OPTION_GROUPS.filter((group) => group.key === 'media-placement'),
+      {
+        key: 'headers',
+        label: 'Headers',
+        preview: 'segmented',
+        values: [
+          { token: '', label: 'Default' },
+          ...([
+            ['row', 'Top row'],
+            ['column', 'First column'],
+            ['both', 'Both'],
+            ['none', 'None'],
+          ] as const).map(([mode, label]) => ({ token: `headers=${mode}`, label }))
+        ]
+      },
+      {
+        key: 'empty',
+        label: 'Empty cells',
+        preview: 'segmented',
+        values: [
+          { token: '', label: 'Dash' },
+          { token: 'empty=blank', label: 'Blank' }
+        ]
+      },
       // Ticket 21 (Dominik, 2026-09-13: "table should have option whether columns and header rows
       // are displayed"). Two orthogonal groups, so both can be switched on one slide; one shared
       // `table=` key would make the second token a trigger-conflict.

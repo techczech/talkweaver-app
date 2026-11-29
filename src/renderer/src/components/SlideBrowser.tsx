@@ -62,7 +62,7 @@ export type { SearchResult } from './slide-browser/types'
 export default function SlideBrowser({
   isOpen, onClose, onInsert, onInsertMany, currentTalkSlug, vaultRoot, onOpenHelp, suspendKeys,
   onAdoptVersion, registerFocusSearch, registerCommands, onRequestMerge, refreshNonce,
-  currentOutlinePath, currentTalkVaultId, currentTalkTitle
+  currentOutlinePath, currentTalkVaultId, currentTalkTitle, initialQuery = ''
 }: SlideBrowserProps) {
   // The COMMITTED query: the search field keeps what is typed and reports it once typing pauses
   // (SlideSearchInput). The shell only learns when a typing burst starts or finishes; cards stay memoised.
@@ -182,7 +182,7 @@ export default function SlideBrowser({
   useEffect(() => {
     if (!isOpen) return
     prevFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
-    setQuery(''); setQueryPending(false); search.setUnavailable(false); selection.clearSelection(); setActivePos(0)
+    setQueryNow(initialQuery); setQueryPending(false); search.setUnavailable(false); selection.clearSelection(); setActivePos(0)
     setPreview(false); setOpenPop(null); rail.resetRail(); selection.setAnchor(0)
     ex.resetExpansions(); setNearExpanded(new Set())
     tagging.setTagPickerOpen(false)

@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, useState, type RefObject } from 'react'
+import { windowPictureSlots } from '../../../shared/variant-picture-queue'
 import { FIXED_DECK_HEIGHT, FIXED_DECK_SANDBOX, FIXED_DECK_WIDTH, fixedDeckScale } from './fixedDeckPreviewModel'
 
 import RevealPreviewBadge from './RevealPreviewBadge'
@@ -15,6 +16,7 @@ interface Props {
   trying?: { label: string; picture?: string } | null
   applying?: string | null
   compiling?: boolean
+  prioritisePreview?: boolean
   title: string
   className?: string
   iframeRef?: RefObject<HTMLIFrameElement>
@@ -25,7 +27,7 @@ interface Props {
 }
 
 /** A physical 16:9 stage containing one fixed 1280×720 logical deck viewport. */
-export default function FixedDeckPreview({ src, keepFrame = false, trying, applying, compiling, title, className = '', iframeRef, onRevealStep, onOpenReveal, readOnly = false, onFrameLoad }: Props) {
+export default function FixedDeckPreview({ src, keepFrame = false, trying, applying, compiling, prioritisePreview, title, className = '', iframeRef, onRevealStep, onOpenReveal, readOnly = false, onFrameLoad }: Props) {
   const stageRef = useRef<HTMLDivElement | null>(null)
   const localFrame = useRef<HTMLIFrameElement>(null)
   const loadingFrame = useRef<HTMLIFrameElement>(null)
@@ -34,6 +36,14 @@ export default function FixedDeckPreview({ src, keepFrame = false, trying, apply
   const documentOf = (url?: string): string | undefined => url?.split('#')[0]
   const shown = !keepFrame || !src || !retained || documentOf(src) === documentOf(retained) ? src : retained
   const incoming = shown === src ? undefined : src
+  useLayoutEffect(() => {
+    if (!prioritisePreview || !shown || !(compiling || incoming)) return
+    // Variants share the authoring worker and can also compete with the replacement frame's paint.
+    // If an iframe never reports ready (e.g. a broken resource), the tile queues still recover.
+    const resume = windowPictureSlots.pause()
+    const fallback = incoming && setTimeout(resume, 1000)
+    return () => { if (fallback) clearTimeout(fallback); resume() }
+  }, [prioritisePreview, shown, compiling, incoming])
   const lastTry = useRef<Props['trying']>()
   const applyPending = applying && (compiling || incoming)
   const picture = trying?.picture ?? (applyPending && lastTry.current?.label === applying ? lastTry.current?.picture : undefined)

@@ -1,10 +1,15 @@
 import assert from 'node:assert/strict'
+import { spawn } from 'node:child_process'
+import { once } from 'node:events'
+import fs from 'node:fs/promises'
+import { createInterface } from 'node:readline'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { test } from 'node:test'
 import { recoveryPathHash } from '../src/main/outline-recovery.ts'
 import { createEditorJournal, editorTextHash } from '../src/main/editor-journal.ts'
+import { stageTextAtomicAsync } from '../src/main/atomic-file.ts'
 
 const fixture = mkdtempSync(join(tmpdir(), 'tw-journal-'))
 try {
@@ -17,13 +22,13 @@ try {
   const store = createEditorJournal(dir, () => now)
   const first = 'Unacknowledged editor text'
   try {
-    store.save(input, first)
+    await store.save(input, first)
     throw new Error('Injected outline writer failure')
   } catch (error) { assert.match(error.message, /Injected outline writer failure/) }
   assert.equal(readFileSync(outlinePath, 'utf8'), disk)
-  assert.deepEqual(createEditorJournal(dir).read(outlinePath), { text: first, savedAt: now })
-  assert.equal(store.read(outlinePath, now), null, 'journal must be newer than the loaded file')
-  assert.equal(store.read(outlinePath, now - 1)?.text, first)
+  assert.deepEqual((await createEditorJournal(dir).read(outlinePath)), { text: first, savedAt: now })
+  assert.equal((await store.read(outlinePath, now)), null, 'journal must be newer than the loaded file')
+  assert.equal((await store.read(outlinePath, now - 1))?.text, first)
   const current = readdirSync(dir).find(file => file.endsWith('.md'))
   assert.ok(current?.startsWith('talk-'))
   const note = JSON.parse(readFileSync(join(dir, current.replace(/\.md$/, '.json')), 'utf8'))
@@ -31,20 +36,20 @@ try {
   assert.equal(note.savedAt, now)
   assert.equal(readFileSync(join(dir, current), 'utf8'), first)
   now++
-  store.save(input, 'Later keystroke')
-  store.acknowledge(outlinePath, first)
-  assert.equal(store.read(outlinePath)?.text, 'Later keystroke', 'an old save must keep a newer draft')
-  assert.equal(store.read(outlinePath, now + 1, editorTextHash(first))?.text, 'Later keystroke',
+  await store.save(input, 'Later keystroke')
+  await store.acknowledge(outlinePath, first)
+  assert.equal((await store.read(outlinePath))?.text, 'Later keystroke', 'an old save must keep a newer draft')
+  assert.equal((await store.read(outlinePath, now + 1, editorTextHash(first)))?.text, 'Later keystroke',
     'the mtime of the acknowledged earlier write does not hide later keystrokes')
-  assert.equal(store.read(outlinePath, now + 1, editorTextHash('external edit')), null)
-  store.acknowledge(outlinePath, 'Later keystroke')
-  assert.equal(store.read(outlinePath), null)
+  assert.equal((await store.read(outlinePath, now + 1, editorTextHash('external edit'))), null)
+  await store.acknowledge(outlinePath, 'Later keystroke')
+  assert.equal((await store.read(outlinePath)), null)
   assert.equal(existsSync(join(dir, current)), false)
 
   if (process.platform !== 'win32') {
     // An unexpected link at the atomic destination cannot be followed or overwritten.
     symlinkSync(outlinePath, join(dir, current))
-    assert.throws(() => store.save(input, 'Must never write the outline'), /symlink-refused/)
+    await assert.rejects(store.save(input, 'Must never write the outline'), /symlink-refused/)
     assert.equal(readFileSync(outlinePath, 'utf8'), disk)
     assert.equal(readdirSync(dir).some(file => file.endsWith('.tmp')), false)
     rmSync(join(dir, current))
@@ -53,50 +58,51 @@ try {
   assert.equal(archived().length, 2, 'acknowledging the current entry keeps the history')
   for (let i = 0; i < 25; i++) {
     now++
-    store.save(input, String(i))
+    await store.save(input, String(i))
   }
   assert.equal(archived().length, 20)
-  assert.equal(store.read(outlinePath)?.text, '24')
+  assert.equal((await store.read(outlinePath))?.text, '24')
   now += 7 * 24 * 60 * 60_000 + 100
-  store.prune()
+  await store.prune()
   assert.deepEqual(archived(), [], 'history older than a week is pruned')
-  assert.equal(store.read(outlinePath)?.text, '24', 'the current unsaved draft survives history pruning')
-  store.discard(outlinePath)
-  assert.equal(store.read(outlinePath), null)
+  assert.equal((await store.read(outlinePath))?.text, '24', 'the current unsaved draft survives history pruning')
+  await store.discard(outlinePath)
+  assert.equal((await store.read(outlinePath)), null)
   console.log('PASS local editor journal, independent of a failed outline write, compare-and-clear, retention')
 
   // Postmortem re-review: the app's own rename or move must carry drafts and offers with the talk.
   const renamed = join(fixture, 'renamed', 'talk-outline.md')
-  store.save(input, 'hung-save draft')
-  store.saveUndo(outlinePath, 'hung-save draft', { value: 1 })
-  store.freeze(outlinePath, { text: 'offered before rename', savedAt: now }, input.baseDiskHash)
-  store.rekey(outlinePath, renamed)
-  assert.equal(store.read(outlinePath), null, 'nothing is left under the old path')
-  assert.equal(store.read(renamed)?.text, 'hung-save draft', 'the current draft follows a rename')
-  assert.deepEqual(store.readUndo(renamed, 'hung-save draft'), { value: 1 }, 'undo history follows a rename')
-  assert.equal(store.offered(outlinePath, input.baseDiskHash), null)
-  assert.equal(store.offered(renamed, input.baseDiskHash)?.text, 'offered before rename', 'a frozen offer follows a rename')
+  await store.save(input, 'hung-save draft')
+  await store.saveUndo(outlinePath, 'hung-save draft', { value: 1 })
+  await store.freeze(outlinePath, { text: 'offered before rename', savedAt: now }, input.baseDiskHash)
+  await store.rekey(outlinePath, renamed)
+  assert.equal((await store.read(outlinePath)), null, 'nothing is left under the old path')
+  assert.equal((await store.read(renamed))?.text, 'hung-save draft', 'the current draft follows a rename')
+  assert.deepEqual((await store.readUndo(renamed, 'hung-save draft')), { value: 1 }, 'undo history follows a rename')
+  assert.equal((await store.offered(outlinePath, input.baseDiskHash)), null)
+  assert.equal((await store.offered(renamed, input.baseDiskHash))?.text, 'offered before rename', 'a frozen offer follows a rename')
   const moved = join(fixture, 'elsewhere', 'renamed', 'talk-outline.md')
-  store.rekey(join(fixture, 'renamed'), join(fixture, 'elsewhere', 'renamed'), { under: true })
-  assert.equal(store.read(moved)?.text, 'hung-save draft', 'a folder move carries the draft')
-  assert.equal(store.offered(moved, input.baseDiskHash)?.text, 'offered before rename', 'a folder move carries the offer')
-  store.save({ ...input, outlinePath: renamed }, 'a newer draft already at the destination')
-  store.rekey(moved, renamed)
-  assert.equal(store.read(renamed)?.text, 'a newer draft already at the destination', 'a rekey never overwrites the destination draft')
+  await store.rekey(join(fixture, 'renamed'), join(fixture, 'elsewhere', 'renamed'), { under: true })
+  assert.equal((await store.read(moved))?.text, 'hung-save draft', 'a folder move carries the draft')
+  assert.equal((await store.offered(moved, input.baseDiskHash))?.text, 'offered before rename', 'a folder move carries the offer')
+  await store.save({ ...input, outlinePath: renamed }, 'a newer draft already at the destination')
+  await store.rekey(moved, renamed)
+  assert.equal((await store.read(renamed))?.text, 'a newer draft already at the destination', 'a rekey never overwrites the destination draft')
   const offers = []
-  for (let o = store.offered(renamed, input.baseDiskHash); o; o = store.offered(renamed, input.baseDiskHash)) {
-    offers.push(o.text); store.dismissOffer(renamed, o.id)
+  for (let o = await store.offered(renamed, input.baseDiskHash); o; o = await store.offered(renamed, input.baseDiskHash)) {
+    offers.push(o.text)
+    await store.dismissOffer(renamed, o.id)
   }
   assert.ok(offers.includes('hung-save draft'), 'the displaced draft is kept as an offer at the destination')
   assert.ok(offers.includes('offered before rename'), 'the earlier offer is still there')
   const interrupted = join(fixture, 'interrupted-outline.md')
   const interruptedTarget = join(fixture, 'new-interrupted-outline.md')
-  store.save({ ...input, outlinePath: interrupted }, 'text that the old note describes')
+  await store.save({ ...input, outlinePath: interrupted }, 'text that the old note describes')
   const interruptedFile = readdirSync(dir).find(file => /^interrupted-.*[.]md$/.test(file))
   writeFileSync(join(dir, interruptedFile), 'draft written before its note')
-  store.rekey(interrupted, interruptedTarget)
-  store.freezeCurrent(interruptedTarget, () => false)
-  const unverified = store.offered(interruptedTarget, input.baseDiskHash)
+  await store.rekey(interrupted, interruptedTarget)
+  await store.freezeCurrent(interruptedTarget, () => false)
+  const unverified = (await store.offered(interruptedTarget, input.baseDiskHash))
   assert.equal(unverified?.text, 'draft written before its note')
   assert.equal(unverified.canRestore, false, 'a stale note must never grant Restore after rekey')
   assert.equal(unverified.baseDiskHash, undefined)
@@ -108,11 +114,11 @@ const offerFolder = (dir, path) => join(dir, 'offered', keyOf(path))
 const baseHash = editorTextHash('loaded text')
 
 function testMove(name, run) {
-  test(name, () => {
+  test(name, async () => {
     const root = mkdtempSync(join(tmpdir(), 'tw-journal-move-'))
     try {
       const dir = join(root, 'journal')
-      run({
+      await run({
         dir, store: createEditorJournal(dir),
         from: join(root, 'old', 'talk-outline.md'),
         to: join(root, 'moved', 'talk-outline.md'),
@@ -122,77 +128,251 @@ function testMove(name, run) {
   })
 }
 
-testMove('standalone undo follows a category move and preserves destination history by document hash', ({dir, store, from, to, later}) => {
-  store.saveUndo(from, 'same talk bytes', { moved: true })
-  store.saveUndo(to, 'another saved document', { destination: true })
-  store.rekey(dirname(from), dirname(to), { under: true })
-  assert.deepEqual(store.readUndo(to, 'same talk bytes'), { moved: true })
-  assert.deepEqual(store.readUndo(to, 'another saved document'), { destination: true })
-  assert.equal(store.readUndo(to, 'unrelated'), null)
-  assert.equal(store.readUndo(from, 'same talk bytes'), null)
-  store.rekey(dirname(to), dirname(later), { under: true })
-  assert.deepEqual(createEditorJournal(dir).readUndo(later, 'same talk bytes'), { moved: true })
-  assert.deepEqual(createEditorJournal(dir).readUndo(later, 'another saved document'), { destination: true })
+testMove('standalone undo follows a category move and preserves destination history by document hash', async ({dir, store, from, to, later}) => {
+  await store.saveUndo(from, 'same talk bytes', { moved: true })
+  await store.saveUndo(to, 'another saved document', { destination: true })
+  await store.rekey(dirname(from), dirname(to), { under: true })
+  assert.deepEqual((await store.readUndo(to, 'same talk bytes')), { moved: true })
+  assert.deepEqual((await store.readUndo(to, 'another saved document')), { destination: true })
+  assert.equal((await store.readUndo(to, 'unrelated')), null)
+  assert.equal((await store.readUndo(from, 'same talk bytes')), null)
+  await store.rekey(dirname(to), dirname(later), { under: true })
+  assert.deepEqual((await createEditorJournal(dir).readUndo(later, 'same talk bytes')), { moved: true })
+  assert.deepEqual((await createEditorJournal(dir).readUndo(later, 'another saved document')), { destination: true })
 })
 
-testMove('an interrupted offer rekey writes its destination owner first and resumes on the next move', ({dir, store, from, to, later}) => {
-  store.freeze(from, { text: 'first draft', savedAt: 1 }, baseHash)
-  store.freeze(from, { text: 'second draft', savedAt: 2 }, baseHash)
-  store.freeze(from, { text: 'third draft', savedAt: 3 }, baseHash)
+testMove('an interrupted offer rekey writes its destination owner first and resumes on the next move', async ({dir, store, from, to, later}) => {
+  await store.freeze(from, { text: 'first draft', savedAt: 1 }, baseHash)
+  await store.freeze(from, { text: 'second draft', savedAt: 2 }, baseHash)
+  await store.freeze(from, { text: 'third draft', savedAt: 3 }, baseHash)
   const second = readdirSync(offerFolder(dir, from)).find(file => file.startsWith('2-'))
   const blocked = join(offerFolder(dir, to), second)
   mkdirSync(blocked, { recursive: true })
-  try { store.rekey(dirname(from), dirname(to), { under: true }) } catch { /* injected filesystem failure */ }
+  try { await store.rekey(dirname(from), dirname(to), { under: true }) } catch { /* injected filesystem failure */ }
   assert.equal(JSON.parse(readFileSync(join(offerFolder(dir, to), 'owner.json'), 'utf8')).outlinePath, to)
-  assert.equal(store.offered(to, baseHash)?.text, 'first draft')
-  assert.equal(store.offered(to, baseHash, second.slice(0, -5))?.text, 'second draft', 'the pending receipt exposes the source offer')
+  assert.equal((await store.offered(to, baseHash))?.text, 'first draft')
+  assert.equal((await store.offered(to, baseHash, second.slice(0, -5)))?.text, 'second draft', 'the pending receipt exposes the source offer')
   assert.ok(readdirSync(offerFolder(dir, to)).some(file => file.startsWith('3-')), 'the next offer moves even when one is blocked')
-  store.save({ outlinePath: from, baseDiskHash: baseHash, appVersion: 'test' }, 'new occupant after the move')
+  await store.save({ outlinePath: from, baseDiskHash: baseHash, appVersion: 'test' }, 'new occupant after the move')
   rmSync(blocked, { recursive: true })
   const reopened = createEditorJournal(dir)
-  reopened.rekey(dirname(to), dirname(later), { under: true })
-  const first = reopened.offered(later, baseHash)
+  await reopened.rekey(dirname(to), dirname(later), { under: true })
+  const first = (await reopened.offered(later, baseHash))
   assert.equal(first?.text, 'first draft')
-  assert.equal(reopened.dismissOffer(later, first.id), true)
-  assert.equal(reopened.offered(later, baseHash)?.text, 'second draft', 'the later move carries the remainder too')
-  assert.equal(reopened.read(from)?.text, 'new occupant after the move', 'retry touches only the unfinished move steps')
-  assert.equal(reopened.offered(from, baseHash), null)
-  assert.equal(reopened.offered(to, baseHash), null)
+  assert.equal((await reopened.dismissOffer(later, first.id)), true)
+  assert.equal((await reopened.offered(later, baseHash))?.text, 'second draft', 'the later move carries the remainder too')
+  assert.equal((await reopened.read(from))?.text, 'new occupant after the move', 'retry touches only the unfinished move steps')
+  assert.equal((await reopened.offered(from, baseHash)), null)
+  assert.equal((await reopened.offered(to, baseHash)), null)
 })
 
-testMove('category rekey discovers ownerless offers and Markdown with no note', ({dir, store, from, to}) => {
+testMove('category rekey discovers ownerless offers and Markdown with no note', async ({dir, store, from, to}) => {
   mkdirSync(dirname(to), { recursive: true })
   writeFileSync(to, 'disk bytes in the moved folder')
-  store.freeze(from, { text: 'legacy offer from before owner metadata', savedAt: 1 }, baseHash)
+  await store.freeze(from, { text: 'legacy offer from before owner metadata', savedAt: 1 }, baseHash)
   const oldFolder = offerFolder(dir, from)
   rmSync(join(oldFolder, 'owner.json'))
   const oldOffer = readdirSync(oldFolder)[0]
   writeFileSync(join(oldFolder, oldOffer), JSON.stringify({ text: 'legacy offer from before owner metadata', savedAt: 1, baseDiskHash: baseHash }))
   writeFileSync(join(dir, keyOf(from) + '.md'), 'first journal write before its note')
-  store.rekey(dirname(from), dirname(to), { under: true })
-  const legacy = store.offered(to, baseHash)
+  await store.rekey(dirname(from), dirname(to), { under: true })
+  const legacy = (await store.offered(to, baseHash))
   assert.equal(legacy?.text, 'legacy offer from before owner metadata')
-  assert.equal(store.dismissOffer(to, legacy.id), true)
-  const markdown = store.offered(to, baseHash)
+  assert.equal((await store.dismissOffer(to, legacy.id)), true)
+  const markdown = (await store.offered(to, baseHash))
   assert.equal(markdown?.text, 'first journal write before its note')
   assert.equal(markdown.canRestore, false)
-  assert.equal(store.offered(from, baseHash), null)
+  assert.equal((await store.offered(from, baseHash)), null)
 })
 
-testMove('offer payloads can identify a folder whose owner note went missing', ({dir, store, from, to}) => {
-  store.freeze(from, { text: 'offer with its own path', savedAt: 1 }, baseHash)
+testMove('offer payloads can identify a folder whose owner note went missing', async ({dir, store, from, to}) => {
+  await store.freeze(from, { text: 'offer with its own path', savedAt: 1 }, baseHash)
   rmSync(join(offerFolder(dir, from), 'owner.json'))
-  store.rekey(dirname(from), dirname(to), { under: true })
-  assert.equal(store.offered(to, baseHash)?.text, 'offer with its own path')
+  await store.rekey(dirname(from), dirname(to), { under: true })
+  assert.equal((await store.offered(to, baseHash))?.text, 'offer with its own path')
 })
 
-testMove('archived journal versions follow a move even when the current entry was acknowledged', ({dir, store, from, to}) => {
-  store.save({ outlinePath: from, baseDiskHash: baseHash, appVersion: 'test' }, 'archived draft')
-  store.acknowledge(from, 'archived draft')
-  store.rekey(dirname(from), dirname(to), { under: true })
+testMove('archived journal versions follow a move even when the current entry was acknowledged', async ({dir, store, from, to}) => {
+  await store.save({ outlinePath: from, baseDiskHash: baseHash, appVersion: 'test' }, 'archived draft')
+  await store.acknowledge(from, 'archived draft')
+  await store.rekey(dirname(from), dirname(to), { under: true })
   const folder = join(dir, 'versions', keyOf(to))
   const version = JSON.parse(readFileSync(join(folder, readdirSync(folder)[0]), 'utf8'))
   assert.equal(version.text, 'archived draft')
   assert.equal(version.outlinePath, to)
   assert.deepEqual(readdirSync(join(dir, 'versions', keyOf(from))), [])
+})
+
+testMove('a receipt blocked on one offer does not stop an unrelated move', async ({dir, store, from, to, later}) => {
+  await store.freeze(from, { text: 'stuck offer', savedAt: 1 }, baseHash)
+  const offer = readdirSync(offerFolder(dir, from)).find(file => file.startsWith('1-'))
+  mkdirSync(join(offerFolder(dir, to), offer), { recursive: true })
+  await assert.rejects(store.rekey(from, to))
+
+  const other = join(dirname(from), 'other-outline.md')
+  const otherDestination = join(dirname(later), 'other-outline.md')
+  await store.save({ outlinePath: other, baseDiskHash: baseHash, appVersion: 'test' }, 'independent draft')
+  await store.rekey(other, otherDestination).catch(() => undefined)
+  assert.equal((await store.read(otherDestination))?.text, 'independent draft')
+  assert.equal(await store.read(other), null)
+  assert.equal((await store.offered(to, baseHash))?.text, 'stuck offer')
+  assert.equal(readdirSync(join(dir, 'moves')).length, 1, 'only the blocked receipt remains')
+})
+
+for (const operation of ['acknowledge', 'discard', 'freezeCurrent', 'rekey']) {
+  test(`an in-flight save finishes before ${operation}`, async (t) => {
+    const dir = mkdtempSync(join(tmpdir(), 'tw-journal-order-'))
+    const path = join(dir, 'talk-outline.md'), moved = join(dir, 'moved', 'talk-outline.md')
+    const source = { outlinePath: path, baseDiskHash: baseHash, appVersion: 'test' }
+    const store = createEditorJournal(join(dir, 'journal'))
+    const text = 'keystrokes that are still being flushed'
+    const { promise: entered, resolve: enter } = Promise.withResolvers()
+    const { promise: released, resolve: release } = Promise.withResolvers()
+    const originalOpen = fs.open
+    t.mock.method(fs, 'open', async (...args) => {
+      const handle = await originalOpen(...args)
+      const sync = handle.sync.bind(handle)
+      t.mock.method(handle, 'sync', async () => { enter(); await released; await sync() })
+      return handle
+    })
+    const saving = store.save(source, text)
+    try {
+      const beforeFlush = await Promise.race([entered.then(() => true), Promise.resolve(saving).then(() => false)])
+      assert.equal(beforeFlush, true, 'save must await an asynchronous file flush')
+      const jobs = {
+        acknowledge: () => store.acknowledge(path, text),
+        discard: () => store.discard(path),
+        freezeCurrent: () => store.freezeCurrent(path, () => false),
+        rekey: () => store.rekey(path, moved),
+      }
+      const next = jobs[operation]()
+      release()
+      await Promise.all([saving, next])
+      assert.equal(await store.read(path), null)
+      if (operation === 'freezeCurrent') assert.equal((await store.offered(path, baseHash))?.text, text)
+      if (operation === 'rekey') assert.equal((await store.read(moved))?.text, text)
+    } finally {
+      release()
+      await saving
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+}
+
+test('while a save is flushing, adjacent pending saves coalesce without crossing an acknowledgement', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'tw-journal-coalesce-'))
+  const source = { outlinePath: join(dir, 'talk-outline.md'), baseDiskHash: baseHash, appVersion: 'test' }
+  const other = { ...source, outlinePath: join(dir, 'other-outline.md') }
+  const journalDir = join(dir, 'journal')
+  const store = createEditorJournal(journalDir)
+  const { promise: entered, resolve: enter } = Promise.withResolvers()
+  const { promise: released, resolve: release } = Promise.withResolvers()
+  let first = true
+  const originalOpen = fs.open
+  t.mock.method(fs, 'open', async (...args) => {
+    const handle = await originalOpen(...args)
+    if (first) {
+      first = false
+      const sync = handle.sync.bind(handle)
+      t.mock.method(handle, 'sync', async () => { enter(); await released; await sync() })
+    }
+    return handle
+  })
+  const writing = store.save(source, 'in flight')
+  try {
+    const beforeFlush = await Promise.race([entered.then(() => true), Promise.resolve(writing).then(() => false)])
+    assert.equal(beforeFlush, true, 'the first save must still be in flight')
+    const stale = store.save(source, 'superseded')
+    const latest = store.save(source, 'latest before ack', { value: 1 })
+    const ack = store.acknowledge(source.outlinePath, 'latest before ack')
+    const clean = store.read(source.outlinePath)
+    const following = store.save(source, 'after ack', { value: 2 })
+    const independent = store.save(other, 'a different talk')
+    // Another talk can write while this talk is waiting for fsync.
+    assert.equal(await Promise.race([Promise.resolve(independent).then(() => 'other done'), Promise.resolve(writing).then(() => 'first done')]), 'other done')
+    assert.equal((await store.read(other.outlinePath))?.text, 'a different talk')
+    release()
+    await Promise.all([writing, stale, latest, ack, following])
+    assert.equal(await clean, null, 'acknowledge applies before the following save')
+    assert.equal((await store.read(source.outlinePath))?.text, 'after ack')
+    assert.deepEqual(await store.readUndo(source.outlinePath, 'after ack'), { value: 2 })
+    const versions = join(journalDir, 'versions', keyOf(source.outlinePath))
+    assert.deepEqual(readdirSync(versions).map(file => JSON.parse(readFileSync(join(versions, file), 'utf8')).text).sort(),
+      ['in flight', 'latest before ack', 'after ack'].sort())
+  } finally {
+    release()
+    await writing
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+for (const phase of ['before rename', 'after Markdown rename']) {
+  test(`a process crash ${phase} leaves a complete journal draft`, async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'tw-journal-crash-'))
+    const source = { outlinePath: join(dir, 'talk-outline.md'), baseDiskHash: baseHash, appVersion: 'test' }
+    const journalDir = join(dir, 'journal')
+    try {
+      await createEditorJournal(journalDir).save(source, 'old draft')
+      // Crash the real writer in a child process. The hook reports the precise boundary
+      // and keeps the child alive until this test sends SIGKILL.
+      const code = `
+        import fs from 'node:fs/promises'
+        import { createEditorJournal } from ${JSON.stringify(new URL('../src/main/editor-journal.ts', import.meta.url).href)}
+        const [dir, source, phase] = process.argv.slice(1)
+        const pause = () => new Promise(() => {
+          console.log('write paused')
+          setInterval(() => {}, 1000)
+        })
+        const rename = fs.rename
+        fs.rename = async (from, to) => {
+          if (to.endsWith('.md') && phase === 'before rename') await pause()
+          await rename(from, to)
+          if (to.endsWith('.md') && phase === 'after Markdown rename') await pause()
+        }
+        await createEditorJournal(dir).save(JSON.parse(source), 'new draft')
+      `
+      const child = spawn(process.execPath, ['--disable-warning=MODULE_TYPELESS_PACKAGE_JSON', '--input-type=module', '-e', code,
+        journalDir, JSON.stringify(source), phase], { stdio: ['ignore', 'pipe', 'inherit'] })
+      const lines = createInterface({ input: child.stdout })
+      const exited = once(child, 'exit')
+      try {
+        const result = await Promise.race([once(lines, 'line').then(([line]) => line), exited.then(() => 'child exited')])
+        assert.equal(result, 'write paused')
+      } finally {
+        child.kill('SIGKILL')
+        await exited
+        lines.close()
+      }
+      const reopened = createEditorJournal(journalDir)
+      const expected = phase === 'before rename' ? 'old draft' : 'new draft'
+      assert.equal((await reopened.read(source.outlinePath))?.text, expected)
+      await reopened.freezeCurrent(source.outlinePath, () => false)
+      const offer = await reopened.offered(source.outlinePath, baseHash)
+      assert.equal(offer?.text, expected)
+      assert.equal(offer?.canRestore, phase === 'before rename', 'a stale sidecar cannot authorise Restore')
+    } finally { rmSync(dir, { recursive: true, force: true }) }
+  })
+}
+
+test('the asynchronous writer flushes the renamed directory entry', { skip: process.platform === 'win32' }, async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'tw-journal-dir-sync-'))
+  const target = join(dir, 'draft.md')
+  const steps = []
+  const open = fs.open
+  t.mock.method(fs, 'open', async (path, ...args) => {
+    const handle = await open(path, ...args)
+    const sync = handle.sync.bind(handle)
+    t.mock.method(handle, 'sync', async () => {
+      steps.push(path === dir ? 'flush directory' : 'flush temporary file')
+      if (path === dir) assert.equal(readFileSync(target, 'utf8'), 'draft')
+      await sync()
+    })
+    return handle
+  })
+  try {
+    const staged = await stageTextAtomicAsync(target, 'draft', 0o600)
+    assert.deepEqual(steps, ['flush temporary file'])
+    await staged.commit()
+    assert.deepEqual(steps, ['flush temporary file', 'flush directory'])
+  } finally { rmSync(dir, { recursive: true, force: true }) }
 })

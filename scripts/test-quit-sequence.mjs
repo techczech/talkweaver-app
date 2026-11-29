@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { EventEmitter, once } from 'node:events'
 import { existsSync, writeFileSync } from 'node:fs'
-import { mkdtemp, rm } from 'node:fs/promises'
+import fs, { mkdtemp, rm } from 'node:fs/promises'
 import { constants, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setImmediate as nextTurn } from 'node:timers/promises'
@@ -10,6 +10,8 @@ import { test } from 'node:test'
 import { mainSourceFileAt, readMainSource } from './lib/read-source.mjs'
 import { createQuitSequence } from '../src/main/quit-sequence.ts'
 import { createDirectoryWatchService } from '../src/main/directory-watch.ts'
+import { createEditorJournal } from '../src/main/editor-journal.ts'
+import { writeQueuesBusy } from '../src/main/write-queues.ts'
 
 function deferred() {
   let resolve
@@ -198,6 +200,40 @@ test('an abandoned native restart still exits once will-quit has started closing
   assert.deepEqual(h.trace, ['windows', 'settings', 'workers', 'windows'])
   assert.equal(h.quits(), 2)
   assert.equal(h.exits(), 1)
+})
+
+test('will-quit waits at most three seconds for a stuck editor journal write', async t => {
+  const registration = readMainSource().match(/^quitSequence\.add\(\{\n  name: 'Flush editor recovery journal'.*?^\}\)/ms)?.[0]
+  assert.ok(registration)
+  const dir = await mkdtemp(join(tmpdir(), 'tw-quit-journal-'))
+  const editorJournal = createEditorJournal(join(dir, 'journal'))
+  const h = harness(), flushing = deferred(), release = deferred()
+  Function('quitSequence', 'writeQueuesBusy', 'editorJournal', registration)(h.sequence, writeQueuesBusy, editorJournal)
+  const open = fs.open
+  t.mock.method(fs, 'open', async (...args) => {
+    const handle = await open(...args)
+    const sync = handle.sync.bind(handle)
+    t.mock.method(handle, 'sync', async () => { flushing.resolve(); await release.promise; await sync() })
+    return handle
+  })
+  const saving = editorJournal.save({
+    outlinePath: join(dir, 'talk-outline.md'), baseDiskHash: 'a'.repeat(64), appVersion: 'test',
+  }, 'draft')
+  try {
+    await Promise.race([flushing.promise, saving.then(() => assert.fail('the write did not pause'))])
+    t.mock.timers.enable({ apis: ['setTimeout'] })
+    h.app.quit()
+    t.mock.timers.tick(2999)
+    assert.equal(h.exits(), 0, 'Quit holds the application while the journal is still flushing')
+    t.mock.timers.tick(1)
+    await settleQuit()
+    assert.equal(h.exits(), 1)
+    assert.match(h.errors[0][1].message, /Timed out after 3000 ms/)
+  } finally {
+    release.resolve()
+    await saving
+    await rm(dir, { recursive: true, force: true })
+  }
 })
 
 test('settlement from a cancelled hold cannot continue work or reissue quit', async () => {

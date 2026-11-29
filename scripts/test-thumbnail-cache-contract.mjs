@@ -17,3 +17,8 @@ assert.equal(typeof preview.retainMatchingThumbnails,'function','renderer retent
 assert.deepEqual(preview.retainMatchingThumbnails(oldMap,rows,[rows[2],rows[1]]),{'two-render':'two.png','one-render':'one.png','one-render__0':'part.png'},'reorder retains only matched picture identities, including carousel parts')
 assert.deepEqual(preview.retainMatchingThumbnails(oldMap,rows,[{...rows[1],thumbnail_hash:'c'.repeat(64)}]),{},'font/media/section changes cannot leave an old picture visible under an unchanged model key')
 assert.deepEqual(preview.retainMatchingThumbnails(oldMap,rows,[rows[0]]),{},'legacy rows without exact picture fingerprints never retain an old image')
+
+const restamped = {...rows[1], render_hash:'one-saved-render'}
+assert.deepEqual(preview.retainMatchingThumbnails(oldMap, rows, [restamped]), {
+  'one-saved-render':'one.png', 'one-saved-render__0':'part.png'
+}, 'an unchanged artwork fingerprint survives the saved projection key transition')

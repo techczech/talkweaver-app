@@ -115,14 +115,14 @@ function SlideCard({ row, pictures, selected, chosenByUser, saved, disk, disable
 }
 
 interface Props {
-  path: string; title: string; review: SlideMergeReview; busy: boolean; saving: boolean
+  path: string; title: string; review: SlideMergeReview; busy: boolean; saving: boolean; stillWriting: boolean; dismissible: boolean
   stale: 'disk' | 'review' | null; error: string | null; wholeTalk: boolean
   onApply(generation: string, choices: SlideMergeChoices): void
   onDismiss(): void
   onRefresh(): void
 }
 
-export default function SlideMergeCards({ path, title, review, busy, saving, stale, error, wholeTalk, onApply, onDismiss, onRefresh }: Props) {
+export default function SlideMergeCards({ path, title, review, busy, saving, stillWriting, dismissible, stale, error, wholeTalk, onApply, onDismiss, onRefresh }: Props) {
   const dialog = useRef<HTMLDialogElement>(null)
   const body = useRef<HTMLDivElement>(null)
   const heading = useRef<HTMLHeadingElement>(null)
@@ -182,10 +182,12 @@ export default function SlideMergeCards({ path, title, review, busy, saving, sta
     </div>
   }
 
+  const decideLater = stillWriting ? 'Close this review. The merge will keep saving.'
+    : 'Nothing is written. The disk version stays in the file and this window keeps your unsaved text.'
   const details = review.details
   const order = review.order
   return <dialog ref={dialog} className="merge-cards" aria-labelledby="merge-cards-title" data-testid="outline-merge-sheet"
-    onCancel={event => { event.preventDefault(); if (!busy) onDismiss() }}
+    onCancel={event => { event.preventDefault(); if (dismissible) onDismiss() }}
     onClose={event => {
       const element = event.currentTarget
       if (!element.isConnected || element.open) return
@@ -256,7 +258,7 @@ export default function SlideMergeCards({ path, title, review, busy, saving, sta
     <footer className="merge-cards-footer">
       <div className="merge-cards-receipt">
         <p role="status" className={ready ? undefined : 'merge-cards-warning'}>
-          {saving ? 'Saving the merge… Editing is paused.' : ready
+          {stillWriting ? 'Still writing the merge… Editing is paused until the save finishes.' : saving ? 'Saving the merge… Editing is paused.' : ready
             ? <>After applying: <strong>{mergeResultText(summary)}</strong> {summary.unchanged} unchanged. The file will have {summary.total} {summary.total === 1 ? 'slide' : 'slides'}.</>
             : <><AlertTriangle size={14} /><strong>{waitingText}.</strong> {!whole && <button className="merge-cards-link" type="button" disabled={busy} onClick={nextChoice}>Show the next one</button>}</>}
         </p>
@@ -266,12 +268,12 @@ export default function SlideMergeCards({ path, title, review, busy, saving, sta
         <p><Undo2 size={13} /><span>Undo (⌘Z) restores this window. After Undo and autosave, disk edits are in the recovery copy. Older copies are kept for up to 14 days (20 copies per talk).</span></p>
       </div>
       <div className="merge-cards-footer-actions">
-        <button type="button" disabled={busy} onClick={onDismiss} aria-label="Decide later" aria-description="Nothing is written. The disk version stays in the file and this window keeps your unsaved text.">
-          <strong>Decide later</strong><small>Nothing is written. The disk version stays in the file and this window keeps your unsaved text.</small>
+        <button type="button" disabled={!dismissible} onClick={onDismiss} aria-label="Decide later" aria-description={decideLater}>
+          <strong>Decide later</strong><small>{decideLater}</small>
         </button>
         <button type="button" className="merge-cards-apply" disabled={busy || !!stale || !ready} onClick={() => onApply(review.generation, effectiveChoices)}
           aria-label={saving ? 'Saving the merge' : 'Apply to the file'}>
-          <strong><Check size={15} />{saving ? 'Saving the merge…' : 'Apply to the file'}</strong>
+          <strong><Check size={15} />{stillWriting ? 'Still writing…' : saving ? 'Saving the merge…' : 'Apply to the file'}</strong>
           <small>{saving ? 'Editing is paused' : stale ? 'Refresh the review first' : ready ? `Saves the talk with ${summary.total} ${summary.total === 1 ? 'slide' : 'slides'}` : waiting ? `Choose for ${waiting} more ${waiting === 1 ? 'slide' : 'slides'} first` : 'Finish choosing first'}</small>
         </button>
       </div>

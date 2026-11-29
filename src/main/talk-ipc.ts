@@ -4,7 +4,7 @@ import { TAKES_OFF_ERROR } from '../shared/recording-takes'
 import { slideKindPreservesOtherRoles } from '../shared/slide-text-kind'
 import { saveOfflinePage } from './offline-page'
 import type { MediaPublishChoice } from '../shared/publish-status'
-import { planCompetingLayoutRepair, type CompetingLayoutSave } from '../shared/competing-layout-repair'
+import { noEffectTagFindings, planCompetingLayoutRepair, type CompetingLayoutSave } from '../shared/competing-layout-repair'
 import { parseOutlineSaveIdentity } from '../shared/outline-save-identity'
 import type { SlideMergeChoices } from '../shared/outline-merge'
 import { join, basename, dirname, extname } from 'path'
@@ -56,6 +56,14 @@ function readLayoutRepair(value: unknown): CompetingLayoutSave | null {
   if (typeof before !== 'string' || typeof headingLine !== 'number' ||
       !Number.isSafeInteger(headingLine) || headingLine < 1) return null
   const kind = 'kind' in value ? value.kind : undefined
+  if (kind === 'no-effect-tag') {
+    const token = 'token' in value ? value.token : null
+    if (!token || typeof token !== 'object' || !('line' in token) || !('column' in token)) return null
+    const { line, column } = token
+    if (typeof line !== 'number' || !Number.isSafeInteger(line) || line < headingLine ||
+        typeof column !== 'number' || !Number.isSafeInteger(column) || column < 1) return null
+    return { before, headingLine, kind, token: { line, column } }
+  }
   if (kind !== undefined && kind !== 'list-without-points') return null
   return { before, headingLine, ...(kind ? { kind } : {}) }
 }
@@ -66,7 +74,7 @@ export function registerTalkIpc(host: TalkIpcHost): void {
     ipcMain, BrowserWindow, E2E, TAKES_ENABLED, app, assetRootsFor, attachLivePageHost, attachLiveWindow,
     browserThumbnailMediaOptions, buildTalkPresentFile, buildVaultAssetIndex,
     cancelQuitAttempt, checkEmbedUrl, crossVaultTools, currentVaultRoot, deckWindowOpenOpts, dialog,
-    editorJournal, editorJournalSources, editorRevisions, editorWindows, extractDeckEmbeds, findTalks, getCompilerPath, getConfig, guideLearn,
+    editorJournal, editorJournalSources, editorRevisions, editorWindows, extractDeckEmbeds, findTalks, fingerprintDoctorCompile, getCompilerPath, getConfig, guideLearn,
     htmlPageRunImport, invalidateVaultCaches, lastSaveFailed, lastUnsavedText,
     latestThumbnailRequest, ledgerSeal, livePageAllowance, livePageHosts, livePresenterContexts,
     localHandoutWorkerBaseUrl, logThumbnails, maybeOfferOutlineMigration, metadataDefaults, mkdirInVault,
@@ -117,14 +125,50 @@ export function registerTalkIpc(host: TalkIpcHost): void {
     }
   })
 
-  ipcMain.handle('talk:verify-layout-repair', async (event, outlinePath: string, before: string, after: string, headingLine?: number): Promise<boolean | null> => {
+  const doctorScans = new Map<number, { id: string; controller: AbortController }>()
+  ipcMain.on('talk:cancel-no-effect-tags', (event, id: unknown) => {
+    const scan = doctorScans.get(event.sender.id)
+    if (scan && scan.id === id) scan.controller.abort()
+  })
+  ipcMain.handle('talk:scan-no-effect-tags', async (event, outlinePath: unknown, text: unknown, id: unknown) => {
+    const { sender } = event
+    if (typeof outlinePath !== 'string' || typeof text !== 'string' ||
+        typeof id !== 'string' || !id || id.length > 64) return []
+    const owner = sender.id
+    const isOpen = () => editorWindows.get(owner)?.outlinePath === outlinePath && !outlineRefused(outlinePath)
+    if (!isOpen()) return []
+    doctorScans.get(owner)?.controller.abort()
+    const controller = new AbortController()
+    const cancel = () => controller.abort()
+    doctorScans.set(owner, { id, controller })
+    sender.once('destroyed', cancel)
+    try {
+      const findings = await noEffectTagFindings(text, async (source) =>
+        isOpen() ? fingerprintDoctorCompile(outlinePath, source, controller.signal) : null, controller.signal)
+      return !controller.signal.aborted && isOpen() ? findings : []
+    } catch {
+      return []
+    } finally {
+      sender.removeListener('destroyed', cancel)
+      if (doctorScans.get(owner)?.controller === controller) doctorScans.delete(owner)
+    }
+  })
+
+  ipcMain.handle('talk:verify-layout-repair', async (event, outlinePath: string, before: string, after: string, target?: unknown): Promise<boolean | null> => {
     const isOpen = () => editorWindows.get(event.sender.id)?.outlinePath === outlinePath && !outlineRefused(outlinePath)
     if (typeof outlinePath !== 'string' || typeof before !== 'string' || typeof after !== 'string' || !isOpen()) return null
     try {
-      if (headingLine !== undefined) {
-        if (!Number.isSafeInteger(headingLine) || headingLine < 1) return null
-        const plan = planCompetingLayoutRepair(before, headingLine, 'list-without-points')
+      const repair = target && typeof target === 'object' ? readLayoutRepair({ ...target, before }) : null
+      if (target !== undefined && !repair) return null
+      if (repair) {
+        const plan = planCompetingLayoutRepair(before, repair.headingLine, repair.kind, repair.token)
         if (!plan.ok || plan.text !== after) return false
+      }
+      if (repair?.kind === 'no-effect-tag') {
+        const original = await fingerprintDoctorCompile(outlinePath, before)
+        if (original === null || !isOpen()) return null
+        const repaired = await fingerprintDoctorCompile(outlinePath, after)
+        return repaired !== null && isOpen() ? original === repaired : null
       }
       const compilerDir = getCompilerPath()
       if (!compilerDir) return null
@@ -135,8 +179,8 @@ export function registerTalkIpc(host: TalkIpcHost): void {
       const read = async (text: string) => {
         const build = await prepareTalk(outlinePath, text, undefined, undefined, 'variant', undefined, { preview: false })
         if (!build) return null
-        if (headingLine === undefined) return signature(build.model)
-        const index = build.rows?.findIndex(row => row.source_line === headingLine) ?? -1
+        if (repair?.kind !== 'list-without-points') return signature(build.model)
+        const index = build.rows?.findIndex(row => row.source_line === repair.headingLine) ?? -1
         const id = build.rows?.[index]?.slide_id
         return typeof id === 'string' ? signature(build.model, { index, id }) : null
       }
@@ -301,6 +345,8 @@ export function registerTalkIpc(host: TalkIpcHost): void {
         const openingEditor = editorWindows.get(event.sender.id)
         const claimed = openingEditor?.outlinePath
         if (claimed && outlineIdentity(claimed).key === outlineIdentity(outlinePath).key) {
+          const stillOpening = () => editorWindows.get(event.sender.id) === openingEditor &&
+            openingEditor.outlinePath === claimed && !openingEditor.win.isDestroyed()
           const mtime = loaded === text ? savedAt : statSync(outlinePath, { throwIfNoEntry: false })?.mtimeMs
           const realPath = canonicalOutlinePath(outlinePath)
           const baseDiskHash = editorTextHash(loaded)
@@ -318,17 +364,20 @@ export function registerTalkIpc(host: TalkIpcHost): void {
               }).text === loaded
             } catch { return false }
           }
-          try { editorJournal.resumeMoves() } catch (error) { console.error('[editor-journal] resume move', error) }
+          try { await editorJournal.resumeMoves() } catch (error) { console.error('[editor-journal] resume move', error) }
           try {
-            editorJournal.freezeCurrent(realPath, equivalent)
-            await outlineRecovery.take(realPath, copy => {
-              if (!equivalent(copy.text)) editorJournal.freeze(realPath, copy)
+            if (!stillOpening()) return null
+            await editorJournal.freezeCurrent(realPath, equivalent)
+            if (!stillOpening()) return null
+            await outlineRecovery.take(realPath, async copy => {
+              if (!stillOpening()) throw new Error('Editor changed while opening recovery')
+              if (!equivalent(copy.text)) await editorJournal.freeze(realPath, copy)
             })
           } catch (error) {
             console.error('[editor-journal] could not preserve the previous draft', error)
             return null
           }
-          if (editorWindows.get(event.sender.id) !== openingEditor || openingEditor?.win.isDestroyed()) return null
+          if (!stillOpening()) return null
           outlineDiskGuard.track(String(event.sender.id), outlinePath, loaded, mtime)
           editorJournalSources.set(event.sender.id, { outlinePath, realPath, baseDiskHash })
           // The text loaded is the file's, at the editor's revision now (editor-revisions.ts).
@@ -367,6 +416,11 @@ export function registerTalkIpc(host: TalkIpcHost): void {
     }
     return outlineSlideMerge.apply(String(event.sender.id), path, generation, choices as SlideMergeChoices)
   })
+
+  ipcMain.handle('talk:outline-wait-slide-merge', (event, path: unknown, generation: unknown) =>
+    typeof path === 'string' && typeof generation === 'string'
+      ? outlineSlideMerge.waitForWrite(String(event.sender.id), path, generation)
+      : { ok: false, reason: 'stale-plan', error: 'Open a merge review first.' })
 
   // Review pictures are compiled from the trusted snapshots and keyed by source line, including
   // slides that have yet to receive an ID. Render only the rows that the review actually shows.
@@ -414,7 +468,10 @@ export function registerTalkIpc(host: TalkIpcHost): void {
       const revision = opts?.revision
       if (accepted.ok && /^[a-f0-9]{64}$/.test(hash)) {
         const source = journalSource(event.sender.id, outlinePath)
-        if (source) source.baseDiskHash = hash
+        if (source) {
+          source.baseDiskHash = hash
+          delete source.acknowledgedSaveHash
+        }
       }
       if (accepted.ok && opts?.keepPending !== true && typeof revision === 'number' && Number.isSafeInteger(revision) && revision >= 0) {
         editorRevisions.loaded(event.sender.id, revision)
@@ -481,23 +538,18 @@ export function registerTalkIpc(host: TalkIpcHost): void {
   ipcMain.handle('talk:journal', async (event, outlinePath: unknown, text: unknown, undo?: EditorUndoSnapshot) => {
     const source = journalSource(event.sender.id, outlinePath)
     if (!source || typeof text !== 'string') return false
-    const sequence = source.journalSequence = (source.journalSequence ?? 0) + 1
     try {
       const textHash = editorTextHash(text)
+      const history = undo && typeof undo.history === 'object' && undo.history !== null ? undo.history : undefined
       if (undo?.dirty === false || textHash === source.baseDiskHash) {
-        // A clean flag alone cannot retire earlier text. A successful write covers a lagging
-        // journal, and undo to the loaded text can be confirmed against the file itself.
-        if (textHash === source.acknowledgedSaveHash) editorJournal.discard(source.realPath)
-        else if (editorJournal.read(source.realPath)) {
-          const disk = await readFileAsync(source.realPath, 'utf8').catch(() => null)
-          if (journalSource(event.sender.id, outlinePath) !== source || sequence !== source.journalSequence) return false
-          editorJournal.freezeCurrent(source.realPath, draft => disk === text || disk === draft)
-        }
+        // An acknowledged save covers a lagging journal. Returning to the editor's
+        // accepted base is an undo to that baseline. Other clean reports keep a frozen copy.
+        const verified = textHash === source.acknowledgedSaveHash ||
+          (textHash === source.baseDiskHash && !outlineDiskGuard.pendingFor(String(event.sender.id)))
+        await editorJournal.clean(source.realPath, text, verified, history)
       } else {
-        editorJournal.save({ outlinePath: source.realPath, baseDiskHash: source.baseDiskHash, appVersion: app.getVersion() }, text)
+        await editorJournal.save({ outlinePath: source.realPath, baseDiskHash: source.baseDiskHash, appVersion: app.getVersion() }, text, history)
       }
-      if (undo && typeof undo.history === 'object' && undo.history !== null)
-        editorJournal.saveUndo(source.realPath, text, undo.history)
       return true
     } catch (error) { console.error('[editor-journal] save', error); return false }
   })
@@ -506,12 +558,16 @@ export function registerTalkIpc(host: TalkIpcHost): void {
     return source && typeof text === 'string' ? editorJournal.readUndo(source.realPath, text) : null
   })
 
-  ipcMain.handle('talk:outline-recovery', (event, outlinePath: unknown, offerId?: unknown) => {
+  ipcMain.handle('talk:outline-recovery', async (event, outlinePath: unknown, offerId?: unknown) => {
     if (typeof outlinePath !== 'string' || !outlineDiskGuard.owns(String(event.sender.id), outlinePath) ||
         (offerId !== undefined && typeof offerId !== 'string')) return null
     const source = journalSource(event.sender.id, outlinePath)
     if (!source) return null
-    try { return editorJournal.offered(source.realPath, source.baseDiskHash, offerId) }
+    try {
+      const offer = await editorJournal.offered(source.realPath, source.baseDiskHash, offerId)
+      if (journalSource(event.sender.id, outlinePath) !== source) return null
+      return offer && { ...offer, canRestore: !!offer.baseDiskHash && offer.baseDiskHash === source.baseDiskHash }
+    }
     catch (error) { console.error('[editor-journal] read offer', error); return null }
   })
 
@@ -520,11 +576,10 @@ export function registerTalkIpc(host: TalkIpcHost): void {
     try {
       if (offerId !== undefined) {
         const source = journalSource(event.sender.id, outlinePath)
-        return !!source && typeof offerId === 'string' && editorJournal.dismissOffer(source.realPath, offerId)
+        return !!source && typeof offerId === 'string' && await editorJournal.dismissOffer(source.realPath, offerId)
       }
       const real = canonicalOutlinePath(outlinePath)
-      editorJournal.discard(real)
-      await outlineRecovery.clear(real)
+      await outlineRecovery.clear(real, editorJournal.discard(real))
       return true
     } catch { return false }
   })
@@ -535,8 +590,11 @@ export function registerTalkIpc(host: TalkIpcHost): void {
   ipcMain.handle('talk:outline-discard', async (event, outlinePath: unknown) => {
     if (typeof outlinePath !== 'string' || !outlinePath || !outlineDiskGuard.owns(String(event.sender.id), outlinePath)) return false
     editorRevisions.discarded(event.sender.id)
-    try { editorJournal.discard(canonicalOutlinePath(outlinePath)) } catch { /* best effort */ }
-    try { await outlineRecovery.clear(canonicalOutlinePath(outlinePath)) } catch { /* best effort */ }
+    const source = journalSource(event.sender.id, outlinePath)
+    if (source) editorJournalSources.delete(event.sender.id)
+    const real = source?.realPath ?? canonicalOutlinePath(outlinePath)
+    const discarded = editorJournal.discard(real).catch(() => undefined)
+    await outlineRecovery.clear(real, discarded).catch(() => undefined)
     return true
   })
 

@@ -1,4 +1,5 @@
 import { taskGroupFields, type TaskGroupFields } from './task-groups.ts'
+import { TABLE_ACTIONS, TABLE_COMMAND_IDS } from './objects/table-commands.ts'
 
 // 'slide-picker' is the ⌘S slide picker (SlideBrowser + its Find a talk box): its own surface with its own
 // keys, so its S (select section) and the Talks panel's S (sort, 'browser' scope) are two surfaces'
@@ -8,7 +9,7 @@ import { taskGroupFields, type TaskGroupFields } from './task-groups.ts'
 // explanation; the rule behind all of them is that a chord already held anywhere in the app, by a reserved
 // chord (ADR-0011) or by the OS or Electron's default menu is not taken, even though the Tools window is a
 // window of its own and would not clash in practice. ⌘⇧R belongs to Research; Force Reload is removed.
-export const SHORTCUT_SCOPES = ['app', 'editor', 'browser', 'vault-explorer', 'slide-picker', 'image-drawer', 'layout-picker', 'inspector', 'presenter', 'picker', 'pathway', 'studio', 'talktext', 'importer', 'tools', 'research'] as const
+export const SHORTCUT_SCOPES = ['app', 'editor', 'browser', 'vault-explorer', 'slide-picker', 'image-drawer', 'layout-picker', 'inspector', 'presenter', 'picker', 'pathway', 'studio', 'talktext', 'importer', 'tools', 'research', 'talk-search'] as const
 export type ShortcutScope = (typeof SHORTCUT_SCOPES)[number]
 
 export interface ShortcutEntry extends TaskGroupFields {
@@ -38,6 +39,9 @@ const entries = (scope: ShortcutScope, rows: ShortcutRow[]): ShortcutEntry[] =>
   }))
 
 export const SHORTCUT_REGISTRY: ShortcutEntry[] = [
+  ...entries('app', TABLE_COMMAND_IDS.map(id => [
+    id, '— · ⌘⇧P', [], TABLE_ACTIONS[id][0], 'Acts on the table or selected cell. No default key.', 'Slides', true,
+  ])),
   // Picker repeat keys have their own scope; they never consume outline typing.
   ...entries('research', [
     ['research.insert', "\u21b5", ["Enter"], "Insert research at cursor", "Insert research at cursor in the research panel or quick picker.", 'Research'],
@@ -62,6 +66,13 @@ export const SHORTCUT_REGISTRY: ShortcutEntry[] = [
     ['research.insert-here', '— · ⌘⇧P', [], 'Insert research from another talk', 'Insert research from another talk for the selected item in Research.', 'Research', true],
     ['research.retry', "\u2014 \u00b7 \u2318\u21e7P", [], "Reload research", "Reload research in the research panel or quick picker.", 'Research', true],
   ]),
+  ...entries('talk-search', [
+    ['talk-search-move-next', '↓', ['ArrowDown'], 'Highlight the next search match', 'Highlight the next search match in the Find panel.', 'Find & insert'],
+    ['talk-search-move-previous', '↑', ['ArrowUp'], 'Highlight the previous search match', 'Highlight the previous search match in the Find panel.', 'Find & insert'],
+    ['talk-search-go', '↵', ['Enter'], 'Go to the highlighted search match', 'Go to the highlighted search match in the Find panel.', 'Find & insert'],
+    ['talk-search-go-previous', '⇧↵', ['Shift-Enter'], 'Go to the previous search match', 'Go to the previous search match in the Find panel.', 'Find & insert'],
+    ['talk-search-close', 'Esc', ['Escape'], 'Close in-talk search', 'Close in-talk search in the Find panel.', 'Find & insert'],
+  ]),
   ...entries('app', [
     ['app.research-panel', '⌘⇧R', ['Mod-Shift-r'], 'Research', 'Opens or closes the docked research panel.', 'Research'],
     ['app.research-find', '⌘⌥R', ['Mod-Alt-r'], 'Find in research…', 'Opens the research quick picker. Option keeps the panel toggle on Command-Shift-R.', 'Research'],
@@ -74,15 +85,16 @@ export const SHORTCUT_REGISTRY: ShortcutEntry[] = [
     ['app.context-menu', '⌘K', ['Mod-k'], 'Actions here', 'Opens Actions here: what you can do where the caret, the selected slide or the selected row is.', 'App'],
     ['app.layout-picker', '⌘L', ['Mod-l'], 'Layout picker: Open', 'Opens the layout picker in the Inspector column for the current slide; pressed again, it closes and puts the slide back.', 'Find & insert'],
     ['app.edit-image', '— · ⌘⇧P', [], 'Crop and mark up image', 'Opens the editor for the pooled image at the cursor. No default key; rebindable.', 'Find & insert', true],
-    ['app.icon-picker', '⌘I', ['Mod-i'], 'Insert icon', 'Places an icon beside a title, paragraph or list item at the cursor, in Plain or Markdown view.', 'Find & insert'],
+    ['app.icon-picker', '⌘I', ['Mod-i'], 'Insert icon', 'Places an icon on the selected table cell, title, paragraph or list item.', 'Find & insert'],
     ['app.image-search', '⌘⇧I', ['Mod-Shift-i'], 'Find images', 'Opens or closes the image drawer beside the editor: screenshots, images from old PowerPoints and pictures from your talks.', 'Find & insert'],
     ['app.find-slides', '⌥⌘G', ['Mod-Alt-g'], 'Find slides in this talk', 'Opens Find in the sidebar to go to a slide in the current talk.', 'Find & insert'],
     ['app.find-icons', '⌘⌥⇧I', ['Mod-Alt-Shift-i'], 'Find icons', 'Opens Find in the sidebar to search for and insert an icon at the caret.', 'Find & insert'],
     ['app.set-aside', '⌘⌥S', ['Mod-Alt-s'], 'Set aside in Slide Scratchpad', 'Copies selected slides to the Slide Scratchpad before removing them from the talk. Undo restores the outline.', 'Slides'],
     ['app.grid-search', '⌘⌥F', ['Mod-Alt-f'], 'Search slides in the grid', 'Shows the grid and moves focus to its search box. The outline search and the grid search are one query.', 'Slides'],
-    ['app.search-next', '⌘⌥J', ['Mod-Alt-j'], 'Next search result', 'Moves to the next slide that matches the search in the grid or the outline.', 'Slides'],
-    ['app.search-previous', '⌘⌥⇧J', ['Mod-Alt-Shift-j'], 'Previous search result', 'Moves to the previous slide that matches the search in the grid or the outline.', 'Slides'],
-    ['app.find', '⌘F', ['Mod-f'], 'Find in outline', 'Opens text search in the current outline editor.', 'Find & insert'],
+    ['app.search-next', '⌘⌥J', ['Mod-Alt-j', 'Mod-g'], 'Next search result', 'Moves to the next match in the current talk, also with Command-G.', 'Slides'],
+    ['app.search-previous', '⌘⌥⇧J', ['Mod-Alt-Shift-j', 'Mod-Shift-g'], 'Previous search result', 'Moves to the previous match in the current talk, also with Shift-Command-G.', 'Slides'],
+    ['app.replace-in-talk', '—', [], 'Replace in this talk…', 'Shows the Replace controls for in-talk search.', 'Find & insert', true],
+    ['app.find', '⌘F', ['Mod-f'], 'Find in this talk', 'Opens the matches in the current talk.', 'Find & insert'],
     ['app.where-used', '⌘⇧U', ['Mod-Shift-u'], 'Where used and versions', 'Shows where the current slide is reused and its available versions.', 'Slides'],
     ['app.slide-focus', '⌘⌥⇧F', ['Mod-Alt-Shift-f'], 'Focus current slide', 'Scopes editing and live preview to the current slide.', 'Slides'],
     ['app.command-palette', '⌘⇧P', ['Mod-Shift-p'], 'Command palette', 'Opens the searchable list of application commands.', 'App'],

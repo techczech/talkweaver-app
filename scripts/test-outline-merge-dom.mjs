@@ -28,7 +28,6 @@ const guard = createOutlineDiskGuard({
   watch() {}, unwatch() {},
   notify: (_owner, outlinePath, change) => { void page?.evaluate(({outlinePath,change}) => window.diskEvent?.({outlinePath,change}), {outlinePath,change}).catch(() => {}) },
 })
-configureTalkWriter({ editorBufferFor: () => null, diskGuard: guard })
 const slideMerge = createOutlineSlideMerge({
   guard, recovery: { async preserveMerge(path, sources, use) {
     if (await page.evaluate(() => window.failRecovery)) throw new Error('unwritable archive')
@@ -40,6 +39,14 @@ const slideMerge = createOutlineSlideMerge({
   stageInWindow: (_owner, request) => page.evaluate(request => window.commands.current.commitSlideMerge(request), request),
 })
 let writeDuringSlideMerge, loseMergeWriteReply = false
+let holdCommit = false, resumeCommit, resumeMergeReply
+let holdMergeReply = false
+let holdEarlierWrite = false, resumeEarlierWrite
+configureTalkWriter({ editorBufferFor: () => null, diskGuard: guard,
+  async afterTruncate() {
+    if (holdCommit) await new Promise(resolve => { resumeCommit = resolve })
+  },
+})
 try {
   await build({ stdin: { contents: `
 import React,{useEffect,useRef,useState} from 'react'
@@ -55,7 +62,7 @@ import SlideDiskReview from './src/renderer/src/components/SlideDiskReview.tsx'
 import Inspector from './src/renderer/src/components/Inspector.tsx'
 import {panelEdit} from './src/renderer/src/components/rightPanelDesigns.ts'
 import {singleSlideDiskReview} from './src/renderer/src/lib/slideDiskReview.ts'
-window.tw={shell:{showInFolder:async path=>{window.revealed=path;return true}},slide:{renderPreview:async()=>null},talk:{planSlideMerge:p=>window.ipcPlan(p),applySlideMerge:(p,g,c)=>window.ipcApply(p,g,c),slideMergePictures:async()=>({}),readOutline:(p)=>window.ipcRead(p),writeOutline:(p,t,o)=>window.ipcWrite(p,t,o),outlineDiskVersion:p=>window.ipcDisk(p),acceptOutlineDiskVersion:(p,h,o)=>window.ipcAccept(p,h,o),preserveOutlineMerge:(p,s)=>window.failRecovery?Promise.resolve(null):window.ipcPreserve(p,s),outlineRecovery:p=>window.ipcRecovery(p),discardOutlineRecovery:p=>window.ipcClear(p),discardRemovedOutline:p=>window.ipcClear(p),onOutlineChangedOnDisk:fn=>{window.diskEvent=fn;return()=>{window.diskEvent=null}}},vault:{onTalkMetaUpdated:()=>()=>{}},workFiles:{list:async()=>null},icons:{svg:async()=>null}}
+window.tw={shell:{showInFolder:async path=>{window.revealed=path;return true}},slide:{renderPreview:async()=>null},talk:{planSlideMerge:p=>window.ipcPlan(p),applySlideMerge:(p,g,c)=>window.ipcApply(p,g,c),waitForSlideMerge:(p,g)=>window.ipcWaitForMerge(p,g),slideMergePictures:async()=>({}),readOutline:(p)=>window.ipcRead(p),writeOutline:(p,t,o)=>window.ipcWrite(p,t,o),outlineDiskVersion:p=>window.ipcDisk(p),acceptOutlineDiskVersion:(p,h,o)=>window.ipcAccept(p,h,o),preserveOutlineMerge:(p,s)=>window.failRecovery?Promise.resolve(null):window.ipcPreserve(p,s),outlineRecovery:p=>window.ipcRecovery(p),discardOutlineRecovery:p=>window.ipcClear(p),discardRemovedOutline:p=>window.ipcClear(p),onOutlineChangedOnDisk:fn=>{window.diskEvent=fn;return()=>{window.diskEvent=null}}},vault:{onTalkMetaUpdated:()=>()=>{}},workFiles:{list:async()=>null},icons:{svg:async()=>null}}
 function Fixture(){
  const read=useRef(null),replace=useRef(null),cmd=useRef(null)
  const [content,setContent]=useState(window.source),[showPicture,setShowPicture]=useState(false)
@@ -83,7 +90,7 @@ function Fixture(){
        keep={()=>guard.applyMerge(guard.mergeReview.generation,{})} putBack={()=>guard.applyMerge(guard.mergeReview.generation,{},'put-back')} close={guard.dismissMerge}/>
    : guard.mergeReview&&<OutlineMergeSheet key={guard.mergeReview.generation} review={guard.mergeReview} busy={guard.busy} onApply={()=>guard.applyMerge(guard.mergeReview.generation,{})} onDismiss={guard.dismissMerge}/>}
  {guard.slideReview&&<SlideMergeCards key={guard.slideReview.generation} path={window.outlinePath} title="Fixture" review={guard.slideReview}
-   busy={guard.busy} saving={guard.savingMerge} stale={guard.slideReviewStale} error={guard.slideReviewError} wholeTalk={guard.slideReviewWholeTalk}
+   busy={guard.busy} saving={guard.savingMerge} stillWriting={guard.stillWritingMerge} dismissible={guard.slideReviewDismissible} stale={guard.slideReviewStale} error={guard.slideReviewError} wholeTalk={guard.slideReviewWholeTalk}
    onApply={guard.applySlideReview} onDismiss={guard.dismissMerge} onRefresh={guard.refreshSlideReview}/>}</>
 }
 window.toasts=[];window.addEventListener('tw-toast',event=>window.toasts.push(event.detail.message))
@@ -108,6 +115,7 @@ window.mount=()=>createRoot(document.getElementById('root')).render(<Fixture/>)
     if (removeAtApply) { unlinkSync(p); removeAtApply = false }
     return slideMerge.apply('window', p, g, c)
   })
+  await page.exposeFunction('ipcWaitForMerge', (p,g) => slideMerge.waitForWrite('window', p, g))
   await page.exposeFunction('ipcAccept', (p,h,o) => guard.accept('window',p,h,o))
   await page.exposeFunction('ipcPreserve', (p,s) => recovery.preserveMerge(p,s))
   await page.exposeFunction('ipcRecovery', p => recovery.read(p))
@@ -137,8 +145,15 @@ window.mount=()=>createRoot(document.getElementById('root')).render(<Fixture/>)
       merge.finish(result)
       if (!result.ok) return false
       writes++
+      if (holdMergeReply) await new Promise(resolve => { resumeMergeReply = resolve })
       if (loseMergeWriteReply) throw new Error('Merge landed, but its IPC reply was lost.')
       return { ok: true, collisions: [] }
+    }
+    if (holdEarlierWrite) {
+      await new Promise(resolve => {
+        resumeEarlierWrite = resolve
+        void page.evaluate(() => { window.earlierWriteStalled = true }).catch(() => {})
+      })
     }
     const result = await writeTalkOutline(p,text,'editor',{expectedDiskHash:opts?.expectedDiskHash,authorize:()=>{assert.equal(guard.owns('window',p),true)}})
     if (!result.ok && result.changedOnDisk) { await recovery.save(p,text); return {ok:false,refused:'changed-on-disk',change:result.changedOnDisk} }
@@ -589,9 +604,75 @@ window.mount=()=>createRoot(document.getElementById('root')).render(<Fixture/>)
   await apply().click()
   await closed()
   assert.equal(readFileSync(path, 'utf8'), beforeTimeout)
+  // Stall inside the real writer, after the authority check and before the bytes land.
+  await fresh()
+  const pendingMine = base.replace('alpha', 'window edit during slow write')
+  const pendingDisk = base.replace('beta', 'disk edit during slow write')
+  await edit('alpha', 'window edit during slow write')
+  await external(pendingDisk)
+  await cards.waitFor()
+  await cards.locator('[data-merge-key="id:a"]').getByRole('button', { name: "Keep this window's version", exact: true }).click()
+  await cards.locator('[data-merge-key="id:b"]').getByRole('button', { name: 'Take the disk version', exact: true }).click()
+  const beforeCommitWrites = writes
+  const successes = await page.evaluate(() => window.toasts.filter(text => text.startsWith('Applied and saved')).length)
+  mergeTimeoutMs = 1500
+  holdCommit = true
+  holdMergeReply = true
+  await apply().click()
+  await cards.getByText(/Still writing the merge/).waitFor({ timeout: 5000 })
+  assert.equal(typeof resumeCommit, 'function')
+  assert.equal(writes, beforeCommitWrites)
+  assert.equal(await page.evaluate(() => window.toasts.filter(text => text.startsWith('Applied and saved')).length), successes)
+  assert.equal(await cards.getByRole('button', { name: 'Saving the merge', exact: true }).isDisabled(), true)
+  await cards.getByRole('button', { name: 'Decide later', exact: true }).click()
+  await cards.waitFor({ state: 'hidden' })
+  assert.ok((await page.evaluate(() => window.read().text)).includes('window edit during slow write'))
+  assert.equal(await page.evaluate(() => window.guard.guardLeave()), false)
+  holdCommit = false; mergeTimeoutMs = undefined; resumeCommit()
+  // An unrelated recovery offer from earlier cases may still be visible.
+  await page.waitForFunction(() => !window.guard.busy && window.guard.change?.kind !== 'changed' && !window.read().dirty)
+  await page.waitForFunction(count => window.toasts.filter(text => text.startsWith('Applied and saved')).length === count + 1, successes)
+  assert.equal(typeof resumeMergeReply, 'function', 'the final receipt can acknowledge the write without its IPC reply')
+  holdMergeReply = false; resumeMergeReply()
+  assert.equal(writes, beforeCommitWrites + 1)
+  assert.equal(readFileSync(path, 'utf8'), pendingMine.replace('beta', 'disk edit during slow write'))
+  assert.equal(await page.evaluate(() => window.read().dirty), false)
+
+  // Autosave is already queued when Refresh starts. Neither dismissal path should wait for it.
+  for (const dismiss of ['button', 'escape']) {
+    await fresh()
+    await edit('alpha', 'window edit during refresh')
+    await external(base.replace('beta', 'first disk edit during refresh'))
+    await cards.waitFor()
+    holdEarlierWrite = true; resumeEarlierWrite = undefined
+    // Mutate the real editor buffer so its debounced autosave enters the stalled transport.
+    await edit('window edit during refresh', 'latest window edit during refresh')
+    await page.waitForFunction(() => window.earlierWriteStalled, null, { timeout: 5000 })
+    const newest = base.replace('beta', 'new disk edit during refresh')
+    await external(newest)
+    await refresh().click()
+    await cards.getByRole('button', { name: 'Refreshing…', exact: true }).waitFor()
+    const decideLater = cards.getByRole('button', { name: 'Decide later', exact: true })
+    assert.equal(await decideLater.isEnabled(), true)
+    if (dismiss === 'button') await decideLater.click()
+    else await page.keyboard.press('Escape')
+    await cards.waitFor({ state: 'hidden' })
+    await page.waitForFunction(() => !window.guard.busy)
+    const plansBeforeResume = plans
+    holdEarlierWrite = false; resumeEarlierWrite()
+    await page.evaluate(() => window.settled())
+    assert.equal(plans, plansBeforeResume)
+    assert.equal(await cards.count(), 0)
+    assert.equal(readFileSync(path, 'utf8'), newest)
+    assert.match(await page.evaluate(() => window.read().text), /latest window edit during refresh/)
+  }
+  console.log('Slow merge DOM: dismissible write and refresh, deferred receipt, exact bytes and unsaved text preserved')
   assert.deepEqual(errors,[])
   console.log('outline merge DOM: clean cursor-preserving reload, real unsaved editor + external file write, overlap UI, refresh, exact Undo, archived snapshots, and keyboard focus passed')
 } finally {
+  holdCommit = false; resumeCommit?.()
+  holdMergeReply = false; resumeMergeReply?.()
+  holdEarlierWrite = false; resumeEarlierWrite?.()
   await browser?.close()
   guard.dispose(); configureTalkWriter({editorBufferFor:()=>null})
   rmSync(scratch,{recursive:true,force:true})

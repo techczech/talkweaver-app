@@ -1,3 +1,4 @@
+import type { TableCommandId } from '../../../shared/objects/table-commands'
 import { markerCountLabel } from '../../../shared/video-marker-edits'
 import { VideoMarkerPage, type VideoMarkerPanel } from './VideoMarkerPage'
 import { offlinePageCandidates, type OfflinePageSelection } from '../lib/offlinePage'
@@ -91,6 +92,7 @@ interface Props {
   applied?: string | null
   onTry: (preview: PanelTry | null) => void
   onKeep: (slide: SlideRef, layout: string, design: Design) => void
+  onTableCommand?: (id: TableCommandId, slide: SlideRef) => void
   onUndo: () => void
   onTalk: (page: 'details' | 'design') => void
   onCopy?: (aspect: string) => void
@@ -116,7 +118,7 @@ function triggerLineOf(outline: string, headingLine: number | null): string {
 export default function Inspector({
   talk, compiledSlides, outlineContent, currentPicture, triggerFindings, activeIndex, headingLine,
   onPrev, onNext, navigationShortcuts, onEdit, onExplain, onOpenLayoutDoctor, onCaptureEmbed, onSaveOffline, offlineSaving, onRemoveSavedView, videoMarkers, onCommitOption, onBoardEdit, picker = null,
-  long = false, centrePreview = false, layoutGallery, multiCount = 0, gridSelection = false, preview, applied, onTry, onKeep, onUndo, onTalk, onCopy, onIcon, onMarkdown, structure,
+  long = false, centrePreview = false, layoutGallery, multiCount = 0, gridSelection = false, preview, applied, onTry, onKeep, onTableCommand, onUndo, onTalk, onCopy, onIcon, onMarkdown, structure,
   onCropPicture, onReplacePicture, onRemovePicture, page, onPageChange
 }: Props) {
   const row = compiledSlides?.[activeIndex] ?? null
@@ -448,7 +450,7 @@ export default function Inspector({
     if (!pictureSlide || !row || model.unresolved || titleSlide) return []
     try {
       return section && structure ? sectionDesigns({ modes: true, carousel: structure.carousel, childCount: structure.childCount, trigger: triggerLine })
-        : designsFor(outlineContent, pictureSlide, row, {...model, layoutName: layout}, hasBrands, pictureSide)
+        : designsFor(outlineContent, pictureSlide, row, {...model, layoutName: layout}, hasBrands, pictureSide, triggerLine)
     } catch { return [] }
   }, [outlineContent, slideKey, row, model, block, section, structure?.carousel, structure?.childCount, titleSlide, triggerLine, hasBrands, layout, pictureSide]) // eslint-disable-line react-hooks/exhaustive-deps
   const showDesigns = !picker && multiCount <= 1 && (long || !pageInfo)
@@ -528,7 +530,7 @@ export default function Inspector({
             /* twpresent gives trusted app-generated output its own origin; a sandbox would only
                disable capabilities the deck runtime legitimately needs. */
             <FixedDeckPreview keepFrame iframeRef={iframeRef} onRevealStep={setRevealed} title="Inspector live preview" src={previewUrl ?? undefined}
-              trying={picker ? undefined : preview} applying={applied} compiling={compiling} />
+              trying={picker ? undefined : preview} applying={applied} compiling={compiling} prioritisePreview />
           )}
           <div
             className="tw-inspector-stage-hit"
@@ -626,8 +628,8 @@ export default function Inspector({
               {pageGroups('picture', ['media-placement'])}
             </PicturePage>}
             {item.id === 'video' && videoMarkers && <VideoMarkerPage key={slideKey} panel={videoMarkers} />}
-            {item.id === 'table' && <TablePage surface={surface} tokens={model.selectedTokens}>
-              {bindings.filter(binding => binding.group.key === 'font-body').map(binding => renderGroup(binding))}
+            {item.id === 'table' && <TablePage trigger={triggerLine} onCommand={id => { if (pictureSlide) onTableCommand?.(id, pictureSlide) }}>
+              {bindings.filter(binding => ['font-body', 'table-columns', 'table-bands'].includes(binding.group.key)).map(binding => renderGroup(binding))}
             </TablePage>}
             {item.id === 'colour' && (structure?.inheritedColour ? <div className="tw-right-origin">
               <span>Follows its section.</span><button type="button" className="toolbar-btn" onClick={structure.inheritedColour.selectSection}>Change colour on its section</button>

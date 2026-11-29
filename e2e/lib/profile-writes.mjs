@@ -7,7 +7,7 @@ import { join } from 'node:path'
 export async function monitorProfileWrites(profile, temp) {
   const seen = new Set()
   const searchVersions = new Set()
-  const totals = { profileBytes: 0, previewBytes: 0, tempPreviewBytes: 0, peakPreviewFiles: 0, searchWrites: 0 }
+  const totals = { profileBytes: 0, previewBytes: 0, tempPreviewBytes: 0, peakPreviewFiles: 0, layoutPictureWrites: 0, searchWrites: 0 }
   let priming = true
   let running
   let stopped = false
@@ -36,6 +36,7 @@ export async function monitorProfileWrites(profile, temp) {
           files += 1
           if (fresh) totals.previewBytes += size
         }
+        if (fresh && path.startsWith('thumb-cache-') && /\/layout-[^/]+\.png(?:\.[^/]+\.tmp)?$/.test(path)) totals.layoutPictureWrites += 1
         if (path === 'search-index.json' && !searchVersions.has(identity)) {
           searchVersions.add(identity)
           if (!priming) totals.searchWrites += 1

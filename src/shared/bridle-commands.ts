@@ -108,6 +108,13 @@ export const REBINDABLE: Readonly<Record<string, string>> = {
   'editor.insert-notes': 'insert-notes',
   'app.find-talk': 'find-talk',
   'app.image-search': 'image',
+  'talk-search-move-next': 'talk-search-move-next',
+  'talk-search-move-previous': 'talk-search-move-previous',
+  'talk-search-go': 'talk-search-go',
+  'talk-search-go-previous': 'talk-search-go-previous',
+  'talk-search-close': 'talk-search-close',
+  'app.find': 'app.find',
+  'app.replace-in-talk': 'replace-in-talk',
   'app.find-slides': 'find-slides',
   'app.find-icons': 'find-icons',
   'editor.go-to-line': 'go-to-line',
@@ -154,6 +161,7 @@ function focusKeyReason(c: CommandDefinition): string | null {
   const window = WINDOW_SCOPES[c.scope]
   if (window) return `runs in ${window}`
   if (isToolsWindowCommand(c)) return 'runs in the Tools window'
+  if (c.scope === 'talk-search') return 'works inside the in-talk Find panel'
   if (c.scope === 'research') return 'works inside the research panel or picker'
   if (c.scope === 'browser') return 'acts on the focused row of the Talks panel'
   if (c.scope === 'slide-picker') return 'works inside the slide picker'
@@ -194,7 +202,7 @@ export function bridleDefs(commands: readonly CommandDefinition[] = COMMAND_REGI
       label: c.label,
       key,
       icon: 'command',
-      ...(c.scope === 'research' || c.scope === 'vault-explorer' ? { scope: c.scope } : {}),
+      ...(c.scope === 'research' || c.scope === 'talk-search' || c.scope === 'vault-explorer' ? { scope: c.scope } : {}),
       ...(reason ? { noMenu: true as const, noMenuReason: reason } : {}),
       ...(FIXED_IDS.has(c.id) || !rebindable ? { fixed: true as const } : {}),
       ...(FIXED_IDS.has(c.id) ? { typing: true as const } : {})

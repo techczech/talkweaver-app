@@ -1,6 +1,7 @@
 import { strict as assert } from 'node:assert'
 import { buildPerSlideProjections } from '../compiler/scripts/lib/10-projections.mjs'
 import { prepareSource } from '../compiler/scripts/lib/08-source-adapters.mjs'
+import { iconSvg, normalizeIconOverrideKey } from '../compiler/scripts/lib/05-icons.mjs'
 import { ensurePresenterTemplate } from './build-deck-styles.mjs'
 import { openEditorHarness } from './editor-dom-harness.mjs'
 
@@ -24,9 +25,16 @@ const cases = [
     shape: 'mermaid', labels: ['Draft', 'Publish'] },
   { kind: 'trigger-table', trigger: '{table}', body: '- Label\n  - First\n  - Second\n- Value\n  - 10\n  - 20', shape: 'table',
     labels: ['Label', 'Value', 'First', '10', 'Second', '20'] },
+  { kind: 'trigger-table', trigger: '{table}', body: '- Name {user}\n  - Alice {check}\n  - Bob: :check:\n  - Carol svgl:github\n  - Five{check}\n- Count\n  - 12\n  - <br>', shape: 'table',
+    legacyIcons: true },
   { kind: 'gfm-table', body: '| Label | Value |\n| --- | ---: |\n| First | 10 |\n| Second | 20 |', shape: 'table',
     labels: ['Label', 'Value', 'First', '10', 'Second', '20'] }
 ]
+
+cases.push({
+  kind: 'gfm-table', trigger: '{table}{headers=both}', shape: 'table', rich: true,
+  body: '| Kitchen | {icon=flame!} Hot meals | Open |\n| :--- | :---: | ---: |\n| Riverside Hall {mark=row} | {icon=check} | **Monday** |\n| Old Library {user} | {icon=x} |  |',
+})
 
 const layoutOnly = [
   { trigger: '{stats}', body: '- 10 · Draft\n- 20 · Publish', selector: '.stat-label' },
@@ -89,9 +97,11 @@ function structure(root, { shape, preview }) {
 await ensurePresenterTemplate()
 const h = await openEditorHarness({ appCsp: true })
 try {
+  await h.page.exposeFunction('renderTableIcon', key => iconSvg(normalizeIconOverrideKey(key) ?? ''))
+  await h.page.evaluate(() => { window.tw.icons.svg = window.renderTableIcon })
   const deck = await h.page.context().browser().newPage({ viewport: { width: 1280, height: 720 } })
   await deck.route(/^https?:/, route => route.abort())
-  for (const { kind, title = 'Specimen', trigger, body, palette, shape, orientation, labels, selector, showValues = true } of [...cases, ...layoutOnly]) {
+  for (const { kind, title = 'Specimen', trigger, body, palette, shape, orientation, labels, selector, rich, legacyIcons, showValues = true } of [...cases, ...layoutOnly]) {
     const preface = `---\noutline_version: 2\nauto_title_slide: false\nauto_thanks_slide: false\n${palette ? `palette: ${palette}\n` : ''}---\n# Talk\n## Section\n\n`
     const heading = `### ${title}\n{id=specimen} ${trigger ?? ''}\n\n`
     const outline = preface + heading + body + '\n'
@@ -109,6 +119,84 @@ try {
       continue
     }
     if (shape === 'map') await slide.locator('.mindmap-mm[data-mm-painted]').waitFor()
+    if (legacyIcons) {
+      const card = h.page.locator('[data-slide-text-object="trigger-table"] table.slide-table')
+      const table = slide.locator('table.slide-table')
+      await card.locator('[data-table-icon="svgl:github"] svg').waitFor()
+      const cells = node => [...node.querySelectorAll('th, td')].map(cell => [
+        cell.textContent.trim(), cell.querySelector('[data-table-icon]')?.dataset.tableIcon ?? null, cell.className
+      ])
+      const painted = await table.evaluate(cells)
+      assert.deepEqual(await card.evaluate(cells), painted)
+      assert.deepEqual(painted[0], ['Name', 'user', 'table-align-left'])
+      assert.deepEqual(painted[2], ['Alice', 'check', 'table-align-left'])
+      assert.deepEqual(painted[3], ['12', null, 'table-align-right num'])
+      assert.deepEqual(painted[4], ['Bob:', 'check', 'table-align-left'])
+      assert.deepEqual(painted[6], ['Carol', 'svgl:github', 'table-align-left'])
+      assert.deepEqual(painted[8], ['Five', 'check', 'table-align-left'])
+      await h.page.locator('[data-slide-text-object="trigger-table"]').getByRole('button', { name: 'Edit table' }).click()
+      const alice = h.page.locator('.oe textarea[data-row="1"][data-column="0"]')
+      await alice.focus()
+      assert.equal(await h.page.evaluate(() => window.cmd.tableCell().pendingIcon), 'check')
+      assert.equal(await alice.evaluate(async area => {
+        const pending = window.cmd.tableCell().apply({ type: 'format', style: 'bold' })
+        area.value = 'New draft'
+        area.dispatchEvent(new Event('input'))
+        return pending
+      }), false, 'a command waiting on icon lookup refuses a changed draft')
+      assert.equal(await alice.inputValue(), 'New draft')
+      assert.equal(await h.page.evaluate(() => window.view().state.doc.toString()), outline)
+      await alice.fill('Alice {check}')
+      assert.equal(await h.page.evaluate(() => window.cmd.tableCell().apply({ type: 'format', style: 'bold' })), true)
+      assert.match(await h.page.evaluate(() => window.view().state.doc.toString()), /\{icon=check\} \*\*Alice\*\*/)
+      assert.equal(await h.page.evaluate(() => window.depth()), 1)
+      await alice.press('ControlOrMeta+z')
+      assert.equal(await h.page.evaluate(() => window.view().state.doc.toString()), outline)
+      await alice.focus()
+      assert.equal(await h.page.evaluate(() => window.cmd.tableCell().apply({ type: 'align', alignment: 'center' })), true)
+      const converted = await h.page.evaluate(() => window.view().state.doc.toString())
+      assert.match(converted, /\| :---: \| ---: \|/)
+      assert.match(converted, /\| Name \{icon=user\} \| Count \|/)
+      assert.match(converted, /\| Five \{icon=check\} \|/)
+      assert.match(converted, /\| Carol \{icon=svgl:github\} \|/)
+      console.log('PASS legacy table icon spellings render in both views, survive formatting and convert to explicit pipe syntax')
+      continue
+    }
+    if (rich) {
+      const table = slide.locator('table.slide-table')
+      assert.match(await table.textContent(), /Old Library \{user\}/, 'pipe tables preserve bare braces')
+      assert.equal(await table.locator('th[scope="col"]').count(), 3, 'top row is a header')
+      assert.equal(await table.locator('th[scope="row"]').count(), 2, 'first column is a header')
+      const cardTable = h.page.locator('[data-slide-text-object="gfm-table"] table.slide-table')
+      await cardTable.locator('[data-icon-cross]').waitFor()
+      const signature = node => [...node.rows].map(row => [...row.cells].map(cell => ({
+        tag: cell.tagName, scope: cell.getAttribute('scope'), class: cell.className, text: cell.textContent,
+        emphasis: !!cell.querySelector('strong'), cross: !!cell.querySelector('[data-icon-cross]'),
+        icon: !!cell.querySelector('svg'), empty: !!cell.querySelector('.table-empty'),
+        align: getComputedStyle(cell).textAlign,
+      })))
+      assert.deepEqual(await cardTable.evaluate(signature), await table.evaluate(signature), 'Slide text and slide use the same cells')
+      const preview = await deck.context().browser().newPage()
+      await preview.route(/^https?:/, route => route.abort())
+      const panel = await prepareSource('object-editor-parity-fixture.md', outline, 'Talk', undefined, undefined,
+        { authoringSlide: { slideId: 'specimen', contextual: true } })
+      assert(panel, 'the panel uses the authoring preview compiler for this slide')
+      await preview.setContent(panel.fullHtml)
+      assert.deepEqual(await preview.locator('table.slide-table').evaluate(signature), await cardTable.evaluate(signature), 'panel preview and Slide text use the same cells')
+      await preview.close()
+      const card = h.page.locator('[data-slide-text-object="gfm-table"]')
+      await card.getByRole('button', { name: 'Edit table' }).click()
+      const chosen = h.page.locator('.tge [data-row="1"][data-column="2"]')
+      await chosen.focus()
+      assert.equal(await h.page.evaluate(() => window.cmd.tableCell().apply({ type: 'icon', key: 'check' })), true)
+      await chosen.waitFor()
+      assert.equal(await h.page.evaluate(() => window.depth()), 1, 'one cell command creates one Undo step')
+      assert.match(await h.page.evaluate(() => window.view().state.doc.toString()), /\{icon=check\} \*\*Monday\*\*/)
+      await chosen.press('ControlOrMeta+z')
+      assert.equal(await h.page.evaluate(() => window.view().state.doc.toString()), outline)
+      console.log('PASS rich table: Slide text, authoring preview, slide and keyboard Undo')
+      continue
+    }
     const expected = await slide.evaluate(structure, { shape, preview: false })
     assert.equal(expected.count, shape === 'table' ? 3 : (labels?.length ?? 2), kind)
     if (orientation) assert.equal(expected.orientation, orientation, kind)
@@ -135,6 +223,15 @@ try {
       }), 'block', 'deck chart rules are confined to the preview')
     }
     assert.deepEqual(await h.page.evaluate(() => [window.view().state.doc.toString(), window.writes, window.previewReads]), [outline, [], []])
+    if (kind === 'trigger-table') {
+      const first = editor.locator('textarea[data-row="0"][data-column="0"]')
+      await first.focus()
+      assert.equal(await h.page.evaluate(() => window.cmd.tableCell().apply({ type: 'align', alignment: 'center' })), true)
+      await first.waitFor()
+      assert.match(await h.page.evaluate(() => window.view().state.doc.toString()), /\| :---: \| ---: \|/)
+      await first.press('ControlOrMeta+z')
+      assert.equal(await h.page.evaluate(() => window.view().state.doc.toString()), outline)
+    }
     console.log(`PASS ${kind} ${trigger ?? 'fenced/pipe'} ${palette ?? 'Ocean'}`)
   }
   assert.deepEqual(h.errors, [])

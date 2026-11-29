@@ -13,16 +13,21 @@ import {
 import { IcCollapse, IcExpand } from './talklist/icons'
 import { layoutDisplayName } from '../../../shared/layout-registry/options'
 import { highlightSegments, isEmptyQuery, parseQuery } from '../../../shared/slide-handling/query.ts'
-import { firstHitFrom, hitPosition, outlineBlocks, outlineItems, runSearch, sectionHitCounts, stepHit } from '../lib/slideSearchModel'
-import { registerSearchSurface, useSlideQuery, useWidgetTitles, usePictureText, useSlideThumbs } from '../lib/slideSearch'
+import { firstHitFrom, hitPosition, previewSearch, sectionHitCounts, stepHit } from '../lib/slideSearchModel'
+import { SearchMatchText } from './TalkSearchPanel'
+import { fromDetailSearch, registerSearchSurface, useSlideQuery, useSlideThumbs } from '../lib/slideSearch'
 import { releaseSelectionOutside, setOutlineSelection } from '../lib/outlineSelection'
 import { rowAfterEdit } from '../lib/activeOutlineLine'
 import { getOutlineMarks, getStripNumbers, numbersAreCurrent, outlineNumbers, subscribeStripNumbers, type OutlineMark } from '../lib/stripNumbers'
 import SlideRowMenus, { type SlideMenuRequest, type StructureRowItems } from './SlideRowMenus'
+import { createTalkSearchIndex, type PreparedTalkSearch, type TalkSearchHit, type TalkSearchOptions } from '../lib/inTalkSearch'
 import type { OutlineOps } from './WorkspaceLayout'
 
 interface Props {
   content: string
+  searchIndex?: PreparedTalkSearch
+  searchHit?: TalkSearchHit | null
+  searchOptions?: TalkSearchOptions
   /** In Previews, show these cards until the search has a query. */
   idlePreviews?: ReactNode
   structureRows?: ReturnType<typeof structureOf>['nodes']
@@ -55,13 +60,12 @@ type DropTarget = { kind: 'before' | 'into'; line: number } | { kind: 'end' }
 /** How long a drag must rest on a collapsed section row before the section opens (ms). */
 export const DRAG_EXPAND_DELAY_MS = 700
 
-export default function SlidesOrganizer({ content, idlePreviews, onJump, ops, currentLine, talkKey, talkTitle: talkTitleProp, structureRows, dropStructure, rowStructureItems, selectedLines, onPickStructure, renderAddLine, onStructureMove, cover, closing, currentGenerated, onGenerated }: Props) {
+export default function SlidesOrganizer({ content, searchIndex, searchHit, searchOptions, idlePreviews, onJump, ops, currentLine, talkKey, talkTitle: talkTitleProp, structureRows, dropStructure, rowStructureItems, selectedLines, onPickStructure, renderAddLine, onStructureMove, cover, closing, currentGenerated, onGenerated }: Props) {
   const tk = talkKey ?? ''
   // The grid shares this query; the match rules live in src/shared/slide-handling/query.ts.
   const [query, setQuery] = useSlideQuery(tk)
-  const widgetTitles = useWidgetTitles()
   const queryActive = useMemo(() => !isEmptyQuery(parseQuery(query)), [query])
-  const previewsIdle = idlePreviews != null && !queryActive
+  const previewsIdle = idlePreviews != null && (!queryActive || fromDetailSearch(tk))
   const rows = useMemo(() => previewsIdle ? [] : slideRows(content), [content, previewsIdle])
   const structureAt = useMemo(() => new Map(structureRows?.map(row => [row.line + 1, row])), [structureRows])
   const [structureTarget, setStructureTarget] = useState<{ line: number; side: DropSide; label: string } | null>(null)
@@ -295,16 +299,15 @@ export default function SlidesOrganizer({ content, idlePreviews, onJump, ops, cu
     return best
   }, [rows, currentLine])
 
-  // Match each heading with its slide text, widget titles and any picture text fetched for the search.
-  const baseItems = useMemo(() => outlineItems(content, rows), [content, rows])
-  const pictureText = usePictureText(talkKey ?? null, useMemo(() => outlineBlocks(baseItems), [baseItems]), queryActive)
-  const items = useMemo(() => baseItems.map((it, i) => ({
-    ...it, image: pictureText[i] ?? '', widget: widgetTitles.get(it.key)
-  })), [baseItems, pictureText, widgetTitles])
-  const talkTitle = talkTitleProp ?? (rows[0]?.level === 1 ? rows[0].text : '') // the same value the grid's from: reads (the talk's title)
-  const run = useMemo(() => runSearch(items, query, talkTitle), [items, query, talkTitle])
+  const talkTitle = talkTitleProp ?? (rows[0]?.level === 1 ? rows[0].text : '')
+  const [standaloneIndex] = useState(createTalkSearchIndex)
+  const run = useMemo(() => {
+    const results = (searchIndex ?? standaloneIndex.read(queryActive ? content : '')).search(query, talkTitle, searchOptions)
+    return previewSearch(results, results.order, line => line)
+  }, [query, queryActive, searchIndex, searchOptions, standaloneIndex, content, talkTitle])
   const searching = run.active
-  const filterResults = idlePreviews != null && searching
+  const detail = fromDetailSearch(tk)
+  const filterResults = idlePreviews != null && searching && !detail
   const titleScope = run.query.scope === 'all' || run.query.scope === 'title'
   const sectionHits = useMemo(() => sectionHitCounts(rows, run.isHit), [rows, run.isHit])
   const thumbs = useSlideThumbs()
@@ -376,22 +379,24 @@ export default function SlidesOrganizer({ content, idlePreviews, onJump, ops, cu
   }, [snap.revealSeq, snap.revealKey, keyed, structureRows])
   const matchCount = run.order.length
   const renderText = (text: string, marked = true): ReactNode => {
-    if (!searching || !marked || !titleScope) return text
+    if (!searching || detail || !marked || !titleScope || searchOptions?.wholeWord || searchOptions?.matchCase) return text
     return highlightSegments(text, run.terms).map((seg, i) => (seg.hit ? <mark key={i} className="so-match">{seg.text}</mark> : seg.text))
   }
   const snippetOf = (line: number): ReactNode => {
+    if (searchHit?.slide.line === line) return <span className="so-snippet" data-so-snippet><SearchMatchText hit={searchHit} /></span>
+    if (detail) return null
     const sn = run.snippets.get(line)
     if (!sn) return null
     return <span className="so-snippet" data-so-snippet>{sn.label}: {sn.segments.map((seg, i) => (seg.hit ? <mark key={i} className="so-match">{seg.text}</mark> : seg.text))}</span>
   }
   // Option C: a thumbnail under each matching row, only while a search is active.
   const thumbOf = (line: number): ReactNode => {
-    if (!searching || !run.isHit.has(line)) return null
+    if (!searching || detail || !run.isHit.has(line)) return null
     const no = numbersCurrent ? numbersByLine.get(line) : null // stale numbers (counted by position): no preview rather than a wrong one
     const url = no != null && thumbs ? thumbs[no - 1] : null
     return url ? <span className="so-thumb" data-so-thumb><img src={url} alt="" draggable={false} /></span> : null
   }
-  const dimmed = (line: number, isSection: boolean): boolean => searching && !run.isHit.has(line) && !(isSection && (sectionHits.get(line) ?? 0) > 0)
+  const dimmed = (line: number, isSection: boolean): boolean => searching && !detail && !run.isHit.has(line) && !(isSection && (sectionHits.get(line) ?? 0) > 0)
   const isRowVisible = (line: number): boolean => !previewsIdle && (filterResults
     ? !dimmed(line, sectionLines.has(line))
     : !hidden.has(line))
@@ -425,7 +430,7 @@ export default function SlidesOrganizer({ content, idlePreviews, onJump, ops, cu
     hitTextRef.current = hitLine == null ? null : rows.find((x) => x.line === hitLine)?.text ?? null
   }, [hitLine]) // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
-    if (!searching) { setHitLine(null); return }
+    if (!searching || fromDetailSearch(tk)) { setHitLine(null); return }
     // Keyed on the query text alone: reads the hits at that moment; no hit -> nothing lands until the query changes again.
     const order = runRef.current.order
     if (order.length === 0) return
@@ -741,7 +746,7 @@ export default function SlidesOrganizer({ content, idlePreviews, onJump, ops, cu
           title="Use widget: to search only widgets"
           value={query}
           onChange={(e) => { setQuery(e.target.value); setHighlightedLine(null) }}
-          onKeyDown={(e) => { if (e.key === 'Enter' && searching && !e.metaKey && !e.ctrlKey && !e.altKey) { e.preventDefault(); e.stopPropagation(); stepSearch(e.shiftKey ? -1 : 1) } }}
+          onKeyDown={(e) => { if (e.key === 'Enter' && searching && !detail && !e.metaKey && !e.ctrlKey && !e.altKey) { e.preventDefault(); e.stopPropagation(); stepSearch(e.shiftKey ? -1 : 1) } }}
           aria-label="Search the slide outline"
         />
         {idlePreviews == null && <>
@@ -749,14 +754,14 @@ export default function SlidesOrganizer({ content, idlePreviews, onJump, ops, cu
           <button type="button" className="tl-tbtn" title="Expand all sections" aria-label="Expand all sections" data-so-expand-all onClick={() => { publishOutline(tk, content); expandAllSections(tk) }}><IcExpand /></button>
         </>}
       </div>
-      {searching && (
+      {searching && !detail && (
         <div className="so-hitbar" data-so-hitbar>
           <span className="so-hitcount" data-so-hitcount><b>{hitPosition(run.order, hitLine).k}</b> of {matchCount}</span>
           <button type="button" className="tl-tbtn so-hitbtn" data-so-prev disabled={matchCount === 0} onClick={() => stepSearch(-1)}>‹ Previous</button>
           <button type="button" className="tl-tbtn so-hitbtn" data-so-next disabled={matchCount === 0} onClick={() => stepSearch(1)}>Next ›</button>
         </div>
       )}
-      {searching && matchCount === 0 && (
+      {searching && !detail && matchCount === 0 && (
         <div className="pres-nav-empty">No slides match “{query.trim()}”.</div>
       )}
       {!previewsIdle && !filterResults && cover && !titleRow && <><button ref={coverRef} type="button" className={`so-slide tw-structure-generated${currentGenerated === 'cover' ? ' so-row--current' : ''}`} title={cover} onClick={() => selectGenerated('cover')}><span className="so-slide-no">1</span><span className="tw-sidebar-row-title">{cover}</span></button>{renderAddLine?.(null)}</>}
@@ -798,7 +803,7 @@ export default function SlidesOrganizer({ content, idlePreviews, onJump, ops, cu
               </button>
               {structureRows && source?.section ? <Bookmark size={13} /> : outlineMark(r)}
               {more(r.line)}
-              {searching && (sectionHits.get(r.line) ?? 0) > 0 && <span className="so-hits" data-so-hits title="Hits inside this section">{sectionHits.get(r.line)} hit{sectionHits.get(r.line) === 1 ? '' : 's'}</span>}
+              {searching && !detail && (sectionHits.get(r.line) ?? 0) > 0 && <span className="so-hits" data-so-hits title="Hits inside this section">{sectionHits.get(r.line)} hit{sectionHits.get(r.line) === 1 ? '' : 's'}</span>}
               {heldSlides > 0 && <span className="so-count" data-so-count title={`${heldSlides} slide${heldSlides === 1 ? '' : 's'} inside`}>{heldSlides}</span>}
             </div>
             {add}

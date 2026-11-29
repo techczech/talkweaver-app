@@ -92,7 +92,8 @@ async function compare() {
   if (!(await stat(libraryRoot)).isDirectory()) return 2
 
   const [baseline, candidate] = await Promise.all([loadCheckout(baselineRoot), loadCheckout(candidateRoot)])
-  const sectionSignature = showSignatures ? (await import('./section-signature.mjs')).sectionSignature : null
+  const signatures = showSignatures ? await import('./section-signature.mjs') : null
+  const sectionSignature = signatures?.sectionSignature
   const paths = new Set([...baseline.paths.keys(), ...candidate.paths.keys()])
   const counts = {
     baselineTalks: baseline.paths.size,
@@ -101,6 +102,15 @@ async function compare() {
     candidateSections: 0,
     changedSections: 0,
     changedTableSections: 0,
+    literalTableIconText: { baseline: 0, candidate: 0 },
+    tableChanges: {
+      formerlyAccentFirstColumn: 0,
+      formerlyPlainFirstColumn: 0,
+      rowBands: 0,
+      dashesAdded: 0,
+      authoredAlignmentDrawn: 0,
+      authoredIconsDrawn: 0,
+    },
     changedMindmapSections: 0,
     changedOtherSections: 0,
     changedAutomaticListSections: 0,
@@ -117,6 +127,7 @@ async function compare() {
     unmatchedTalks: 0,
     unmatchedSections: 0,
     errors: 0,
+    errorsByStage: { read: 0, baseline: 0, candidate: 0, signature: 0 },
   }
   let talk = 0
   for (const key of paths) {
@@ -125,13 +136,32 @@ async function compare() {
     const afterPath = candidate.paths.get(key)
     if (!beforePath || !afterPath) counts.unmatchedTalks += 1
 
+    let stage = 'read'
     try {
       const path = beforePath ?? afterPath
       const [text, sourceStat] = await Promise.all([readFile(path, 'utf8'), stat(path)])
-      const before = beforePath ? await baseline.compile(beforePath, text, sourceStat) : []
-      const after = afterPath ? await candidate.compile(afterPath, text, sourceStat) : []
+      stage = 'baseline'
+      const oldResult = beforePath ? await baseline.compile(beforePath, text, sourceStat).catch(() => null) : []
+      stage = 'candidate'
+      const newResult = afterPath ? await candidate.compile(afterPath, text, sourceStat).catch(() => null) : []
+      if (oldResult === null || newResult === null) {
+        counts.errors += 1
+        counts.errorsByStage.baseline += Number(oldResult === null)
+        counts.errorsByStage.candidate += Number(newResult === null)
+        continue
+      }
+      const before = oldResult
+      const after = newResult
+      stage = 'signature'
       counts.baselineSections += before.length
       counts.candidateSections += after.length
+      if (signatures) {
+        for (const side of ['baseline', 'candidate']) {
+          for (const section of side === 'baseline' ? before : after) {
+            if (section.tableStyle) counts.literalTableIconText[side] += signatures.countLiteralTableBraces(section.html)
+          }
+        }
+      }
       const afterById = new Map()
       for (const section of after) {
         const matches = afterById.get(section.id) ?? []
@@ -177,7 +207,21 @@ async function compare() {
         counts.changedInlineIconSections += Number(changedInlineIcons)
         counts.changedQuoteSections += Number(changedQuotation)
         counts.changedExplicitQuoteSections += Number(oldSection.explicitQuote || newSection.explicitQuote)
-        if (oldSection.layout === 'table' && newSection.layout === 'table') counts.changedTableSections += 1
+        if (oldSection.layout === 'table' && newSection.layout === 'table') {
+          counts.changedTableSections += 1
+          if (sectionSignature) {
+            const details = counts.tableChanges
+            const tables = oldSection.html.match(/<table class="slide-table[^"]*"/g) ?? []
+            details.formerlyPlainFirstColumn += Number(tables.some(table => table.includes('table-plain-first')))
+            details.formerlyAccentFirstColumn += Number(tables.some(table => !table.includes('table-plain-first')))
+            details.rowBands += Number(tables.some(table => table.includes('table-row-bands')))
+            details.dashesAdded += Number(newSection.html.includes('class="table-empty"'))
+            details.authoredAlignmentDrawn += Number(/table-align-(center|right)(?: |")/.test(newSection.html) &&
+              (oldSection.html.match(/ class="num"/g)?.length ?? 0) <
+              (newSection.html.match(/table-align-(center|right)(?: |")/g)?.length ?? 0))
+            details.authoredIconsDrawn += Number(newSection.html.includes('data-table-icon='))
+          }
+        }
         else if (oldSection.layout === 'mindmap' && newSection.layout === 'mindmap') counts.changedMindmapSections += 1
         else counts.changedOtherSections += 1
         const kind = transitions.size ? 'automatic list' : changedInlineIcons ? 'inline icons' : changedQuotation ? 'quote'
@@ -197,12 +241,14 @@ async function compare() {
     } catch {
       // Exceptions can contain source text or file names.
       counts.errors += 1
+      counts.errorsByStage[stage] += 1
     }
   }
   console.log(JSON.stringify(counts))
   const { changedSections, changedOtherSections, unmatchedTalks, unmatchedSections, errors } = counts
   const unexpectedChanges = allowTableAndMindmap ? changedOtherSections : changedSections
-  return paths.size > 0 && !(unexpectedChanges || unmatchedTalks || unmatchedSections || errors) ? 0 : 1
+  return paths.size > 0 && !(unexpectedChanges || unmatchedTalks || unmatchedSections || errors ||
+    counts.literalTableIconText.candidate > counts.literalTableIconText.baseline) ? 0 : 1
 }
 
 try {

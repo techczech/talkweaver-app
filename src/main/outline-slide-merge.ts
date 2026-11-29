@@ -4,7 +4,7 @@ import { basename } from 'node:path'
 import { ID_TOKEN_RE } from '../../compiler/scripts/lib/slide-id.mjs'
 import type { EditorDocumentReply, EditorDocumentRequestBody } from '../shared/editor-document.ts'
 import { applySlideMerge, normalizeOutlineMergeText, planSlideMerge, type SlideMergeChoices } from '../shared/outline-merge.ts'
-import { summarizeSlideMerge, WHOLE_TALK_MERGE_KEY, type SlideMergeApplyReply, type SlideMergeFailure, type SlideMergeReviewReply } from '../shared/outline-slide-merge.ts'
+import { summarizeSlideMerge, WHOLE_TALK_MERGE_KEY, type SlideMergeApplyReply, type SlideMergeApplyResult, type SlideMergeFailure, type SlideMergeReviewReply } from '../shared/outline-slide-merge.ts'
 import { structureOf } from '../shared/talk-structure.ts'
 import { hashOutlineText, type OutlineDiskGuard } from './outline-disk-guard.ts'
 import { outlineIdentity } from './outline-identity.ts'
@@ -33,6 +33,7 @@ const detail = (error: unknown) => error instanceof Error ? error.message : Stri
 interface PendingWrite {
   text?: string
   result?: Promise<TalkWriteResult>
+  outcome?: TalkWriteResult
   committing?: boolean
 }
 
@@ -60,6 +61,7 @@ const idsIn = (text: string) => Array.from(text.matchAll(new RegExp(ID_TOKEN_RE.
 export function createOutlineSlideMerge(deps: SlideMergeDeps) {
   const reviews = new WeakMap<object, Review>()
   const latest = new WeakMap<object, string>()
+  const pendingResults = new WeakMap<object, { generation: string; result: Promise<SlideMergeApplyResult> }>()
   const lastAppliedArchive = new WeakMap<object, string>()
   const reservedByVault = new Map<string, Set<string>>()
 
@@ -69,6 +71,7 @@ export function createOutlineSlideMerge(deps: SlideMergeDeps) {
       const base = deps.guard.acknowledged(owner, path)
       const vault = deps.vaultFor(owner, path)
       if (!session || !base || !vault) return ownership()
+      if (reviews.get(session)?.writing?.committing) return refuse('save-failed', 'The merge is still writing.')
       const generation = randomUUID()
       latest.set(session, generation)
       const current = () => latest.get(session) === generation && deps.guard.session(owner, path) === session &&
@@ -143,6 +146,28 @@ export function createOutlineSlideMerge(deps: SlideMergeDeps) {
       let freshIds: string[] = []
       let timer: ReturnType<typeof setTimeout> | undefined
       const editorRequest = new AbortController()
+      let deferred = false
+      const release = () => {
+        // An attempt sent to the editor is single-use, including a late or missing reply.
+        if (writing.text !== undefined) {
+          if (reviews.get(session) === review) reviews.delete(session)
+        } else {
+          review.writing = undefined
+        }
+        if (reserved) {
+          for (const id of freshIds) reserved.delete(id)
+          if (!reserved.size) reservedByVault.delete(vault)
+        }
+      }
+      const applyResult = (result: TalkWriteResult | undefined, reply?: EditorDocumentReply | null): SlideMergeApplyResult => {
+        if (result?.ok) {
+          return { ok: true, savedAt: Date.now(), summary: summarizeSlideMerge(review.view, choices) }
+        }
+        if (result?.staleDisk) return staleDisk()
+        if (reply && !reply.ok && reply.moved) return refuse('window-changed', reply.error)
+        if (!review.current()) return stalePlan()
+        return refuse('save-failed', result?.error ?? (reply && !reply.ok ? reply.error : 'The editor did not confirm the merge save.'))
+      }
       try {
         // Resolve invalid choices before invoking the editor or risking a write. The second pass
         // allocates copy IDs against the destination vault and merges already in flight.
@@ -185,36 +210,30 @@ export function createOutlineSlideMerge(deps: SlideMergeDeps) {
           return { reply, result: await writing.result }
         })()
         const completed = await Promise.race([save, expired])
-        // Once the writer has crossed its final authority check we owe the editor the actual
-        // outcome. A silent renderer must not turn a landed write into a rollback.
-        if (!completed && !writing.committing) return saveTimeout()
-        const reply = completed?.reply
-        const result = completed ? completed.result : await writing.result
-        if (!completed && result?.ok === false && result.untouched) return saveTimeout()
-        if (result?.ok) {
-          return { ok: true, savedAt: Date.now(), summary: summarizeSlideMerge(review.view, choices) }
-        }
-        if (result?.staleDisk) return staleDisk()
-        if (reply && !reply.ok && reply.moved) return refuse('window-changed', reply.error)
-        if (!review.current()) return stalePlan()
-        return refuse('save-failed', result?.error ?? (reply && !reply.ok ? reply.error : 'The editor did not confirm the merge save.'))
+        if (completed) return applyResult(completed.result, completed.reply)
+        if (!writing.committing) return saveTimeout()
+        const afterDeadline = (result: TalkWriteResult) => !result.ok && result.untouched ? saveTimeout() : applyResult(result)
+        if (writing.outcome) return afterDeadline(writing.outcome)
+        // The deadline bounds the review's wait, not the authorised write. Keep the review
+        // archive and reserved IDs until the writer reports its actual outcome.
+        pendingResults.set(session, { generation, result: writing.result!.then(afterDeadline).finally(release) })
+        deferred = true
+        return { ok: false, reason: 'still-writing' }
       } catch (error) {
         if ((error as NodeJS.ErrnoException)?.code === 'ENOENT') return staleDisk()
         return refuse('save-failed', detail(error))
       } finally {
         clearTimeout(timer)
-        // An attempt sent to the editor is single-use, including a late or missing reply.
-        if (writing.text !== undefined) {
-          if (reviews.get(session) === review) reviews.delete(session)
-        } else {
-          review.writing = undefined
-        }
         editorRequest.abort()
-        if (reserved) {
-          for (const id of freshIds) reserved.delete(id)
-          if (!reserved.size) reservedByVault.delete(vault)
-        }
+        if (!deferred) release()
       }
+    },
+
+    async waitForWrite(owner: string, path: string, generation: string): Promise<SlideMergeApplyResult> {
+      const session = deps.guard.session(owner, path)
+      if (!session) return ownership()
+      const pending = pendingResults.get(session)
+      return pending?.generation === generation ? pending.result : stalePlan()
     },
 
     takeWrite(owner: string, path: string, generation: string, staged: string) {
@@ -234,6 +253,8 @@ export function createOutlineSlideMerge(deps: SlideMergeDeps) {
           write.committing = true
         },
         finish(result: TalkWriteResult) {
+          if (write.outcome) return
+          write.outcome = result
           if (result.ok) lastAppliedArchive.set(session, review.view.recovery.path)
           finish(result)
         },

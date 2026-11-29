@@ -47,6 +47,25 @@ const outcome = (promise) => promise.then((v) => ({ ok: true, v }), (e) => ({ ok
   assert.equal(child.killed, false)
 }
 
+// A cancelled Doctor scan retires its dedicated process and drops its late reply.
+{
+  made.length = 0
+  const compile = createPrepareTalkOffThread('w.js', spawn)
+  const controller = new AbortController()
+  const doctor = { ...request, doctorFingerprint: true }
+  const stale = compile(doctor, controller.signal)
+  const [oldChild] = made
+  controller.abort()
+  await assert.rejects(stale, /Doctor scan cancelled/)
+  assert.equal(oldChild.killed, true)
+  const fresh = compile(doctor)
+  const newChild = made[1]
+  oldChild.answer(oldChild.posted[0], 'obsolete')
+  oldChild.emit('exit', 1)
+  newChild.emit('message', { id: newChild.posted[0].id, ok: true, model: {}, rows: null, fingerprint: 'fresh' })
+  assert.equal((await fresh).fingerprint, 'fresh')
+}
+
 // 1. Child A retired by the idle end; B starts; A's exit fires late; B's job still resolves.
 {
   made.length = 0

@@ -23,21 +23,22 @@ try {
   let editorJournal = createEditorJournal(journalDir, () => now)
   let failCollisionCopy = false
   const outlineRecovery = createOutlineRecovery(join(root, 'recovery'), () => now, {
-    preserveMoveCollision: (target, copy) => {
+    preserveMoveCollision: async (target, copy) => {
       if (failCollisionCopy && copy.text === failedDraft) throw new Error('injected collision write failure')
-      editorJournal.freeze(target, copy)
+      await editorJournal.freeze(target, copy)
     },
   })
   const editorJournalSources = new Map()
   const editor = { outlinePath: path, win: { isDestroyed: () => false } }
   const handlers = new Map()
   let saveDialog, choice
+  let pendingChange = null
   const host = {
     ipcMain: { handle: (name, cb) => handlers.set(name, cb), on() {} },
     app: { getVersion: () => 'fixture' },
     getCompilerPath: () => resolve('compiler/scripts'),
     editorJournalSources, editorWindows: new Map([[1, editor]]),
-    outlineDiskGuard: { owns: owner => owner === '1', track() {} },
+    outlineDiskGuard: { owns: owner => owner === '1', track() {}, pendingFor: () => pendingChange },
     editorRevisions: { loaded() {} },
     outlineRefused: () => false,
     maybeOfferOutlineMigration: (_path, text) => text,
@@ -50,8 +51,8 @@ try {
   const writeDraft = (text, dirty = true) => invoke('journal', text, { dirty, history: { value: text } })
   const diskIs = (text) => { writeFileSync(path, text); now += 1000 }
   const offer = () => invoke('outline-recovery')
-  const ack = (text, submitted = text) => {
-    editorJournal.acknowledge(path, text, submitted)
+  const ack = async (text, submitted = text) => {
+    await editorJournal.acknowledge(path, text, submitted)
     const source = editorJournalSources.get(1)
     source.baseDiskHash = editorTextHash(text)
     source.acknowledgedSaveHash = editorTextHash(text)
@@ -69,6 +70,19 @@ try {
   assert.equal(await writeDraft(disk), true)
   await load()
   assert.equal(await offer(), null, 'undo back to the loaded bytes clears the mutable journal')
+  const pendingWrite = writeDraft(draft)
+  const pendingClean = writeDraft(disk, false)
+  assert.deepEqual(await Promise.all([pendingWrite, pendingClean]), [true, true])
+  assert.equal(await editorJournal.read(path), null, 'a clean IPC stays behind the write it retires')
+  assert.deepEqual(await invoke('editor-history', disk), { value: disk })
+  diskIs(disk + '\nChanged while editing\n')
+  pendingChange = { kind: 'changed' }
+  await writeDraft(draft)
+  await writeDraft(disk, false)
+  assert.equal((await offer())?.text, draft, 'returning to an old baseline during a known conflict keeps a frozen copy')
+  assert.equal(await close(await offer()), true)
+  pendingChange = null
+  diskIs(disk)
   await writeDraft(draft)
   now += 10 // Keep the two fixtures distinct even after the journal advances its own clock.
   await outlineRecovery.save(path, failedDraft)
@@ -80,7 +94,7 @@ try {
   const edited = disk + '\nnew session line\n'
   await writeDraft(edited)
   diskIs(edited)
-  ack(edited)
+  await ack(edited)
   await outlineRecovery.clear(path)
   for (let i = 0; i < 20; i++) { now += 2000; await writeDraft(edited + i) }
   assert.equal((await offer())?.text, draft, 'typing and a good save must leave the original offer intact after rotation')
@@ -88,7 +102,7 @@ try {
   assert.equal((await offer()).canRestore, false, 'a newer saved file must restrict the old offer to copying')
   now += 14 * 86400000
   editorJournal = createEditorJournal(journalDir, () => now)
-  editorJournal.prune()
+  await editorJournal.prune()
   start()
   await load()
   assert.equal((await offer())?.id, first.id, 'the offer must survive process restart and history expiry')
@@ -115,11 +129,11 @@ try {
   await load()
   await writeDraft(unstamped)
   diskIs(stamped)
-  ack(stamped, unstamped)
-  assert.equal(editorJournal.read(path), null, 'the save acknowledges the exact submitted buffer even when it stamps IDs')
+  await ack(stamped, unstamped)
+  assert.equal(await editorJournal.read(path), null, 'the save acknowledges the exact submitted buffer even when it stamps IDs')
   // Simulate reopening with a record from the previous app version.
-  editorJournal.save({ outlinePath: path, baseDiskHash: editorTextHash(disk), appVersion: 'older' }, unstamped)
-  editorJournal.acknowledge(path, stamped)
+  await editorJournal.save({ outlinePath: path, baseDiskHash: editorTextHash(disk), appVersion: 'older' }, unstamped)
+  await editorJournal.acknowledge(path, stamped)
   await load()
   assert.equal(await offer(), null, 'real compiler stamping to the exact on-disk bytes must not trigger an offer')
 
@@ -140,7 +154,7 @@ try {
   await load()
   await writeDraft(disk + '\nth')
   diskIs(disk + '\nthe')
-  ack(disk + '\nthe')
+  await ack(disk + '\nthe')
   await writeDraft(disk + '\nthe', false)
   await load()
   assert.equal(await offer(), null, 'a clean editor clears a stale journal entry: no false offer after a normal session')
@@ -149,17 +163,17 @@ try {
   await writeDraft(draft)
   diskIs(external)
   await writeDraft(disk + '\nobserved before another disk edit\n', false)
-  assert.equal(editorJournal.read(path), null, 'an unverified clean report takes the mutable draft out of rotation')
+  assert.equal(await editorJournal.read(path), null, 'an unverified clean report takes the mutable draft out of rotation')
   assert.equal((await offer())?.text, draft, 'an unverified clean report freezes the draft immediately')
   assert.equal(await close(await offer()), true)
   // A verified save is sufficient even while the vault is temporarily unavailable.
   await writeDraft(draft)
   const finalSave = draft + 'last saved keystrokes'
   diskIs(finalSave)
-  ack(finalSave)
+  await ack(finalSave)
   rmSync(path)
   await writeDraft(finalSave, false)
-  assert.equal(editorJournal.read(path), null)
+  assert.equal(await editorJournal.read(path), null)
   assert.equal(await offer(), null, 'the last acknowledged save covers a lagging journal even when disk cannot be read')
   diskIs(disk)
   await load()
@@ -219,7 +233,7 @@ try {
     outlineRecovery: { rekey: async (from, to, opts) => {
       lateJournal = await invokeAt('journal', alias, 'late old-path text')
       earlyNewJournal = await invokeAt('journal', moved, 'new-path text before load')
-      editorJournal.rekey(from, to, opts)
+      await editorJournal.rekey(from, to, opts)
     } },
   })
   assert.equal(await handlers.get('vault:rename-folder')(event, 'category', 'renamed-category'), 'renamed-category')

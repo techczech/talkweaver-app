@@ -83,14 +83,14 @@ export interface SlideQuery {
   exact: boolean
   /** Exact: the phrase; otherwise the typed text without prefixes. */
   text: string
-  /** Lowercased words that must all appear (in the scope's fields). */
+  /** Terms that must all appear in scope. The parser lowercases them by default. */
   terms: string[]
   types: SlideType[]
   /** `from:` words; each must appear in the source talk title. */
   from: string[]
 }
 
-export interface ParseOptions { operators?: boolean; prefixes?: boolean }
+export interface ParseOptions { operators?: boolean; prefixes?: boolean; matchCase?: boolean }
 
 const OPERATOR_RE = /^([tsie]|widget):\s*([\s\S]*)$/i
 const OPERATOR_SCOPE: Record<string, SlideScope> = { t: 'title', s: 'body', i: 'image', widget: 'widget' }
@@ -119,6 +119,7 @@ function stripWrappingQuotes(s: string): string {
 export function parseQuery(raw: string, opts: ParseOptions = {}): SlideQuery {
   const operators = opts.operators ?? true
   const prefixes = opts.prefixes ?? true
+  const termCase = (text: string): string => opts.matchCase ? text : text.toLowerCase()
   const s = String(raw ?? '')
   const q: SlideQuery = { scope: 'all', exact: false, text: s, terms: [], types: [], from: [] }
   const op = operators ? OPERATOR_RE.exec(s) : null
@@ -126,12 +127,12 @@ export function parseQuery(raw: string, opts: ParseOptions = {}): SlideQuery {
     const which = op[1].toLowerCase()
     const text = stripWrappingQuotes(op[2].trim())
     q.text = text
-    q.terms = text.toLowerCase().split(/\s+/).filter(Boolean)
+    q.terms = termCase(text).split(/\s+/).filter(Boolean)
     if (which === 'e') q.exact = true
     else q.scope = OPERATOR_SCOPE[which]
     return q
   }
-  if (!prefixes) { q.terms = s.toLowerCase().split(/\s+/).filter(Boolean); return q }
+  if (!prefixes) { q.terms = termCase(s).split(/\s+/).filter(Boolean); return q }
   const list = words(s.trim())
   const plain: string[] = []
   for (let i = 0; i < list.length; i++) {
@@ -140,7 +141,7 @@ export function parseQuery(raw: string, opts: ParseOptions = {}): SlideQuery {
     if (prefix) {
       const type = TYPE_BY_PREFIX[prefix[1].toLowerCase()]
       if (!q.types.includes(type)) q.types.push(type)
-      const rest = prefix[2].replace(/"/g, '').toLowerCase()
+      const rest = termCase(prefix[2].replace(/"/g, ''))
       if (rest) q.terms.push(rest)
       continue
     }
@@ -148,12 +149,12 @@ export function parseQuery(raw: string, opts: ParseOptions = {}): SlideQuery {
     if (from) {
       let value = from[1]
       if (!value && i + 1 < list.length) value = list[++i]
-      value = value.replace(/"/g, '').toLowerCase()
+      value = termCase(value.replace(/"/g, ''))
       if (value) q.from.push(value)
       continue
     }
     plain.push(word)
-    q.terms.push(word.replace(/"/g, '').toLowerCase())
+    q.terms.push(termCase(word.replace(/"/g, '')))
   }
   q.terms = q.terms.filter(Boolean)
   q.text = plain.length === list.length ? s : plain.join(' ')

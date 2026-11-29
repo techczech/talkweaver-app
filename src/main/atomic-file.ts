@@ -12,6 +12,7 @@
 // No Electron import: plain-Node tests load this file.
 import { randomBytes } from 'node:crypto'
 import { closeSync, fsyncSync, lstatSync, mkdirSync, openSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
+import fs from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 
 /** The file-system calls a write makes (tests replace one to fail it on purpose). */
@@ -122,4 +123,71 @@ export function writeTextAtomic(filePath: string, contents: string | Uint8Array,
 
 export function writeJsonAtomic(filePath: string, value: unknown, options: AtomicWriteOptions = {}): void {
   writeTextAtomic(filePath, `${JSON.stringify(value, null, 2)}\n`, options)
+}
+
+export interface AsyncStagedWrite {
+  commit(): Promise<void>
+  discard(): Promise<void>
+}
+
+async function flushDirectory(folder: string): Promise<void> {
+  // Node cannot open directory handles for this on Windows. On macOS its FileHandle.sync()
+  // is fsync, and the app has no native F_FULLFSYNC helper for a device-cache flush.
+  if (process.platform === 'win32') return
+  try {
+    const handle = await fs.open(folder, 'r')
+    try { await handle.sync() } finally { await handle.close() }
+  } catch (error) {
+    // Some filesystems refuse directory fsync. Surface other I/O errors to the caller.
+    if (!['EBADF', 'EINVAL', 'ENOTSUP', 'EOPNOTSUPP', 'EISDIR'].includes((error as NodeJS.ErrnoException).code ?? '')) throw error
+  }
+}
+
+/** The same staging protocol for recovery writes that must not block the main process. */
+export async function stageTextAtomicAsync(filePath: string, contents: string, mode: number): Promise<AsyncStagedWrite> {
+  const refuseLink = async (): Promise<void> => {
+    const file = await fs.lstat(filePath).catch(error => {
+      if (error.code !== 'ENOENT') throw error
+      return undefined
+    })
+    if (file?.isSymbolicLink()) throw new Error(`atomic-write-symlink-refused:${filePath}`)
+  }
+  const folder = dirname(filePath)
+  await fs.mkdir(folder, { recursive: true })
+  await refuseLink()
+  const temporary = join(folder, `.tw-${randomBytes(8).toString('hex')}.tmp`)
+  const removeTemp = () => fs.unlink(temporary).catch(() => undefined)
+  // Exclusive open is outside the cleanup block: a collision belongs to someone else.
+  const handle = await fs.open(temporary, 'wx', mode)
+  try {
+    try {
+      await handle.writeFile(contents)
+      await handle.sync()
+    } finally {
+      await handle.close()
+    }
+  } catch (error) {
+    await removeTemp()
+    throw error
+  }
+  let settled = false
+  return {
+    async commit() {
+      if (settled) throw new Error('atomic-write-already-settled')
+      settled = true
+      try {
+        await refuseLink()
+        await fs.rename(temporary, filePath)
+        await flushDirectory(folder)
+      } catch (error) {
+        await removeTemp()
+        throw error
+      }
+    },
+    async discard() {
+      if (settled) return
+      settled = true
+      await removeTemp()
+    },
+  }
 }

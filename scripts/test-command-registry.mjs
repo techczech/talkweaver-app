@@ -71,6 +71,7 @@ for (const shortcut of SHORTCUT_REGISTRY) {
   assert(COMMAND_REGISTRY.some((command) => command.shortcutId === shortcut.id), `shortcut action has no command: ${shortcut.id}`)
 }
 
+const { TABLE_COMMAND_IDS } = await import('../src/shared/objects/table-commands.ts')
 const expectedPaletteIds = [
   'video-marker-add',
   'research-panel', 'research-find', 'research-rename', 'research-change-kind', 'research-delete', 'research-move', 'research-copy', 'research-insert-here', 'research-insert', 'research-make-slide', 'research-open', 'research-previous', 'research-next', 'research-scope', 'research-close', 'research-copy-reference', 'research-reveal', 'research-source', 'research-used-in', 'research-scope-talk', 'research-scope-research', 'research-scope-everything', 'research-retry',
@@ -81,7 +82,9 @@ const expectedPaletteIds = [
   'present-from-here', 'present-presenter', 'present-slide-window', 'present-window',
   'plan-run', 'present-audience', 'handout', 'build', 'publish-handout', 'share-for-comments', 'copy-venue-screen-link', 'layout',
   'quote-form-auto', 'quote-form-plain', 'quote-form-tweet', 'quote-form-video', 'quote-form-book', 'quote-form-paper', 'quote-form-web',
-  'image', 'find-slides', 'find-icons', 'search', 'insert-board-slide', 'edit-image', 'icon-picker', 'insert-object-table', 'insert-object-mindmap',
+  'image', 'app.find', 'replace-in-talk', 'talk-search-move-next', 'talk-search-move-previous', 'talk-search-go',
+  'talk-search-go-previous', 'talk-search-close', 'find-slides', 'find-icons', 'search', 'insert-board-slide', 'edit-image',
+  ...TABLE_COMMAND_IDS, 'icon-picker', 'insert-object-table', 'insert-object-mindmap',
   'insert-object-chart', 'insert-object-mermaid', 'insert-object-diagram', 'insert-object-svg',
   'insert-component-code', 'insert-component-qr', 'insert-component-action', 'insert-component-embed', 'insert-component-auto-embed', 'insert-component-countdown', 'insert-component-notes',
   'insert-html-page', 'save-offline-page', 'capture-embed',
@@ -232,6 +235,8 @@ assert.deepEqual(
   menuCommands().map((command) => [command.menu.path.join('/'), command.id]),
   [
     ['Edit', 'split-pasted-picture-row'], ['Edit', 'paste-picture'], ['Edit', 'duplicate-slide'], ['Edit', 'move-current-slide-up'], ['Edit', 'move-current-slide-down'],
+    ['Edit', 'app.find'], ['Edit', 'replace-in-talk'], ['Edit', 'search-next'], ['Edit', 'search-previous'],
+    ...TABLE_COMMAND_IDS.map(id => ['Edit/Table', id]),
     ['File', 'open-in-new-window'], ['File', 'welcome-slide'], ['File', 'welcome-outline'], ['File', 'welcome-markdown'],
     ['Help', 'check-for-updates'], ['Help', 'whats-new'], ['Help', 'help'], ['Insert', 'edit-image'], ['Insert', 'new-sketch'],
     ['Present', 'present-from-here'], ['Present', 'present-presenter'], ['Present', 'present-slide-window'],
@@ -267,9 +272,9 @@ for (const menu of ['Insert', 'Tools', 'Present']) {
 assert.match(workspace, /label=\{plainTalkTitle\(breadcrumbTitle\)\} title="Talk menu" items=\{toolbarItems\('deck'\)\}/)
 assert(workspace.includes("toolbarItems('tools')"), 'Tools toolbar menu is generated from registered placements')
 const handlerBlock = workspace.match(/commandHandlersRef\.current = (?:reportingHandlers\()?\{([\s\S]*?)\n  \}/)?.[1] ?? ''
+const tableHandlers = handlerBlock.includes('TABLE_COMMAND_IDS.map(id => [id, () => runTableCommand(id)])') ? TABLE_COMMAND_IDS : []
 const implementedHandlers = [...handlerBlock.matchAll(/^    (?:'([^']+)'|([a-z][\w-]*)):/gm)]
-  .map((match) => match[1] ?? match[2])
-  .sort()
+  .map((match) => match[1] ?? match[2]).concat(tableHandlers).sort()
 const registeredHandlers = paletteCommands().map((command) => command.handlerId).sort()
 assert.deepEqual(implementedHandlers, registeredHandlers, 'no registered command handler is missing or orphaned')
 const implementedHandlerSet = new Set(implementedHandlers)
@@ -564,6 +569,13 @@ try {
       ['research-retry', 'research.retry', 'Shape the talk'],
       ['find-talk', 'app.find-talk', 'Reuse slides'],
       ['image', 'app.image-search', 'Build a slide'],
+      ['app.find', 'app.find', 'See the talk'],
+      ['replace-in-talk', 'app.replace-in-talk', 'See the talk'],
+      ['talk-search-move-next', 'talk-search-move-next', 'See the talk'],
+      ['talk-search-move-previous', 'talk-search-move-previous', 'See the talk'],
+      ['talk-search-go', 'talk-search-go', 'See the talk'],
+      ['talk-search-go-previous', 'talk-search-go-previous', 'See the talk'],
+      ['talk-search-close', 'talk-search-close', 'See the talk'],
       ['find-slides', 'app.find-slides', 'See the talk'],
       ['find-icons', 'app.find-icons', 'Build a slide'],
       ['add-beside', 'slide-picker.add-beside', 'Reuse slides'],

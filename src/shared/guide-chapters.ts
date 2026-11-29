@@ -112,6 +112,10 @@ export const CHAPTER_EXCLUDED: ReadonlySet<string> = new Set([
   // Collapse all / Expand all sections: two buttons on the Slides outline and the grid, also in the palette.
   // The buttons are how a person meets them; no row of See the talk until the practice talk has a Try it for them.
   'outline-collapse-all', 'outline-expand-all',
+  // The existing Find exercise teaches opening and stepping through Find. The new panel controls
+  // are available in the palette and shortcut sheet pending a separate practice-slide update.
+  'replace-in-talk', 'talk-search-move-next', 'talk-search-move-previous', 'talk-search-go',
+  'talk-search-go-previous', 'talk-search-close',
   // Move slide to… / Move section to…: rows of the slide and section context menus (Slides outline, grid), also in
   // the palette and Actions here. No row of Write the outline until the practice talk has a Try it for them.
   'move-slide-to', 'move-section-to',

@@ -28,13 +28,15 @@ import { STRANDED_TITLE_ICON_MESSAGE, strandedTitleIcons } from './title-icon-re
 export type DoctorFindingKind =
   | 'unknown-word' | 'unregistered-key' | 'unregistered-value'
   | 'trigger-conflict' | 'duplicate-layout' | 'competing-layouts' | 'duplicate-slide-id'
-  | 'stranded-title-icon' | 'list-without-points'
+  | 'stranded-title-icon' | 'list-without-points' | 'no-effect-tag'
 
 export interface LayoutDoctorFinding {
   kind: DoctorFindingKind
   token: string
   line: number
   headingLine: number
+  /** 1-based source column when the repair removes a single token. */
+  column?: number
   slideTitle: string
   detail?: string
   /**

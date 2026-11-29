@@ -1,3 +1,8 @@
+import { setTableSetting, type TableCell } from '../../../../shared/objects/table-edits.ts'
+import { TABLE_ACTIONS } from '../../../../shared/objects/table-commands.ts'
+import { applyMinimalChange } from '../../lib/minimalChange.ts'
+import type { TableGridTarget } from '../../objects/shell.ts'
+import { redo, undo } from '@codemirror/commands'
 import type { SlideObjectPaint } from '../../../../../compiler/scripts/lib/slide-paint.mjs'
 import { formatMarkerTime } from '../../../../../compiler/scripts/lib/video-markers.mjs'
 import { markerCountLabel, ORPHAN_VIDEO_MARKER, videoFileName } from '../../../../shared/video-marker-edits.ts'
@@ -36,7 +41,7 @@ import {
   type ObjectBlock,
   type OutlineObjects
 } from './detect.ts'
-import { editNotesAsSource, exactTextWrite, setExpandedObjectBlock, setOpenObjectBlock, setRawObjectBlock } from './effects.ts'
+import { editNotesAsSource, exactTextWrite, objectSearchSource, setExpandedObjectBlock, setOpenObjectBlock, setRawObjectBlock } from './effects.ts'
 import { widgetForObjectBlock } from './widgets.ts'
 import { SlideTextObjectWidget } from './slideTextObject.ts'
 import { deleteObjectBlock } from './remove.ts'
@@ -64,6 +69,7 @@ export type ConsumeInsertFence = (replace?: (range: { from: number; to: number }
 export type ObjectBlocksOptions = {
   onInsertMenu?: (coords: { x: number; y: number }, consumeFence: ConsumeInsertFence) => void
   onZoom?: (block: ObjectBlock) => void
+  onTableIcon?: () => void
   cheatSheet?: ShellCheatSheet
   mountSource?: MountSourceEditor
   objectPaintAt?: (headingLine: number) => SlideObjectPaint | undefined
@@ -331,6 +337,7 @@ export class ObjectGapWidget extends WidgetType {
 }
 
 function blockIsInsideFocus(block: ObjectBlock, state: EditorState): boolean {
+  if (block.from < 0 || block.to > state.doc.length) return false
   const focus = currentFocusRange(state)
   if (!focus) return true
   // The focus field describes the visible band. Any object that crosses into either hidden band
@@ -358,6 +365,10 @@ export class ObjectEditorWidget extends WidgetType {
       && other.block.to === this.block.to
       && other.block.source === this.block.source
       && other.block.simulationVersion === this.block.simulationVersion
+      && other.block.tableStyle?.headers === this.block.tableStyle?.headers
+      && other.block.tableStyle?.columnRules === this.block.tableStyle?.columnRules
+      && other.block.tableStyle?.rowBands === this.block.tableStyle?.rowBands
+      && other.block.tableStyle?.blankEmpty === this.block.tableStyle?.blankEmpty
       && other.options.cheatSheet === this.options.cheatSheet
       && other.options.mountSource === this.options.mountSource
   }
@@ -389,34 +400,62 @@ export class ObjectEditorWidget extends WidgetType {
       if (focusRefusal) return { ok: false, reason: focusRefusal }
       const plan = planObjectEditorCommit(this.block, view.state.doc.toString(), inner, options, commitFacts(view))
       if (!plan.ok) return plan
-      if (plan.change.insert === view.state.doc.sliceString(plan.change.from, plan.change.to)) {
-        // A no-op commit writes nothing: no transaction, no undo step, no autosave (ADR-0042).
+      const state = view.state
+      let expected = state.doc
+      let changes = state.changes([])
+      let blockStart = this.block.from
+      if (plan.change.insert !== state.doc.sliceString(plan.change.from, plan.change.to)) {
+        changes = state.changes(plan.change)
+        expected = changes.apply(state.doc)
+      }
+      if (options?.tableHeaders && options.tableHeaders.value !== this.block.tableStyle?.headers) {
+        const line = state.doc.lineAt(this.block.from).number
+        const owner = state.field(objectIndex).ownerByLine[line - 1]
+        if (owner === undefined || owner < 0) {
+          return { ok: false, reason: 'the table must be under a slide heading to set its headers' }
+        }
+        const body = expected.toString()
+        let next: string
+        try {
+          next = setTableSetting(body, { headingLine: owner + 1 }, options.tableHeaders)
+        } catch {
+          return { ok: false, reason: 'the headers could not be set here. Check the slide layout line in Markdown' }
+        }
+        const spec = applyMinimalChange(body, next)
+        if (!spec) return { ok: false, reason: 'the slide layout line could not accept the header choice' }
+        const setting = ChangeSet.of(spec, expected.length)
+        blockStart = setting.mapPos(blockStart, 1)
+        changes = changes.compose(setting)
+        expected = setting.apply(expected)
+      }
+      if (changes.empty) {
+        // No transaction in history or autosave for unchanged source (ADR-0042).
         view.dispatch({ selection: { anchor: this.block.from }, effects: setOpenObjectBlock.of(null) })
         view.focus()
         return { ok: true }
       }
       const removedNotes = this.block.kind === 'notes' && !inner.trim()
-      // Replace ONLY the planner-approved range (the body for fenced objects, the complete block
-      // otherwise). The editor update listener then follows the ordinary onContentChange →
-      // guarded autosave path; there is no second object-specific writer.
-      view.dispatch({
-        changes: plan.change,
-        selection: { anchor: removedNotes ? plan.change.from : this.block.from },
+      // Editor updates take the guarded autosave path for both the body and the layout line.
+      const transaction = state.update({
+        changes,
+        selection: { anchor: removedNotes ? plan.change.from : blockStart },
         effects: setOpenObjectBlock.of(null),
         userEvent: 'input',
         // Each object edit is one undo step, isolated from typing before or after it.
         annotations: isolateHistory.of('full'),
         scrollIntoView: true
       })
-      if (view.state.doc.sliceString(
-        plan.change.from,
-        plan.change.from + plan.change.insert.length
-      ) !== plan.change.insert) {
+      if (!transaction.newDoc.eq(expected)) {
         console.error('[error] ObjectEditor commit was rejected by a document guard.')
+        return { ok: false, reason: 'the current document could not accept the edit' }
+      }
+      view.dispatch(transaction)
+      if (!view.state.doc.eq(expected)) {
+        console.error('[error] ObjectEditor document changed after the edit was dispatched.')
       }
       const committed = detectObjectBlocks(view.state.doc.toString())
-        .find((item) => item.from === this.block.from)
-      if (committed?.kind !== this.block.kind && !options?.wholeBlock && !removedNotes) {
+        .find((item) => item.from === blockStart)
+      if (committed?.kind !== this.block.kind && !options?.wholeBlock && !options?.tableToPipe && !removedNotes) {
         console.error(
           `[warning] ObjectEditor commit no longer detects as ${this.block.kind}.\n`
           + `Before:\n${this.block.source}\nAfter:\n${committed?.source ?? '(missing)'}`
@@ -431,7 +470,20 @@ export class ObjectEditorWidget extends WidgetType {
       view.dispatch({ effects: setOpenObjectBlock.of(null) })
       view.focus()
     }
-    return { preflight, commit, ...(isCardBlock(this.block) ? { discard } : {}) }
+    return {
+      preflight, commit,
+      tableHistory: (direction, cell) => {
+        const changed = (direction === 'undo' ? undo : redo)(view)
+        if (changed) focusOpenTableCell(view, cell)
+        return changed
+      },
+      runTableCommand: id => {
+        const action = TABLE_ACTIONS[id][1]
+        if (action.type === 'picker') this.options.onTableIcon?.()
+        else if (action.type !== 'empty') void openTableCell(view)?.apply(action)
+      },
+      ...(isCardBlock(this.block) ? { discard } : {}),
+    }
   }
 
   toDOM(view: EditorView): HTMLElement {
@@ -537,6 +589,7 @@ function buildObjectBlockState(state: EditorState): ObjectBlockState {
   const slideTextRange = inSlideTextPanel(state) ? currentFocusRange(state) : null
   const starts = new Set(blocks.map((block) => block.from))
   const previews = state.facet(sourceObjectPreviews)
+  const search = state.field(objectSearchSource)
 
   for (const block of blocks) {
     if (!blockIsInsideFocus(block, state)) continue
@@ -550,19 +603,22 @@ function buildObjectBlockState(state: EditorState): ObjectBlockState {
       )
       continue
     }
+    const revealSource = search && search.from >= block.from && search.from < block.to
     const selected = blockIsSelected(state, block, gapHolder)
     const widget = slideTextRange
-      ? new SlideTextObjectWidget(block, selected, blocks, slideTextRange)
+      ? new SlideTextObjectWidget(block, selected, blocks, slideTextRange,
+        options.objectPaintAt && (block.kind === 'gfm-table' || block.kind === 'trigger-table')
+          ? options.objectPaintAt((objects.ownerByLine[state.doc.lineAt(block.from).number - 1] ?? -1) + 1) : undefined)
       : isCardBlock(block)
         ? cardWidgetFor(block, selected, raw.has(block.from), expanded.has(block.from), statuses, previews)
         : widgetForObjectBlock(block, selected, raw.has(block.from), options.onZoom)
     // WriteFlex C1: selection is a widget class. The visual replacement ends at the final line's
     // END and never consumes its newline, which keeps CM6's tile geometry valid.
     const replacement = Decoration.replace({ widget, block: true })
-    ranges.push(replacement.range(block.from, lastLineEnd))
+    if (!revealSource) ranges.push(replacement.range(block.from, lastLineEnd))
     if (gapAfterWith(state, block, (pos) => starts.has(pos))) {
       // The object's end is a caret stop of its own (the gap under it), so the atomic range stops there.
-      ranges.push(Decoration.widget({ widget: new ObjectGapWidget(gapHolder?.from === block.from), block: true, side: 1 }).range(lastLineEnd))
+      if (!revealSource) ranges.push(Decoration.widget({ widget: new ObjectGapWidget(gapHolder?.from === block.from), block: true, side: 1 }).range(lastLineEnd))
       atomicRanges.push(replacement.range(block.from, lastLineEnd))
       continue
     }
@@ -576,7 +632,9 @@ function buildObjectBlockState(state: EditorState): ObjectBlockState {
   for (const comment of objects.inline) {
     if (focus && (comment.from < focus.from || comment.to > focus.to)) continue
     const chip = Decoration.replace({ widget: new CommentChipWidget(comment) })
-    ranges.push(chip.range(comment.from, comment.to))
+    if (!(search && search.from >= comment.from && search.from < comment.to)) {
+      ranges.push(chip.range(comment.from, comment.to))
+    }
     atomicRanges.push(chip.range(comment.from, comment.to))
   }
   // Constructs left as text: a warning mark, never a fold (an unclosed `<!--` or `:::notes`).
@@ -719,6 +777,42 @@ export function openSelectedObject(view: EditorView): boolean {
     scrollIntoView: true
   })
   return true
+}
+
+type TableShell = HTMLElement & {
+  __twTableTarget?: () => TableGridTarget | null
+  __twCommit?: (context: 'interactive') => ObjectEditorCommitResult
+  __twFocusCell?: (cell: TableCell) => void
+}
+
+function focusOpenTableCell(view: EditorView, cell: TableCell): void {
+  queueMicrotask(() => view.dom.querySelector<TableShell>('.oe')?.__twFocusCell?.(cell))
+}
+
+export function openTableCell(view: EditorView, focused = false) {
+  const shell = view.dom.querySelector<TableShell>('.oe')
+  if (!shell || (focused && !shell.contains(document.activeElement))) return null
+  const target = shell.__twTableTarget?.()
+  const open = view.state.field(openBlockField, false)
+  if (!target || !open) return null
+  return {
+    icon: target.icon,
+    pendingIcon: target.pendingIcon,
+    anchor: target.anchor,
+    focus: target.focus,
+    apply: async (edit: Parameters<TableGridTarget['apply']>[0]): Promise<boolean> => {
+      if (!shell.isConnected || view.state.field(openBlockField, false)?.from !== open.from) return false
+      const cell = await target.apply(edit)
+      if (!cell) return false
+      if (openSelectedObject(view)) focusOpenTableCell(view, cell)
+      return true
+    },
+  }
+}
+
+export function finishOpenTable(view: EditorView): boolean {
+  const shell = view.dom.querySelector<TableShell>('.oe')
+  return !shell?.__twTableTarget?.() || shell.__twCommit?.('interactive').ok === true
 }
 
 /** Backspace on a selected, closed object: delete it whole (the app's `editor.object-delete` key,
@@ -1502,6 +1596,7 @@ export function objectBlocksExtension(options: ObjectBlocksOptions): Extension {
     expandedBlockField,
     objectStatusField,
     objectBlocksOptions.of(options),
+    objectSearchSource,
     objectBlocksField,
     objectBlockEvents,
     gapTheme,

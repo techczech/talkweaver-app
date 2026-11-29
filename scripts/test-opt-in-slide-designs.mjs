@@ -60,12 +60,13 @@ const compile = async (table = '', picture = '') => {
 }
 
 const legacy = await compile()
-assert.doesNotMatch(legacy.model.fullHtml, /\.table-row-bands|data-slot-side="above"/)
+assert.doesNotMatch(legacy.sections.table, /\btable-row-bands\b/)
+assert.doesNotMatch(legacy.model.fullHtml, /data-slot-side="above"/)
 
 const banded = await compile('{table-bands=on}')
 assert.match(banded.sections.table, /<table class="slide-table table-row-bands"/)
-assert.match(banded.sections.table, /<thead><tr><th>Item<\/th><th>Count<\/th>/)
-assert.match(banded.sections.table, /<tbody><tr><td>Birch<\/td><td>12<\/td>/)
+assert.match(banded.sections.table, /<thead><tr><th[^>]*scope="col">Item<\/th><th[^>]*scope="col">Count<\/th>/)
+assert.match(banded.sections.table, /<tbody><tr><td[^>]*>Birch<\/td><td[^>]*>12<\/td>/)
 assert.equal(banded.sections.picture, legacy.sections.picture)
 
 const above = await compile('', '{iconrow image=above sidebar}')

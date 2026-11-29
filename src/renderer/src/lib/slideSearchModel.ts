@@ -1,13 +1,11 @@
+import { SEARCH_LOCATION, type TalkSearchRun } from './inTalkSearch.ts'
 // The grid's and the outline's search over one query (ticket 2): which slides match, where the hits are, the line
 // under each hit and Previous/Next. Pure; the match, highlight and snippet are src/shared/slide-handling/query.ts.
 import {
-  highlightTerms, isEmptyQuery, isSearchedSlide, matchSlide, parseQuery, prepareFields, snippet, type Snippet, type SlideQuery
+  highlightTerms, type Snippet as SharedSnippet, type SlideQuery
 } from '../../../shared/slide-handling/query.ts'
 
-/** One slide as the search sees it; `key` names it in the caller's own terms (a source line, a card index). */
-export interface SearchItem { key: number; title: string; body: string; image: string; widget?: string
-  /** Heading depth when known (isSearchedSlide in query.ts): the cover title and closing are not searched. */
-  level?: number }
+export type Snippet = Omit<SharedSnippet, 'label'> & { label: string }
 
 export interface SearchRun {
   query: SlideQuery
@@ -21,21 +19,25 @@ export interface SearchRun {
   snippets: ReadonlyMap<number, Snippet>
 }
 
-const NONE: SearchRun = { query: parseQuery(''), active: false, terms: [], order: [], isHit: new Set(), snippets: new Map() }
-
-export function runSearch(items: readonly SearchItem[], raw: string, talkTitle = ''): SearchRun {
-  const query = parseQuery(raw)
-  if (isEmptyQuery(query)) return { ...NONE, query }
-  const order: number[] = []
+/** The quick surfaces project the same occurrence results onto their slide rows or card indexes. */
+export function previewSearch(run: TalkSearchRun, order: readonly number[], keyForLine: (line: number) => number | undefined): SearchRun {
+  const hitKeys = new Set(run.order.flatMap(line => {
+    const key = keyForLine(line)
+    return key == null ? [] : [key]
+  }))
+  const hits = order.filter(key => hitKeys.has(key))
   const snippets = new Map<number, Snippet>()
-  for (const it of items) {
-    if (it.level !== undefined && !isSearchedSlide(it.level)) continue
-    if (!matchSlide(prepareFields(it), query, talkTitle)) continue
-    order.push(it.key)
-    const sn = snippet(it, query)
-    if (sn) snippets.set(it.key, sn)
+  for (const hit of run.hits) {
+    if (hit.kind === 'title') continue
+    const key = keyForLine(hit.slide.line)
+    if (key == null || snippets.has(key)) continue
+    const { before, match, after } = hit.context
+    snippets.set(key, {
+      label: hit.kind.startsWith('picture-') ? 'in picture' : hit.kind === 'body' ? 'in text' : SEARCH_LOCATION[hit.kind].toLowerCase(),
+      segments: [{ text: before, hit: false }, { text: match, hit: true }, { text: after, hit: false }]
+    })
   }
-  return { query, active: true, terms: highlightTerms(query), order, isHit: new Set(order), snippets }
+  return { query: run.query, active: run.active, terms: highlightTerms(run.query), order: hits, isHit: hitKeys, snippets }
 }
 
 /** Previous / Next through the hits in talk order, wrapping; from nothing, Next is the first and Previous the last. */
@@ -57,20 +59,6 @@ export function firstHitFrom(order: readonly number[], from: number | null): num
   if (order.length === 0) return null
   if (from == null) return order[0]
   return order.find((k) => k >= from) ?? order[0]
-}
-
-/** The outline's rows as search items: a row's body is the lines under its heading up to the next heading. */
-export function outlineItems(content: string, rows: ReadonlyArray<{ line: number; text: string; level?: number }>, pictureText: readonly string[] = []): SearchItem[] {
-  const lines = content.split('\n')
-  return rows.map((r, i) => {
-    const end = i + 1 < rows.length ? rows[i + 1].line - 1 : lines.length
-    return { key: r.line, level: r.level, title: r.text, body: lines.slice(r.line, end).join('\n').trim(), image: pictureText[i] ?? '' }
-  })
-}
-
-/** The text of each outline row's block, in row order: what the picture-text lookup is asked about. */
-export function outlineBlocks(items: readonly SearchItem[]): string[] {
-  return items.map((it) => it.body)
 }
 
 /** Hits inside each section row (its descendants, not itself), by line. */

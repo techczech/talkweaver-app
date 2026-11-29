@@ -129,7 +129,7 @@
    "406ab1e60b4eac18f092",
    "28cf3b0130f2a22ce732",
    "c359b2f59d6b0e1de379",
-   "8b4868187367309225f0",
+   "f908925fb46c5d14882c",
    "eb37cfdcd27b99330347",
    "04085d732013feef3b33",
    "9367526e75f9488d0803",
@@ -186,7 +186,7 @@
    "c69b67358b64b081c9c7",
    "65d07cacc521bcf0cc63",
    "81c7ca8cfd4ef17081f6",
-   "36ca682c7dc436152234",
+   "ca0b2c07003a3c3b0459",
    "c3f58509a146fc86f91b",
    "b908692d241be0fa0928",
    "0eac3c3b87ccc88f71f3",
@@ -223,7 +223,7 @@
    "ba4ea707268e6ab173f8",
    "83c73a6a8e7c52c6f704",
    "6737a9203f908a3ada85",
-   "4dc8abe378803f6250fc",
+   "32115c26c350f79513b6",
    "fa9425f03233fa13a11c",
    "5853edb89a675ce94f74",
    "253dcc5e97d077b48e17",
@@ -244,11 +244,11 @@
    "ac1574653aaa780de3c4",
    "28ff025c95eb8d21cf58",
    "15bbb5cae753f8526d35",
-   "ee33fdf9d750b8f4fcc7",
-   "47b7d8699824970f3969",
-   "74a274a7122d3e649c69",
-   "93a23b7f21cb25ff9291",
-   "8538c2837584cdc9ab9e",
+   "962cc78dc2bbef5a2fdf",
+   "9df7806038162a9d59ab",
+   "d663d52bbb157c1937bb",
+   "d4007b75888d0cddf877",
+   "e34ee230a6e18317de1b",
    "05ee1bd27a2b5c0949c3",
    "a89c6fccc498bd75e433",
    "8bc90dffc02a59864e57",
@@ -454,6 +454,11 @@
    "date": "2026-11-28",
    "reason": "An automatic list with explicitly assigned item icons paints the assigned icons.",
    "changedSlides": 1
+  },
+  {
+   "date": "2026-11-29",
+   "reason": "Table headers, rich cells and shared rendering for table editing",
+   "changedSlides": 8
   }
  ]
 }

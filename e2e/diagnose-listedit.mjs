@@ -241,13 +241,15 @@ try {
   const bd = await readDoc()
   record('⌘B wraps the selection in **bold**', bd.split('\n').some((l) => l === '**Plain paragraph line.**'), `bolded=${bd.split('\n').some((l) => l === '**Plain paragraph line.**')}`)
 
-  // 14. ⌘F opens the plain-text find panel.
+  // 14. ⌘F opens in-talk search.
   await reset()
   await page.locator('.cm-content').click()
   await page.keyboard.press('Meta+f')
-  await page.waitForTimeout(250)
-  const findPanel = await page.locator('.cm-search, .cm-panel').count()
-  record('⌘F opens the find panel', findPanel > 0, `panels=${findPanel}`)
+  const findPanel = page.getByRole('complementary', { name: 'Find in this talk' })
+  await findPanel.waitFor()
+  record('⌘F opens the find panel', await findPanel.isVisible())
+  await page.keyboard.press('Escape')
+  await findPanel.waitFor({ state: 'detached' })
 
   // 15. ⌃/ opens the keyboard-shortcuts list — even with the editor focused (where "?" is a real
   //     character). Escape closes it. This is the discoverability fix for the whole keymap.

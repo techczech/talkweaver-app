@@ -26,11 +26,17 @@ import { writeSlideClipboard } from './SlideRowMenus'
 import { registerSlideSelection } from '../lib/slideSelectionBus'
 import { placeAtHeading, type SlidePlace } from '../../../shared/slide-handling/place'
 import { sectionDropBoundary, type DropRow } from '../lib/sectionDrop'
-import { headingLevelOfSource, highlightSegments, isEmptyQuery, parseQuery, type Snippet } from '../../../shared/slide-handling/query.ts'
-import { firstHitFrom, hitPosition, runSearch, stepHit } from '../lib/slideSearchModel'
-import { registerSearchSurface, usePictureText, useSlideQuery } from '../lib/slideSearch'
+import { highlightSegments } from '../../../shared/slide-handling/query.ts'
+import { firstHitFrom, hitPosition, previewSearch, stepHit, type Snippet } from '../lib/slideSearchModel'
+import { fromDetailSearch, registerSearchSurface, useSlideQuery } from '../lib/slideSearch'
+
+import { emptyTalkSearch, type PreparedTalkSearch, type TalkSearchOptions } from '../lib/inTalkSearch'
+
+const NO_SEARCH_LINES: readonly number[] = []
 
 interface Props {
+  searchIndex?: PreparedTalkSearch
+  searchLines?: readonly (number | null)[]
   selection?: SlideSelection
   rowStructureItems?: StructureRowItems
   onMakeSection?: () => void
@@ -39,6 +45,9 @@ interface Props {
   onStructureDrop?: (slides: readonly SlideRef[], target: SlideRef, side: DropSide) => void
   structureDropLabel?: (target: number, side: DropSide) => string | undefined
   talk: TalkInfo
+  searchHitLine?: number
+  searchOptions?: TalkSearchOptions
+  detailSearchOpen?: boolean
   searchOnDemand?: boolean
   compiledSlides: ProjectionRow[] | null
   triggerFindings: readonly LayoutDoctorFinding[]
@@ -547,7 +556,8 @@ const GridCell = React.memo(function GridCell({
 })
 
 export default function GridView({
-  searchOnDemand = false,
+  searchIndex = emptyTalkSearch, searchLines = NO_SEARCH_LINES,
+  searchOnDemand = false, searchHitLine, searchOptions, detailSearchOpen,
   selection, onMakeSection, makeSectionReason, rowStructureItems, structureSource, onStructureDrop, structureDropLabel,
   talk,
   compiledSlides,
@@ -604,22 +614,12 @@ export default function GridView({
   // Search (ticket 2): the outline's query, the same rule. Non-matching cards dim in place; drag and selection stay on.
   const [query, setQuery] = useSlideQuery(tk)
   const [hitIndex, setHitIndex] = useState<number | null>(null)
-  const queryActive = !isEmptyQuery(parseQuery(query))
-  const blocks = useMemo(() => (compiledSlides ?? []).map((r) => r.source_markdown ?? ''), [compiledSlides])
-  const pictureText = usePictureText(tk || null, blocks, queryActive)
   const run = useMemo(() => {
-    const rows = compiledSlides ?? []
-    const order = slideOrder ?? rows.map((_, i) => i)
-    return runSearch(order.map(i => {
-      const r = rows[i]
-      return {
-        key: i, level: r.role === 'section-title' ? 2 : headingLevelOfSource(r.source_markdown ?? ''),
-        title: `${r.nav_title || ''}\n${r.title || ''}`, body: r.source_markdown ?? '', widget: r.widget_titles?.join('\n'),
-        image: pictureText.length === blocks.length ? pictureText[i] : ''
-      }
-    }), query, talk?.title ?? '')
-  }, [compiledSlides, slideOrder, query, pictureText, blocks, talk?.title])
-  const searching = run.active
+    const order = slideOrder ?? (compiledSlides ?? []).map((_, i) => i)
+    const byLine = new Map(searchLines.flatMap((line, i) => line == null ? [] : [[line, i] as const]))
+    return previewSearch(searchIndex.search(query, talk?.title ?? talk?.name ?? '', searchOptions), order, line => byLine.get(line))
+  }, [compiledSlides, slideOrder, searchIndex, searchLines, query, searchOptions, talk?.title, talk?.name])
+  const searching = run.active && (detailSearchOpen || !fromDetailSearch(tk))
   const titleScope = run.query.scope === 'all' || run.query.scope === 'title'
   const hitsInGroup = useMemo(() => groups.map((g) => g.rows.filter((r) => run.isHit.has(r.globalIndex)).length), [groups, run])
   const outlineKeys = useMemo(() => matchGroupsToSections(snap.rows, groups.map((g) => ({ section: g.section, title: g.title }))), [snap.rows, groups])
@@ -913,7 +913,7 @@ export default function GridView({
   useEffect(() => { hitTitleRef.current = hitIndex == null ? null : titleAt(hitIndex) }, [hitIndex]) // eslint-disable-line react-hooks/exhaustive-deps
   const noRevealRef = useRef(false)
   useEffect(() => {
-    if (!searching) { setHitIndex(null); return }
+    if (!searching || fromDetailSearch(tk)) { setHitIndex(null); return }
     // Keyed on the query text alone: reads the hits at that moment; no hit -> nothing lands until the query changes again.
     const order = runRef.current.order
     if (order.length === 0) return
@@ -1531,10 +1531,10 @@ export default function GridView({
                     isDragging={dragFrom === globalIndex || (dragMulti && dragFrom !== null && sel.isSelected(globalIndex))}
                     isSelected={sel.isSelected(globalIndex)}
                     pathwayNumber={pathwayIds ? pathwayIds.indexOf(row.slide_id) + 1 : 0}
-                    dim={searching && !run.isHit.has(globalIndex)}
-                    isHitNow={searching && hitIndex === globalIndex}
-                    marks={searching && titleScope ? run.terms : null}
-                    snippet={run.snippets.get(globalIndex) ?? null}
+                    dim={searching && (searchHitLine == null ? !run.isHit.has(globalIndex) : searchLines[globalIndex] !== searchHitLine)}
+                    isHitNow={searching && (searchHitLine == null ? hitIndex === globalIndex : searchLines[globalIndex] === searchHitLine)}
+                    marks={searching && titleScope && !searchOptions?.wholeWord && !searchOptions?.matchCase ? run.terms : null}
+                    snippet={searching ? run.snippets.get(globalIndex) ?? null : null}
                     cellDraggable={!!onAddToPathway || (canReorder && blockIndex !== null)}
                     onSelect={onSelect}
                     onTick={onAddToPathway || (canReorder && blockIndex !== null) ? onTick : undefined}

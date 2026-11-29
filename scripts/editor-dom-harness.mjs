@@ -19,9 +19,9 @@ import {createRoot} from 'react-dom/client'
 import {flushSync} from 'react-dom'
 import Editor from './src/renderer/src/components/Editor.tsx'
 import {EditorView} from '@codemirror/view'
-import {EditorSelection} from '@codemirror/state'
+import {EditorSelection, StateEffect} from '@codemirror/state'
 import {undo, redo, undoDepth} from '@codemirror/commands'
-import {SearchQuery, setSearchQuery, replaceAll} from '@codemirror/search'
+import {search, SearchQuery, setSearchQuery, replaceAll} from '@codemirror/search'
 import {pasteTextAtSelection, pasteBlockAtSelection} from './src/renderer/src/extensions/headingEndInsert.ts'
 import {detectObjectBlocks} from './src/renderer/src/extensions/objectBlocks/detect.ts'
 import {runActionBarEditing} from './src/renderer/src/components/actionBar/editing-command.ts'
@@ -51,7 +51,13 @@ window.entry={
  pasteBlock:(t)=>pasteBlockAtSelection(window.view(),t),
  replaceSelection:(t)=>{const v=window.view();v.dispatch(v.state.replaceSelection(t))},
  insertAt:(pos,t,userEvent)=>{const v=window.view();v.dispatch({changes:{from:pos,insert:t},selection:{anchor:pos+t.length},...(userEvent?{userEvent}:{})})},
- replaceAll:(search,replace,regexp)=>{const v=window.view();v.dispatch({effects:setSearchQuery.of(new SearchQuery({search,replace,regexp}))});return replaceAll(v)},
+ // Install CodeMirror search state for the fixture's direct transaction tests.
+ replaceAll:(find,replace,regexp)=>{
+  const v=window.view()
+  v.dispatch({effects:StateEffect.appendConfig.of(search())})
+  v.dispatch({effects:setSearchQuery.of(new SearchQuery({search:find,replace,regexp}))})
+  return replaceAll(v)
+ },
  objects:(t)=>detectObjectBlocks(t).map(b=>({kind:b.kind,from:b.from,to:b.to,source:b.source})),
  actionBar:(a)=>runActionBarEditing(window.view(),a),
  insertNotes:()=>insertSpeakerNotes(window.view())

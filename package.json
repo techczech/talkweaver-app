@@ -1,6 +1,6 @@
 {
   "name": "talk-weaver",
-  "version": "0.50.0",
+  "version": "0.50.1-alpha.1",
   "description": "Desktop authoring app for the presentation ecosystem",
   "main": "./out/main/index.js",
   "engines": {
@@ -285,6 +285,8 @@
     "test:compile-own-heap:e2e": "node e2e/diagnose-compile-own-heap.mjs",
     "test:slide-image-refs": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/test-slide-image-refs.mjs",
     "test:ocr-index": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/test-ocr-index.mjs",
+    "test:in-talk-search:e2e": "node e2e/diagnose-in-talk-search.mjs",
+    "test:in-talk-search": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --test scripts/test-in-talk-search.mjs",
     "test:slide-search": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/test-slide-search.mjs",
     "test:slide-search-performance": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/test-slide-search-performance.mjs",
     "test:runs-list-performance": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/test-runs-list-performance.mjs",

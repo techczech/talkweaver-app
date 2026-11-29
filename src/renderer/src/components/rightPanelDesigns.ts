@@ -11,6 +11,8 @@ import { clearLineIcon, lineIconState } from '../../../shared/icon-verbs'
 import { readOutlineSlides } from '../../../shared/feedback-accept'
 import { reportTriggerMergeWarnings } from '../../../shared/trigger-line'
 import { defaultTitlePlacementForLayout } from '../../../shared/deck-frame'
+import { parseHeadingAttrs } from '../../../../compiler/scripts/lib/02-triggers-layout.mjs'
+import { tableStyle } from '../../../../compiler/scripts/lib/table-markup.mjs'
 
 export type PanelEdit = { layout?: string; options?: readonly LayoutOptionChoice[]; reset?: readonly string[]; clearRow?: boolean; structure?: ListLayoutStructure }
 export type Design = PanelEdit & { label: string; why?: string; unavailable?: string; ariaDisabled?: boolean; current?: boolean; reapply?: boolean; check?: LayoutPreviewCheck; preferredQuote?: boolean }
@@ -117,20 +119,29 @@ export function titlePlace(where: 'top' | 'side' | 'hidden'): LayoutOptionChoice
   ]
 }
 
-const TABLE_GROUPS = ['table-header', 'table-columns', 'table-first-column']
 export const TABLE_STYLES = [
-  ['Header row', 'Column names stand out', [true, true, true]],
-  ['Rows only', 'Lighter, for reading across', [false, false, false]],
-  ['First column leads', 'When each row is a thing', [false, true, true]],
-  ['Row bands', 'One band per row', [true, false, true]],
-  ['Plain grid', 'As pasted', [false, true, false]]
+  ['Header row', 'Column names stand out', 'row', true],
+  ['Rows only', 'Lighter, for reading across', 'none', false],
+  ['First column leads', 'When each row is a thing', 'column', true],
+  ['Row bands', 'One band per row', 'row', false],
+  ['Plain grid', 'As pasted', 'none', true]
 ] as const
 
-export function tableDesigns(tokens: Readonly<Record<string, string>>): Design[] {
-  return TABLE_STYLES.map(([label, why, switches]) => {
-    const options = [...TABLE_GROUPS.map((key, index) => option(key, switches[index] ? '' : key + '=off')),
-      option('table-bands', label === 'Row bands' ? 'table-bands=on' : '')]
-    return { label, why, options, current: options.every(choice => choice.token === (tokens[choice.group] ?? '')) }
+function tableDesigns(trigger: string): Design[] {
+  const { attrs } = parseHeadingAttrs(trigger)
+  const style = tableStyle(attrs)
+  const authoredHeaders = ['headers', 'table-header', 'table-first-column'].some(key => Object.hasOwn(attrs, key))
+  return TABLE_STYLES.map(([label, why, headers, columns]) => {
+    const bands = label === 'Row bands'
+    const options = [option('table-columns', columns ? '' : 'table-columns=off'),
+      option('table-bands', bands ? 'table-bands=on' : '')]
+    // Presets may supply a default for an unconfigured table. The Headers
+    // controls own any explicit preference, including the older spellings.
+    if (!authoredHeaders && headers !== 'row') {
+      options.push(option('table-header', 'table-header=off'))
+      if (headers === 'none') options.push(option('table-first-column', 'table-first-column=off'))
+    }
+    return { label, why, options, current: headers === style.headers && columns === style.columnRules && bands === style.rowBands }
   })
 }
 
@@ -158,7 +169,7 @@ export const OWN_LABELS: Readonly<Record<string, string>> = {
 }
 
 export function designsFor(text: string, slide: SlideRef, row: ProjectionRow, model: InspectorModel,
-  hasLogos: boolean, pictureSide: PictureSide | null): Design[] {
+  hasLogos: boolean, pictureSide: PictureSide | null, trigger: string): Design[] {
   const layout = row.has_table && !model.layoutName ? 'table' : model.layoutName ?? 'list'
   const tokens = model.selectedTokens
   const targetTitles = new Map<string, string>()
@@ -173,7 +184,7 @@ export function designsFor(text: string, slide: SlideRef, row: ProjectionRow, mo
     return target === layout && row.title_layout === requested ? [] : titlePlace(where)
   }
   if (layout === 'table' || layout === 'table-outline') {
-    const tables = tableDesigns(tokens)
+    const tables = tableDesigns(trigger)
     return [...tables.map(design => ({ ...design, options: [...design.options!, ...placement('top', layout)],
       current: design.current && row.title_layout === 'top' })), {
       label: 'Title at the side', why: 'More room for rows',

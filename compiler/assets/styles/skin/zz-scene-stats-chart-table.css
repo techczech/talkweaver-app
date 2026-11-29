@@ -12,10 +12,7 @@
    picture's scale is fixed at --lc-s, 1.6 stage px to a picture unit) and every length inside is the drawing's value
    divided by that scale. Linear scale from zero, as the scene; no gridlines.
 
-   Table. The scene's open table: a mono uppercase head over an ink rule, hairline rules between rows, every second row
-   banded in a light ink tint (a long table keeps the banding), the first column in the section accent at regular weight.
-   No cell is bold. The column head reads at the type floor (the drawing's 26px is under it). The row padding, the
-   density steps and the fitting seam of skin/table.css are unchanged. */
+   Table. Shared table paint lives in skin/table.css. */
 
 /* ---------- Stats ---------- */
 .slide .stats-row {
@@ -107,54 +104,6 @@
 .slide .chart-line .chart-val-svg { font: 400 27.5px/1 var(--sans, system-ui); fill: var(--ink); }
 .slide .chart-line .chart-label-svg { font: 400 23.5px/1 var(--sans, system-ui); fill: var(--muted); }
 
-/* ---------- Table ---------- */
-.slide .slide-table {
-  border: 0;
-  border-collapse: collapse;
-}
-.slide .slide-table thead th {
-  background: none;
-  font-family: var(--sans);
-  font-size: inherit;
-  font-weight: 700;
-  color: var(--accent);
-  text-transform: none;
-  text-align: left;
-  border: 0;
-  border-bottom: .1563cqw solid var(--accent);
-}
-.slide .slide-table tbody td,
-.slide .slide-table tbody th {
-  border: 0;
-  border-bottom: .1042cqw solid var(--hairline);
-  font-weight: 400;
-}
-.slide .slide-table tbody td:first-child,
-.slide .slide-table tbody th:first-child {
-  font-family: var(--sans);
-  font-size: max(var(--type-floor), 1em);
-  letter-spacing: 0;
-  text-transform: none;
-  color: var(--accent);
-  font-weight: 400;
-}
-/* {table-first-column=off}: the first column reads like the others (ink, not the accent) */
-.slide .slide-table.table-plain-first tbody td:first-child,
-.slide .slide-table.table-plain-first tbody th:first-child { color: inherit; }
-.slide .slide-table tbody tr:nth-child(even) > * { background: color-mix(in srgb, var(--ink) 4.5%, transparent); }
-/* A long or dense table (the compiler stamps data-list-density from seven rows) gives up rule weight first: its rules are
-   1px and the head's rule 2px, so the rows keep the room (the fitting ladder in fitLists steps padding, then type). Its head stays on one line:
-   wrapped, a head would make the head row as tall as two body rows, which the ladder cannot take back. */
-.slide .slide-table[data-list-density] thead th { border-bottom-width: max(1px, .1042cqw); white-space: nowrap; }
-.slide .slide-table[data-list-density] tbody td,
-.slide .slide-table[data-list-density] tbody th { border-bottom-width: 1px; }
-/* {table-header=off}: the first row is a plain body row; rules and bands as for any other */
-.slide .slide-table.table-noheader tbody tr:first-child td { border-bottom: .1042cqw solid var(--hairline); }
-/* {table-columns=off} already carries no column rules; the scene's table never has any */
-.slide .slide-table.table-nocolumns,
-.slide .slide-table.table-nocolumns thead th,
-.slide .slide-table.table-nocolumns tbody td,
-.slide .slide-table.table-nocolumns tbody th { border-left: 0; border-right: 0; }
 /* A table that builds row by row (Reveal): the newest row shown is tinted in the section tint while the table builds
    (20-table.html, tr.now). The runtimes already mark that row: data-mode-state="current" on its .mode-el (deck, presenter
    preview clone and handout write the same states). The newest row is tinted at every build step, the last row included;

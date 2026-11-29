@@ -12,7 +12,8 @@
 //   (X) a refused save leaves a recovery copy, offered on reopen after a forced kill; the file changed on disk
 //       meanwhile, so the offer is copy-only and every kept draft is saved beside the talk;
 //   (X2) a failed write with the file unchanged, then a forced kill: reopening offers Restore, which saves it;
-//   (N) renaming stays blocked during a conflict and succeeds after resolving it;
+//   (N) renaming stays blocked during a conflict. The handoff is durable before adoption,
+//       then equal bytes clear and differing ones stay available as an offer;
 //   (F) renaming the folder that holds the open talk re-selects the talk at its new path: typing then
 //       saves there (the old folder is not recreated), and the talk is guarded there (an outside change
 //       raises the bar) — shared-talk ticket 08;
@@ -404,15 +405,17 @@ try {
   await stayHere()
   const NEW_TITLE = 'Guard Talk Renamed'
   const NEW_PATH = join(vault, 'guard-talk-renamed', 'guard-talk-renamed-outline.md')
-  async function askRename() {
+  const SECOND_TITLE = 'Guard Talk Moved Again'
+  const SECOND_PATH = join(vault, 'guard-talk-moved-again', 'guard-talk-moved-again-outline.md')
+  async function askRename(title = TITLE, nextTitle = NEW_TITLE) {
     await waitForTalkList(page)
     // Since talks open in Grid from the sidebar (PR 573), a click on the open talk's row leaves the keyboard
     // focus off the row, so F2 has no row to act on; ask through the row's own Actions here menu instead.
-    await page.locator(`aside.talk-list.tl-panel .tl-tree [data-talk-title="${TITLE}"]`).first().click({ button: 'right' })
+    await page.locator(`aside.talk-list.tl-panel .tl-tree [data-talk-title="${title}"]`).first().click({ button: 'right' })
     await page.getByRole('dialog', { name: 'Actions here' })
       .locator('[data-actions-here-row="browser.rename"]').click({ timeout: 5000 })
     const input = page.locator(`[role="dialog"][aria-label^="Rename"] input`).first()
-    await input.fill(NEW_TITLE)
+    await input.fill(nextTitle)
     await input.press('Enter')
   }
   await askRename()
@@ -422,20 +425,82 @@ try {
   await chooseVersion("Keep this window's version")
   const mergedBeforeRename = await waitFor(() => disk().includes('RENAMEMARK') &&
     !disk().includes('DISKRENAME') && recoveryCopies().length === 0, 5000)
-  await askRename()
-  const renamed = await waitFor(() => existsSync(NEW_PATH) && !existsSync(OUTLINE_PATH), 10_000)
-  if (renamed !== null) await showTalkView(page, 'outline')
-  const newText = renamed !== null ? readFileSync(NEW_PATH, 'utf8') : ''
-  // The moved-editor handoff deliberately preserves its last buffer at the new path before adoption.
-  const savedHandoff = renamed === null ? null : await waitFor(() => recoveryCopies().some(file => {
-    const path = join(recoveryDir, file)
-    return existsSync(path + '.path') && readFileSync(path + '.path', 'utf8').trim() === NEW_PATH &&
-      readFileSync(path, 'utf8') === newText
-  }), 5000)
-  record('renaming a talk with a conflict waits for review; the retry saves the typing and retains the handoff buffer',
-    notRenamed && mergedBeforeRename !== null && renamed !== null &&
-      newText.includes('RENAMEMARK') && !newText.includes('DISKRENAME') && savedHandoff !== null,
-    `held=${notRenamed}, saved before retry=${mergedBeforeRename !== null}, moved=${renamed !== null}, mine=${newText.includes('RENAMEMARK')}, outside=${newText.includes('DISKRENAME')}, handoff=${savedHandoff !== null}`)
+  // Observe the durable buffer at the destination's first editor read. Once that read
+  // adopts identical bytes, recovery is meant to remove the redundant handoff.
+  await app.evaluate(({ ipcMain }, { paths, recoveryDir }) => {
+    const fs = process.getBuiltinModule('node:fs')
+    const { join } = process.getBuiltinModule('node:path')
+    const handlers = ipcMain._invokeHandlers
+    const readOutline = handlers.get('talk:read-outline')
+    const observed = new Map()
+    handlers.set('talk:read-outline', async (event, outline, opts) => {
+      if (opts?.forEditor !== true || !paths.includes(outline) || observed.has(outline)) {
+        return readOutline(event, outline, opts)
+      }
+      const destination = fs.realpathSync(outline)
+      const disk = fs.readFileSync(destination, 'utf8')
+      const handoff = fs.readdirSync(recoveryDir).filter(name => name.endsWith('-outline.md')).find(name => {
+        const file = join(recoveryDir, name)
+        return fs.existsSync(file + '.path') && fs.readFileSync(file + '.path', 'utf8').trim() === destination
+      })
+      const copy = handoff ? fs.readFileSync(join(recoveryDir, handoff), 'utf8') : null
+      const entry = { disk, copy, handoff, finished: false }
+      observed.set(outline, entry)
+      if (outline === paths[1]) {
+        // The filesystem can change after the handoff is saved and before the editor loads.
+        fs.writeFileSync(destination, disk.replace('RENAMEMARK', 'DISKMOVE'), 'utf8')
+      }
+      const loaded = await readOutline(event, outline, opts)
+      entry.finished = true
+      return loaded
+    })
+    globalThis.moveHandoffs = observed
+    globalThis.stopMoveHandoffProbe = () => handlers.set('talk:read-outline', readOutline)
+  }, { paths: [NEW_PATH, SECOND_PATH], recoveryDir })
+  async function openedMove(from, to, marker) {
+    const moved = await waitFor(() => existsSync(to) && !existsSync(from), 10_000)
+    if (moved === null) return null
+    await showTalkView(page, 'outline')
+    const loaded = await waitFor(async () =>
+      await app.evaluate((_electron, path) => globalThis.moveHandoffs.get(path)?.finished, to) &&
+      (await editorText())?.includes(marker), 10_000)
+    return loaded === null ? null : app.evaluate((_electron, path) => globalThis.moveHandoffs.get(path), to)
+  }
+  const recoveryOffer = path => page.evaluate(path => window.tw.talk.outlineRecovery(path), path)
+  try {
+    await askRename()
+    const identical = await openedMove(OUTLINE_PATH, NEW_PATH, 'RENAMEMARK')
+    const beforeOpen = !!identical && identical.copy === identical.disk
+    const movedText = identical ? readFileSync(NEW_PATH, 'utf8') : ''
+    const cleared = beforeOpen && !existsSync(join(recoveryDir, identical.handoff)) &&
+      (await recoveryOffer(NEW_PATH))?.text !== identical.copy
+    record('rename waits for conflict review, saves the typing before adoption and clears the identical handoff after opening',
+      notRenamed && mergedBeforeRename !== null && beforeOpen && cleared &&
+        movedText.includes('RENAMEMARK') && !movedText.includes('DISKRENAME'),
+      `held=${notRenamed}, saved before retry=${mergedBeforeRename !== null}, durable before opening=${beforeOpen}, typed text on disk=${movedText.includes('RENAMEMARK')}, duplicate cleared=${cleared}`)
+
+    let differing = null, frozen = null
+    if (identical) {
+      await askRename(NEW_TITLE, SECOND_TITLE)
+      differing = await openedMove(NEW_PATH, SECOND_PATH, 'DISKMOVE')
+      if (differing) {
+        await waitFor(async () => {
+          const offer = await recoveryOffer(SECOND_PATH)
+          if (offer?.text !== differing.copy) return false
+          frozen = offer
+          return true
+        }, 5000)
+      }
+    }
+    const durable = !!differing && differing.copy === differing.disk && differing.copy.includes('RENAMEMARK')
+    const outsideKept = !!differing && readFileSync(SECOND_PATH, 'utf8').includes('DISKMOVE')
+    record('a destination changed after handoff loads the outside edit and retains the differing buffer as a copy-only offer',
+      durable && outsideKept && !!frozen && frozen.canRestore === false &&
+        !existsSync(join(recoveryDir, differing.handoff)),
+      `durable before opening=${durable}, outside edit kept=${outsideKept}, frozen offer=${!!frozen}, copy only=${frozen?.canRestore === false}`)
+  } finally {
+    await app.evaluate(() => globalThis.stopMoveHandoffProbe())
+  }
 
   // (F) Rename the folder holding the open talk: the talk is re-selected at its new path.
   const FOLDER_OLD = join(vault, 'topic-a', 'folder-talk', 'folder-talk-outline.md')

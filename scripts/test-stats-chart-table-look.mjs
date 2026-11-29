@@ -155,7 +155,7 @@ try {
           weights: [...table.querySelectorAll('tbody td, tbody th')].map((c) => cs(c).fontWeight),
           first: bodyRows.map((r) => ({ color: cs(r.children[0]).color, w: cs(r.children[0]).fontWeight })),
           other: cs(bodyRows[0].children[1]).color, accent: cs(slide).getPropertyValue('--accent').trim(),
-          th: { family: cs(th).fontFamily, transform: cs(th).textTransform, w: cs(th).fontWeight, rule: parseFloat(cs(th).borderBottomWidth), ruleStyle: cs(th).borderBottomStyle, px: parseFloat(cs(th).fontSize) },
+          th: { family: cs(th).fontFamily, transform: cs(th).textTransform, background: cs(th).backgroundColor, w: cs(th).fontWeight, rule: parseFloat(cs(th).borderBottomWidth), ruleStyle: cs(th).borderBottomStyle, px: parseFloat(cs(th).fontSize) },
           td: { bottom: parseFloat(cs(bodyRows[0].children[1]).borderBottomWidth), left: parseFloat(cs(bodyRows[0].children[1]).borderLeftWidth) },
           hasNonEmpty: bodyRows.length
         }
@@ -167,15 +167,16 @@ try {
         else assert.equal(r.bg, clear, `${label}: row ${i + 1} is plain`)
       })
       t.weights.forEach((w) => assert(parseInt(w, 10) <= 400, `${label}: no bold body cell (${w})`))
-      t.first.forEach((f, i) => { assert.notEqual(f.color, t.other, `${label}: row ${i + 1} first column is in the accent`) })
+      t.first.forEach((f, i) => { assert.equal(f.color, t.other, `${label}: row ${i + 1} first column reads like the other body cells`) })
       assert.equal(t.th.transform, 'none', `${label}: column head keeps the authored case`)
       assert(parseInt(t.th.w, 10) >= 700, `${label}: column head bold`)
-      assert(t.th.rule >= (id === 'table' ? 1.5 : 1) && t.th.ruleStyle === 'solid', `${label}: accent rule under the head (${t.th.rule.toFixed(2)}px)`)
+      assert(t.th.rule >= 1.5 && t.th.ruleStyle === 'solid', `${label}: rule under the head (${t.th.rule.toFixed(2)}px)`)
       assert(t.td.bottom >= 0.5 && t.td.bottom < 3, `${label}: hairline between rows (${t.td.bottom.toFixed(2)}px)`)
-      assert.equal(t.td.left, 0, `${label}: no column rule`)
+      assert.notEqual(t.th.background, clear, `${label}: tinted header`)
+      assert(t.td.left >= 1, `${label}: hairline column rule`)
       assert(t.th.px >= t.floor - 0.01, `${label}: column head at the type floor or above`)
       assert(t.box.top >= 0 && t.box.bottom <= t.stageH, `${label}: table inside the stage`)
-      ok(`${label}: banded rows, accent first column, no bold`)
+      ok(`${label}: banded rows, tinted headers, body in ink`)
     }
     // {table-first-column=off}: same table, first column reads like the others (no accent), banding and weights unchanged
     const pf = await look('table-plain-first', (slide, stage, R, cs) => {
@@ -187,7 +188,7 @@ try {
         banded: cs(rows[1].children[1]).backgroundColor
       }
     })
-    assert(/table-plain-first/.test(pf.cls), `${key} plain-first: the table carries table-plain-first`)
+    assert(/slide-table/.test(pf.cls), `${key} plain-first: the old option still renders the table`)
     pf.first.forEach((f, i) => { assert.equal(f.color, pf.other, `${key} plain-first: row ${i + 1} first column is the same ink as the others`); assert(parseInt(f.w, 10) <= 400, `${key} plain-first: regular weight`) })
     assert.notEqual(pf.banded, 'rgba(0, 0, 0, 0)', `${key} plain-first: banding kept`)
     ok(`${key} plain-first: first column not emphasised`)

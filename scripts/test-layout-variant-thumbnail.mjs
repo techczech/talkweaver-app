@@ -1,16 +1,16 @@
 // ADR-0032 §6: the variant thumbnail path (ticket 02). The compile is the REAL compiler (prepareSource
-// + projections); only the Electron offscreen capture is replaced by a stand-in that writes one file
-// per (deck, slide) cache key, so the tests can see what would be rendered and how often.
+// + projections); the Electron capture is replaced by deterministic in-memory pictures.
 import { readMainSource } from './lib/read-source.mjs'
 import { strict as assert } from 'node:assert'
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, readFileSync, realpathSync, statSync, utimesSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, realpathSync, statSync, utimesSync, writeFileSync } from 'node:fs'
 import { testScratchDir } from './lib/test-scratch.mjs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
   createVariantThumbnailHandler, createVariantThumbnailRenderer, mediaFingerprint
 } from '../src/main/layout-variant-thumbnail.ts'
+import * as variantCache from '../src/main/layout-variant-thumbnail.ts'
 import { outlineRefusal } from '../src/main/vault-paths.ts'
 import { prepareSource } from '../compiler/scripts/lib/08-source-adapters.mjs'
 import { buildPerSlideProjections } from '../compiler/scripts/lib/10-projections.mjs'
@@ -45,7 +45,6 @@ const talkDir = join(vault, 'variants')
 mkdirSync(talkDir, { recursive: true })
 const outlinePath = join(talkDir, 'variants-outline.md')
 writeFileSync(outlinePath, outline)
-const cacheDir = join(vault, '.cache')
 const documentId = (html) => createHash('sha256').update(html).digest('hex').slice(0, 16)
 const realPrepare = async (path, content) => {
   const model = await prepareSource(path, content, 'variants', statSync(path))
@@ -53,27 +52,11 @@ const realPrepare = async (path, content) => {
 }
 
 const counts = { prepare: 0, render: 0 }
-const rendersOf = []
-const htmlSeen = new Set()
-const backgroundFlags = []
+const pictures = (slides, label = '') => Object.fromEntries(slides.map(slide =>
+  [slide.key, 'data:image/png;base64,' + Buffer.from(label + slide.cacheKey).toString('base64')]))
 const renderer = createVariantThumbnailRenderer({
   prepareTalk: async (path, content) => { counts.prepare += 1; return realPrepare(path, content) },
-  render: async ({ fullHtml, slides, cacheDir: dir, background }) => {
-    counts.render += 1
-    backgroundFlags.push(background)
-    htmlSeen.add(documentId(fullHtml))
-    mkdirSync(dir, { recursive: true })
-    const out = {}
-    for (const slide of slides) {
-      const png = join(dir, `${slide.cacheKey}.png`)
-      if (!existsSync(png)) writeFileSync(png, `${slide.key}:${fullHtml.length}`)
-      out[slide.key] = png
-      rendersOf.push(slide.key)
-    }
-    return out
-  },
-  cacheDirFor: (_path, slug) => join(cacheDir, slug),
-  urlFor: (slug, name) => `twthumb://${slug}/${name}`,
+  render: async ({ slides }) => { counts.render += 1; return pictures(slides) },
   documentId
 })
 const ask = (layout, options) => renderer({ outlinePath, outline, slideId: 'vi9k8', layout, options })
@@ -84,11 +67,10 @@ const numbered = await ask('numbered')
 const timeline = await ask('timeline')
 assert.deepEqual([cards.status, numbered.status, timeline.status], ['ok', 'ok', 'ok'], 'each layout renders')
 assert.equal(cards.slideId, 'vi9k8')
-assert(cards.url.startsWith('twthumb://variants/'))
+assert(cards.url.startsWith('data:image/png;base64,'))
 assert.equal(new Set([cards.url, numbered.url, timeline.url]).size, 3, 'the thumbnail differs by layout')
 assert.deepEqual([cards.cached, numbered.cached, timeline.cached], [false, false, false])
 assert.equal(counts.render, 3)
-assert(backgroundFlags.every((flag) => flag === true), 'variant renders wait behind the normal thumbnail lanes')
 
 // An option changes the picture too.
 const grid = await ask('cards', [{ group: 'font-body', token: 'font-body=xl' }])
@@ -101,19 +83,17 @@ assert.equal(again.cached, true)
 assert.equal(again.url, cards.url)
 assert.deepEqual(counts, before, 'a repeat costs neither a compile nor a render')
 
-// A repeat after a restart (fresh renderer, same disk) reuses the picture the renderer already wrote:
-// the stand-in render sees the file and does not rewrite it, and the URL is the same.
-const beforeRestart = rendersOf.length
-const fresh = createVariantThumbnailRenderer({
+// A new renderer prepares a new picture. The first cache lives only in memory.
+const smallCache = createVariantThumbnailRenderer({
   prepareTalk: realPrepare,
-  render: async ({ slides, cacheDir: dir }) => Object.fromEntries(slides.map((s) => [s.key, join(dir, `${s.cacheKey}.png`)])),
-  cacheDirFor: (_path, slug) => join(cacheDir, slug),
-  urlFor: (slug, name) => `twthumb://${slug}/${name}`,
+  render: async ({ slides }) => pictures(slides),
   documentId
-})
-const restarted = await fresh({ outlinePath, outline, slideId: 'vi9k8', layout: 'cards' })
-assert.equal(restarted.url, cards.url, 'the picture is content-addressed: same try, same URL')
-assert.equal(rendersOf.length, beforeRestart)
+}, { maxMemoryBytes: cards.url.length * 2 })
+const smallAsk = layout => smallCache({ outlinePath, outline, slideId: 'vi9k8', layout })
+assert.equal((await smallAsk('cards')).url, cards.url)
+assert.equal((await smallAsk('cards')).cached, true)
+await smallAsk('numbered')
+assert.equal((await smallAsk('cards')).cached, false, 'the in-memory byte budget evicts the older picture')
 
 // Concurrent identical asks share one render.
 const beforeConcurrent = counts.render
@@ -132,16 +112,12 @@ assert.equal((await ask('timeline', [{ group: 'form', token: 'cards=grid' }])).s
 const broken = createVariantThumbnailRenderer({
   prepareTalk: async () => null,
   render: async () => ({}),
-  cacheDirFor: () => cacheDir,
-  urlFor: () => '',
   documentId
 })
 assert.deepEqual(await broken({ outlinePath, outline, slideId: 'vi9k8', layout: 'cards' }), { status: 'failed', slideId: 'vi9k8' })
 const throwing = createVariantThumbnailRenderer({
   prepareTalk: async () => { throw new Error('compile blew up') },
   render: async () => ({}),
-  cacheDirFor: () => cacheDir,
-  urlFor: () => '',
   documentId
 })
 assert.equal((await throwing({ outlinePath, outline, slideId: 'vi9k8', layout: 'cards' })).status, 'failed')
@@ -157,11 +133,8 @@ console.log('ok: variants render, differ by layout and option, cache, and say wh
   let started = 0
   const slow = createVariantThumbnailRenderer({
     prepareTalk: async (path, content) => { started += 1; await new Promise((resolve) => gates.push(resolve)); return realPrepare(path, content) },
-    render: async ({ slides, cacheDir: dir }) => Object.fromEntries(slides.map((s) => [s.key, join(dir, `q-${s.cacheKey}.png`)])),
-    cacheDirFor: (_path, slug) => join(cacheDir, slug),
-    urlFor: (slug, name) => `twthumb://${slug}/${name}`,
+    render: async ({ slides }) => pictures(slides),
     documentId,
-    fileExists: () => true
   }, { maxPending: 8, maxPendingPerKey: 4 })
   const layouts = ['cards', 'iconrow', 'numbered', 'grid', 'process', 'timeline', 'steps', 'list', '2col', 'table',
     'mindmap', 'orgchart', 'cycle', 'pyramid', 'funnel', 'stats', 'statement', 'quote', 'boxes', 'agenda']
@@ -192,11 +165,8 @@ console.log('ok: variants render, differ by layout and option, cache, and say wh
   // The global cap refuses the NEWEST request across surfaces; the jobs already waiting keep their turn.
   const capped = createVariantThumbnailRenderer({
     prepareTalk: async (path, content) => { await new Promise((resolve) => gates.push(resolve)); return realPrepare(path, content) },
-    render: async ({ slides, cacheDir: dir }) => Object.fromEntries(slides.map((s) => [s.key, join(dir, `c-${s.cacheKey}.png`)])),
-    cacheDirFor: (_path, slug) => join(cacheDir, slug),
-    urlFor: (slug, name) => `twthumb://${slug}/${name}`,
+    render: async ({ slides }) => pictures(slides),
     documentId,
-    fileExists: () => true
   }, { maxPending: 3, maxPendingPerKey: 6 })
   const many = ['cards', 'iconrow', 'numbered', 'grid', 'process', 'timeline'].map((layout, index) =>
     capped({ outlinePath, outline, slideId: 'vi9k8', layout, requestKey: `k${index}` }))
@@ -217,11 +187,8 @@ console.log('ok: variants render, differ by layout and option, cache, and say wh
   const gates = []
   const moving = createVariantThumbnailRenderer({
     prepareTalk: async (path, content) => { await new Promise((resolve) => gates.push(resolve)); return realPrepare(path, content) },
-    render: async ({ slides, cacheDir: dir }) => Object.fromEntries(slides.map((s) => [s.key, join(dir, `m-${s.cacheKey}.png`)])),
-    cacheDirFor: (_path, slug) => join(cacheDir, slug),
-    urlFor: (slug, name) => `twthumb://${slug}/${name}`,
+    render: async ({ slides }) => pictures(slides),
     documentId,
-    fileExists: () => true
   })
   const left = ['cards', 'numbered', 'process'].map((layout) => moving({ outlinePath, outline, slideId: 'vi9k8', layout, requestKey: 'picker' }))
   const leftOption = moving({ outlinePath, outline, slideId: 'vi9k8', layout: 'cards', options: [{ group: 'font-body', token: 'font-body=xl' }], requestKey: 'inspector:font-body' })
@@ -248,9 +215,7 @@ console.log('ok: variants render, differ by layout and option, cache, and say wh
       if (compiles++ === 0) await new Promise(resolve => { finishFirst = resolve })
       return realPrepare(path, content)
     },
-    render: async ({ slides, cacheDir: dir }) => Object.fromEntries(slides.map(s => [s.key, join(dir, s.cacheKey + '.png')])),
-    cacheDirFor: () => cacheDir,
-    urlFor: (slug, name) => `twthumb://${slug}/${name}`,
+    render: async ({ slides }) => pictures(slides),
     documentId
   })
   const ask = (layout, batchScope) => pending({ outlinePath, outline, slideId: 'vi9k8', layout, batchScope })
@@ -277,11 +242,8 @@ console.log('ok: variants render, differ by layout and option, cache, and say wh
   let renders = 0
   const media = createVariantThumbnailRenderer({
     prepareTalk: realPrepare,
-    render: async ({ slides, cacheDir: dir }) => { renders += 1; return Object.fromEntries(slides.map((s) => [s.key, join(dir, `m-${s.cacheKey}.png`)])) },
-    cacheDirFor: (_path, slug) => join(cacheDir, slug),
-    urlFor: (slug, name) => `twthumb://${slug}/${name}`,
+    render: async ({ slides }) => { renders += 1; return pictures(slides, String(renders)) },
     documentId,
-    fileExists: () => true
   })
   const askMedia = () => media({ outlinePath, outline: withImage, slideId: 'other', layout: 'media' })
   const first = await askMedia()
@@ -308,14 +270,11 @@ console.log('ok: variants render, differ by layout and option, cache, and say wh
   let prepares = 0
   const variantRenderer = createVariantThumbnailRenderer({
     prepareTalk: async (path, content) => { prepares += 1; return realPrepare(path, content) },
-    render: async ({ fullHtml, slides, cacheDir: dir, inspect }) => {
+    render: async ({ fullHtml, slides, inspect }) => {
       received.push({ html: documentId(fullHtml), slide: fullHtml.match(new RegExp(`data-id="vi9k8"[^>]*`))?.[0] ?? '' })
       if (inspect && !inspect.accepts({ words: ['Five', 'Catalogue', 'Catalogue'], overflows: false, matches: true })) return {}
-      mkdirSync(dir, { recursive: true })
-      return Object.fromEntries(slides.map((s) => { const png = join(dir, `h-${s.cacheKey}.png`); writeFileSync(png, fullHtml.slice(0, 64)); return [s.key, png] }))
+      return pictures(slides)
     },
-    cacheDirFor: (_path, slug) => join(cacheDir, 'ipc', slug),
-    urlFor: (slug, name) => `twthumb://${slug}/${name}`,
     documentId
   })
   const handler = createVariantThumbnailHandler((path) => outlineRefusal(vault, path), variantRenderer, () => {})
@@ -360,6 +319,59 @@ console.log('ok: variants render, differ by layout and option, cache, and say wh
   console.log('ok: the IPC handler gates, varies by layout and caches')
 }
 
+// A fit check must be measured again when a vault changes or a font is installed mid-session.
+{
+  for (const changed of ['asset roots', 'installed fonts']) {
+    const fontDir = join(talkDir, 'fonts-' + changed.replaceAll(' ', '-'))
+    mkdirSync(fontDir)
+    let assetRoots = [talkDir]
+    let fits = false
+    let attempts = 0
+    const render = createVariantThumbnailRenderer({
+      prepareTalk: realPrepare,
+      render: async ({ slides, inspect }) => {
+        attempts += 1
+        if (!inspect.accepts({ words: ['Five'], overflows: !fits, matches: true })) return {}
+        return pictures(slides)
+      },
+      documentId,
+      fitEnvironmentFingerprint: () => variantCache.fitEnvironmentFingerprint(assetRoots, [fontDir])
+    })
+    const ask = () => render({ outlinePath, outline, slideId: 'vi9k8', layout: 'cards', check: { words: ['Five'] } })
+    assert.equal((await ask()).status, 'cannot-take')
+    assert.equal((await ask()).status, 'cannot-take')
+    assert.equal(attempts, 1, 'a stable environment reuses the refusal')
+    if (changed === 'asset roots') assetRoots = [talkDir, vault]
+    else writeFileSync(join(fontDir, 'NewFont.otf'), 'fixture font')
+    fits = true
+    assert.equal((await ask()).status, 'ok', `the same slide is measured again after changing ${changed}`)
+    assert.equal(attempts, 2)
+  }
+}
+
+// App focus keeps successful fits and remeasures only an earlier refusal.
+{
+  let fits = false
+  let compiles = 0
+  const render = createVariantThumbnailRenderer({
+    prepareTalk: async (...args) => { compiles += 1; return realPrepare(...args) },
+    render: async ({ slides, inspect }) => inspect.accepts({
+      words: ['Five'], overflows: !fits, matches: true
+    }) ? pictures(slides) : {},
+    documentId
+  })
+  const ask = layout => render({ outlinePath, outline, slideId: 'vi9k8', layout, check: { words: ['Five'] } })
+  assert.equal((await ask('cards')).status, 'cannot-take')
+  fits = true
+  const pictured = await ask('numbered')
+  assert.equal(pictured.status, 'ok')
+  render.forgetFitRefusals?.()
+  assert.deepEqual(await ask('numbered'), { ...pictured, cached: true })
+  assert.equal(compiles, 2, 'focus keeps existing fit-checked pictures')
+  assert.equal((await ask('cards')).status, 'ok', 'focus discards the previous refusal')
+  assert.equal(compiles, 3)
+}
+
 // 5. The variant handler uses the selected-slide utility rather than putting
 //    alternatives in the full-deck preparation cache.
 {
@@ -391,15 +403,12 @@ console.log('ok: variants render, differ by layout and option, cache, and say wh
   let requests = 0
   const probe = createVariantThumbnailRenderer({
     prepareTalk: async (path, content) => { await new Promise((resolve) => setTimeout(resolve, 2)); return realPrepare(path, content) },
-    render: async ({ slides, cacheDir: dir }) => {
+    render: async ({ slides }) => {
       renders += 1
       await new Promise((resolve) => setTimeout(resolve, 5))
-      return Object.fromEntries(slides.map((s) => [s.key, join(dir, `probe-${renders}-${s.cacheKey}.png`)]))
+      return pictures(slides, String(renders))
     },
-    cacheDirFor: (_path, slug) => join(cacheDir, slug),
-    urlFor: (slug, name) => `twthumb://${slug}/${name}`,
     documentId,
-    fileExists: () => true
   })
   const slots = createVariantPictureSlots()
   const request = { outlinePath, outline, slideId: 'vi9k8' }
@@ -410,9 +419,27 @@ console.log('ok: variants render, differ by layout and option, cache, and say wh
     queue.reset('probe', request)
     return { queue, settled, wanted: layouts.slice(index * 6, index * 6 + 6) }
   })
-  for (const surface of surfaces) surface.queue.want(surface.wanted)
-  assert(slots.inUse() <= 3, 'the window never has more than its budget out')
+  const releasePreview = slots.pause()
+  const releaseOtherPreview = slots.pause()
+  for (const { queue, wanted } of surfaces) queue.want(wanted)
+  assert.equal(requests, 0, 'variant renders wait while the editor preview is busy')
+  releasePreview()
+  assert.equal(requests, 0, 'another active editor preview keeps the variant queues paused')
+  releaseOtherPreview()
+  const releasePaint = slots.pause()
+  await Promise.resolve()
+  assert.equal(requests, 0, 'moving from compilation to iframe paint keeps the variant queues paused')
+  releasePaint()
+  await Promise.resolve()
+  assert.equal(requests, 3, 'the last preview releases work within the usual window budget')
+  releasePaint()
+  assert.equal(requests, slots.inUse(), 'a second release leaves the slots balanced')
   const deadline = Date.now() + 60_000
+  const releaseDuringRequest = slots.pause()
+  while (slots.inUse() && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 10))
+  assert.equal(slots.inUse(), 0, 'requests already out can settle while the preview is busy')
+  assert.equal(requests, 3, 'a settled request cannot start the next variant during the preview')
+  releaseDuringRequest()
   while (surfaces.some((surface) => surface.settled.size < 6) && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 10))
   const marks = surfaces.flatMap((surface) => [...surface.settled.values()])
   assert.equal(marks.length, 18)

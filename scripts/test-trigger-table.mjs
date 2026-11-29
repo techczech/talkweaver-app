@@ -24,6 +24,14 @@ assert.equal(serialiseTriggerTable(model), list, 'byte round-trip on the canonic
 const ragged = parseTriggerTable('- A\n  - 1\n- B')
 assert.deepEqual(ragged.cells, [['A', 'B'], ['1', '']])
 assert.equal(serialiseTriggerTable(ragged), '- A\n  - 1\n- B')
+assert.deepEqual(parseTriggerTable(serialiseTriggerTable({
+  ...ragged, cells: [...ragged.cells, ['', '']],
+})).cells, [['A', 'B'], ['1', ''], ['', '']], 'an inserted blank row survives a nested-list round trip')
+const spacedList = '*   Name  \n  1) Alice  \n- Team\n  * Green  '
+const spacedModel = parseTriggerTable(spacedList)
+spacedModel.cells[1][0] = 'Alicia'
+assert.equal(serialiseTriggerTable(spacedModel, spacedList),
+  spacedList.replace('Alice', 'Alicia'), 'a cell edit keeps the old list markers and whitespace')
 assert.equal(
   parseTriggerTable('- A\n    - nested too deeply'),
   null,
@@ -153,6 +161,30 @@ assert.equal(
   'the chart editor receives only the fenced body'
 )
 assert.equal(typeof planObjectEditorCommit, 'function', 'the object editor exposes one fail-closed commit planner')
+const mixedDoc = '### Mixed\n{table}\n\n- A\n  - Value\n\nOrdinary paragraph.\n\n- Leave me a list\n'
+const [mixedTable] = detectObjectBlocks(mixedDoc)
+const conversion = planObjectEditorCommit(mixedTable, mixedDoc, '| A |\n| ---: |\n| Value |', { tableToPipe: true })
+assert.equal(conversion.ok, false)
+assert.match(conversion.reason, /another list/)
+const twoSlides = mixedDoc.replace('Ordinary paragraph.', '### Other slide')
+const [standalone] = detectObjectBlocks(twoSlides)
+assert.equal(planObjectEditorCommit(standalone, twoSlides, '| A |\n| ---: |\n| Value |', { tableToPipe: true }).ok, true)
+
+const { renderTableBlock, tableFromColumns } = await import('../compiler/scripts/lib/06-table-renderer.mjs')
+const { iconSvg, normalizeIconOverrideKey } = await import('../compiler/scripts/lib/05-icons.mjs')
+const draw = name => iconSvg(normalizeIconOverrideKey(name) ?? '')
+const icons = renderTableBlock(
+  tableFromColumns(['Name {user}', 'Count'], [['Alice {check}', 'Literal {unknown}'], ['12', '']]),
+  draw, normalizeIconOverrideKey
+)
+assert.match(icons, /data-table-icon="user"/)
+assert.match(icons, /data-table-icon="check"/)
+assert.doesNotMatch(icons, /\{(?:user|check)\}/)
+assert.match(icons, /Literal \{unknown\}/)
+assert.match(icons, /table-align-right num[^>]*>12/)
+const convertedNumeric = renderTableBlock({ type: 'table', header: ['Count'], rows: [['12'], ['']], alignments: ['center'] })
+assert.match(convertedNumeric, /table-align-center num[^>]*>12/)
+
 const fencedChartPlan = planObjectEditorCommit(
   fencedChartBlock,
   fencedChartDoc,

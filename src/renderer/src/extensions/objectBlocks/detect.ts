@@ -1,3 +1,4 @@
+import { tableStyle, type TableStyle } from '../../../../../compiler/scripts/lib/table-markup.mjs'
 import { readVideoMarker } from '../../../../../compiler/scripts/lib/video-markers.mjs'
 import {
   logicalTriggerBlockAfterHeading,
@@ -73,7 +74,7 @@ export type ObjectBlock = {
   bodyTo?: number
   triggerLine?: number
   triggerToken?: string
-  tableStyle?: { header: boolean; firstColumnAccent: boolean }
+  tableStyle?: TableStyle
   mindmapTitle?: string
   mindmapSourceTitle?: string
   /** A fence card: its info string as written (language for code). */
@@ -135,6 +136,7 @@ export type OutlineObjects = {
 }
 
 export function objectBlockEditableSource(block: ObjectBlock): string {
+  if (block.kind === 'gfm-table' || block.kind === 'trigger-table') return block.source.replace(/\r?\n$/, '')
   if (
     typeof block.bodyFrom === 'number'
     && typeof block.bodyTo === 'number'
@@ -240,7 +242,7 @@ const SIMULATION_DESIGNS = new Set<SimulationDesign>(['chat', 'chat-lanes', 'ter
  * comment chips, and the warnings for constructs left as text. Opaque regions (fence bodies, notes
  * bodies, comments, front matter) are never read for other objects, as the compiler never reads them.
  */
-export function detectOutlineObjects(doc: string, includePictures = false): OutlineObjects {
+export function detectOutlineObjects(doc: string, includePictures = false, resolveSimulations = true): OutlineObjects {
   const lines = sourceLines(doc)
   const rawLines = lines.map((line) => line.text)
   const regions = readOutlineObjectRegions(doc)
@@ -283,8 +285,7 @@ export function detectOutlineObjects(doc: string, includePictures = false): Outl
     const heading = ownerByLine[index]
     const trigger = logicalTriggerBlockAfterHeading(rawLines, heading)
     const { attrs } = parseHeadingAttrs([lines[heading]?.text ?? '', trigger?.line ?? ''].join(' '))
-    const isOff = (key: string) => String(attrs[key] ?? '').trim().toLowerCase() === 'off'
-    return { header: !isOff('table-header'), firstColumnAccent: !isOff('table-first-column') }
+    return tableStyle(attrs)
   }
   for (let index = 0; index < lines.length; index += 1) {
     if (regions.headingLevels[index] < 2) continue
@@ -443,7 +444,7 @@ export function detectOutlineObjects(doc: string, includePictures = false): Outl
     index += 1
   }
 
-  resolveSimulationSessions(doc, blocks, lines, ownerByLine)
+  if (resolveSimulations) resolveSimulationSessions(doc, blocks, lines, ownerByLine)
   const notesBlocks = notesObjects(doc, lines, regions, ownerByLine)
   const videoScan = scanOutlineVideos(doc, regions)
   const videos = new Map(videoScan.videos.map(video => [video.line, video]))

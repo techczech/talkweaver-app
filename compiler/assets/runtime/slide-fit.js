@@ -796,6 +796,17 @@ function createSlideFit(options = {}) {
   // `band`: the height (canvas px) to fit in when it is not the slide's own band, as for the card on show in a
   // carousel (fitCarouselCard).
   function fitLists(content, band = 0) {
+    if (!content?.querySelector(":scope > .slide-table")) return fitListsAtNaturalHeight(content, band);
+    // Measure before filling the band. Fractional pixels in the stretched box otherwise
+    // make even a short table step down to the type floor.
+    content.classList.add("fit-measuring-table");
+    try {
+      fitListsAtNaturalHeight(content, band);
+    } finally {
+      content.classList.remove("fit-measuring-table");
+    }
+  }
+  function fitListsAtNaturalHeight(content, band) {
     if (!content) return;
     ["--list-lh", "--list-gap", "--fs-body"].forEach((prop) => content.style.removeProperty(prop));
     delete content.dataset.listFit;

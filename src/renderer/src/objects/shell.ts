@@ -1,3 +1,7 @@
+import type { TableAction, TableCommandId } from '../../../shared/objects/table-commands.ts'
+import type { TableCell, TableEdit } from '../../../shared/objects/table-edits.ts'
+import type { ResolveLegacyTableIcon } from '../../../../compiler/scripts/lib/table-markup.mjs'
+
 export type ObjectEditorCommitContext = 'interactive' | 'teardown'
 export type ObjectEditorCommitResult =
   | { ok: true }
@@ -7,12 +11,26 @@ export type ObjectEditorCommitResult =
  * changed (its opening line), or whose body needs a longer fence (both marker lines). The planner still
  * refuses a stale or unparseable result.
  */
-export type ObjectEditorCommitOptions = { wholeBlock?: string }
+type TableHeaderEdit = Extract<TableAction, { type: 'headers' }>
+type GridEdit = TableEdit | TableHeaderEdit
+export type ObjectEditorCommitOptions = { wholeBlock?: string; tableToPipe?: true; tableHeaders?: TableHeaderEdit }
 export type ObjectEditorApi = {
   preflight(source: string, options?: ObjectEditorCommitOptions): ObjectEditorCommitResult
   commit(source: string, context: ObjectEditorCommitContext, options?: ObjectEditorCommitOptions): ObjectEditorCommitResult
+  tableHistory?(direction: 'undo' | 'redo', cell: TableCell): boolean
+  runTableCommand?(id: TableCommandId): void
   /** Present for object cards (ADR-0042): close the editor and write nothing. */
   discard?(): void
+}
+export type TableGrid = {
+  state(): { cell: TableCell; anchor: DOMRect; icon: string | null; pendingIcon?: Promise<string | null> }
+  prepareLegacyIcons?(edit: TableEdit): Promise<ResolveLegacyTableIcon> | null
+  edit(edit: TableEdit, resolveLegacyIcon?: ResolveLegacyTableIcon): { cell: TableCell; apply(): void; restore(): void } | null
+  focus(cell: TableCell): void
+}
+export type TableGridTarget = ReturnType<TableGrid['state']> & {
+  apply(edit: GridEdit): Promise<TableCell | null>
+  focus(): void
 }
 export type MountedEditor = {
   element: HTMLElement
@@ -20,6 +38,7 @@ export type MountedEditor = {
   focus(): void
   onEscape?(): boolean
   destroy?(): void
+  tableGrid?: TableGrid
   /** The structured editor's own refusal (for example a row that would split into two turns), else null. */
   refusal?(source: string): string | null
   /** Whole-block replacement the structured editor asks for (ObjectEditorCommitOptions). */
@@ -75,6 +94,7 @@ export function mountShell(options: {
   let api = options.api
   const note = document.createElement('div')
   note.className = 'oe-parse-note'
+  note.role = 'status'
   note.textContent = ''
   note.hidden = true
   const setActive = (
@@ -168,19 +188,25 @@ export function mountShell(options: {
     return reason ? { ok: false, reason } : null
   }
   const preflightTeardown = (): ObjectEditorCommitResult => {
-    if (finished) return { ok: true }
+    if (finished || (active.tableGrid && !hasDraft())) return { ok: true }
     const source = active.serialise()
     const result = editorRefusal(source) ?? api.preflight(source, commitOptions(source))
     if (!result.ok) showRefusal(result.reason)
     return result
   }
   const commit = (
-    context: ObjectEditorCommitContext = 'interactive'
+    context: ObjectEditorCommitContext = 'interactive',
+    tableHeaders?: TableHeaderEdit
   ): ObjectEditorCommitResult => {
     if (finished) return { ok: true }
+    if (context === 'teardown' && active.tableGrid && !hasDraft()) {
+      finished = true
+      dispose()
+      return { ok: true }
+    }
     finished = true
     const source = active.serialise()
-    const result = editorRefusal(source) ?? api.commit(source, context, commitOptions(source))
+    const result = editorRefusal(source) ?? api.commit(source, context, tableHeaders ? { ...commitOptions(source), tableHeaders } : commitOptions(source))
     if (!result.ok) {
       finished = false
       showRefusal(result.reason)
@@ -196,6 +222,8 @@ export function mountShell(options: {
     __twRetargetApi?: (next: ObjectEditorApi) => void
     __twDiscard?: () => void
     __twDispose?: () => void
+    __twFocusCell?: (cell: TableCell) => void
+    __twTableTarget?: () => TableGridTarget | null
   }
   const hasDraft = () => !finished && (active.serialise() !== initialSource || JSON.stringify(commitOptions(active.serialise())) !== initialOptions)
   controlledShell.__twHasDraft = hasDraft
@@ -203,6 +231,46 @@ export function mountShell(options: {
   controlledShell.__twPreflightTeardown = preflightTeardown
   controlledShell.__twRetargetApi = (next) => { api = next }
   controlledShell.__twDispose = dispose
+  controlledShell.__twFocusCell = cell => active.tableGrid?.focus(cell)
+  controlledShell.__twTableTarget = () => {
+    const grid = active.tableGrid
+    if (finished || !grid) return null
+    const target = grid.state()
+    return {
+      ...target,
+      apply: async edit => {
+        const atTarget = () => {
+          if (finished || active.tableGrid !== grid) return false
+          const now = grid.state().cell
+          return now.row === target.cell.row && now.column === target.cell.column
+        }
+        if (!atTarget()) return null
+        const returnToCell = () => {
+          const focused = document.activeElement
+          if (atTarget() && (focused === document.body || shell.contains(focused))) grid.focus(target.cell)
+          return null
+        }
+        if (edit.type === 'headers') return commit('interactive', edit).ok ? target.cell : returnToCell()
+        const pending = grid.prepareLegacyIcons?.(edit)
+        const before = pending ? active.serialise() : null
+        const resolve = pending ? await pending : undefined
+        if (pending && (!atTarget() || active.serialise() !== before)) return returnToCell()
+        const change = grid.edit(edit, resolve)
+        if (!change) return returnToCell()
+        if ((edit.type === 'row' || edit.type === 'column') && edit.action === 'delete') {
+          const original = active.serialise()
+          const confirmed = await confirmTableDeletion(shell, edit.type, controller.signal)
+          if (!confirmed || !atTarget() || active.serialise() !== original) return returnToCell()
+        }
+        change.apply()
+        const result = commit()
+        if (result.ok) return change.cell
+        change.restore()
+        return null
+      },
+      focus: () => { if (!finished && active.tableGrid === grid) grid.focus(target.cell) },
+    }
+  }
   done.addEventListener('click', () => commit())
   foot.append(hint)
   // Discard (object cards, ADR-0042): restores nothing because nothing was written; closes the editor.
@@ -225,6 +293,15 @@ export function mountShell(options: {
   controlledShell.__twDiscard = discard
   shell.append(head, surfaces, foot)
   const handleShortcut = (event: KeyboardEvent): void => {
+    if (active.tableGrid && !hasDraft()) {
+      const direction = options.cheatSheet?.matches?.(event, 'editor.undo') ? 'undo'
+        : options.cheatSheet?.matches?.(event, 'editor.redo') ? 'redo' : null
+      if (direction && api.tableHistory?.(direction, active.tableGrid.state().cell)) {
+        event.preventDefault()
+        event.stopPropagation()
+        return
+      }
+    }
     if (options.cheatSheet?.isShortcut(event)) {
       event.preventDefault()
       event.stopPropagation()
@@ -266,7 +343,7 @@ export function mountShell(options: {
     if (active.element.classList.contains('oe-markdown')) handleShortcut(event)
   }, { capture: true })
   shell.addEventListener('keydown', (event) => {
-    handleShortcut(event)
+    if (!(event.target as Element | null)?.closest?.('dialog')) handleShortcut(event)
     event.stopPropagation()
   })
   for (const type of ['keyup', 'keypress', 'beforeinput', 'input', 'mousedown', 'click', 'dblclick'] as const) {
@@ -275,11 +352,51 @@ export function mountShell(options: {
   document.addEventListener(
     'mousedown',
     (event) => {
-      if (!shell.contains(event.target as Node)) commit()
+      const target = event.target
+      if (active.tableGrid && (target as Element | null)?.closest?.('[data-actions-here], [data-command-menu], [data-plain-icon-picker]')) return
+      if (!shell.contains(target as Node)) commit()
     },
     { capture: true, signal: controller.signal }
   )
   window.addEventListener('blur', () => commit(), { signal: controller.signal })
   queueMicrotask(() => active.focus())
   return shell
+}
+
+function confirmTableDeletion(shell: HTMLElement, axis: 'row' | 'column', signal: AbortSignal): Promise<boolean> {
+  if (shell.querySelector('dialog[open]')) return Promise.resolve(false)
+  const dialog = document.createElement('dialog')
+  dialog.className = 'tw-agent-dialog tge-delete-dialog'
+  const label = `Delete this ${axis}?`
+  dialog.setAttribute('aria-label', label)
+  const heading = document.createElement('h2')
+  heading.textContent = label
+  const actions = document.createElement('form')
+  actions.method = 'dialog'
+  actions.className = 'tw-agent-actions'
+  const cancel = document.createElement('button')
+  cancel.className = 'toolbar-btn'
+  cancel.value = 'cancel'
+  cancel.textContent = 'Cancel'
+  cancel.autofocus = true
+  const remove = document.createElement('button')
+  remove.className = 'toolbar-btn'
+  remove.value = 'delete'
+  remove.textContent = `Delete ${axis}`
+  actions.append(cancel, remove)
+  dialog.append(heading, actions)
+  shell.append(dialog)
+  return new Promise(resolve => {
+    const abort = () => {
+      dialog.remove()
+      resolve(false)
+    }
+    signal.addEventListener('abort', abort, { once: true })
+    dialog.addEventListener('close', () => {
+      signal.removeEventListener('abort', abort)
+      dialog.remove()
+      resolve(dialog.returnValue === 'delete')
+    }, { once: true })
+    dialog.showModal()
+  })
 }

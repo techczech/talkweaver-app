@@ -5,12 +5,17 @@ import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { build } from 'esbuild'
 import { chromium } from 'playwright'
+import { buildPerSlideProjections } from '../compiler/scripts/lib/10-projections.mjs'
+import { prepareSource } from '../compiler/scripts/lib/08-source-adapters.mjs'
+import { iconSvg, normalizeIconOverrideKey } from '../compiler/scripts/lib/05-icons.mjs'
 import { macWindowChromeFallback } from '../src/shared/window-chrome.ts'
 
 const scratch = mkdtempSync(join(tmpdir(), 'tw-workspace-pathways-'))
 const look = process.argv.includes('--look')
 const searchShot = process.env.TW_SIDEBAR_SEARCH_SHOT
 const navigationShots = process.env.TW_EDITOR_NAV_SHOTS
+const tableShots = process.env.TW_TABLE_TOOLBAR_SHOTS
+const tableOnly = process.argv.includes('--table-only')
 let browser
 try {
   await build({
@@ -44,7 +49,8 @@ const root = '/mock/vault'
 const gridCommandsFixture = new URLSearchParams(location.search).has('vault-grid-commands')
 const navigationFixture = gridCommandsFixture || new URLSearchParams(location.search).has('editor-navigation')
 const folder = navigationFixture ? '/Projects/Field notes' : ''
-const title = 'Field notes from the garden: a very long talk title about documenting experiments for next spring'
+const tableFixture = new URLSearchParams(location.search).has('table-toolbar')
+const title = tableFixture ? 'Garden notes' : 'Field notes from the garden: a very long talk title about documenting experiments for next spring'
 const talks = [title, 'Seed catalogue'].map((name, i) => ({
   name, title: name, slug: 'garden-' + i, vaultId: 'mock-vault', path: root + folder + '/garden-' + i,
   outlinePath: root + folder + '/garden-' + i + '/garden-' + i + '-outline.md'
@@ -67,13 +73,18 @@ if (entryFixture) slides.unshift(
   { title, nav_title: title, slide_id: 'deck-title', role: 'title', render_hash: 'title' },
   { title: 'Welcome', nav_title: 'Welcome', slide_id: 'welcome', role: 'section-title', source_line: 8, render_hash: 'welcome' }
 )
-const source = ['---', 'outline_version: 2', 'title: Garden notes',
+const fixtureSource = ['---', 'outline_version: 2', 'title: Garden notes',
   'auto_title_slide: ' + entryFixture, 'auto_thanks_slide: false', '---', '',
   entryFixture ? '## Welcome {id=welcome}' : '## Garden {id=garden}',
   ...slides.slice(entryFixture ? 2 : 0).flatMap((row, i) => ['### ' + row.title + ' {id=' + row.slide_id + '}', '',
     searchFixture ? ['- Loosen compacted soil', '- Water the trays', '![Beans](harvest-photo.png)'][i] : '- Garden notes', '']),
-  '| Crop | Count |', '| --- | --- |', '| Beans | 12 |', ''
+  ...(tableFixture
+    ? ['| Crop | Count | Open |', '| --- | ---: | --- |', '| Beans | 12 | Monday |', '| Peas | 8 | **Tuesday** or Friday |']
+    : ['| Crop | Count |', '| --- | --- |', '| Beans | 12 |']), ''
 ].join('\\n')
+const source = tableFixture ? fixtureSource
+  .replace(/ ({id=[^}]+})/g, '\\n$1')
+  .replace('{id=harvest}\\n\\n- Garden notes', '{id=harvest}{table}') : fixtureSource
 const sets = [
   { id: 'short', name: 'Short version', slideIds: ['harvest','beds'] },
   { id: 'volunteers', name: 'For volunteers', slideIds: ['seedlings'] },
@@ -93,6 +104,7 @@ Object.assign(window.tw.vault, {
   galleryClaim: async () => ({ ok: true }),
   gallerySettle: async () => ({ ok: true })
 })
+window.fixtureOutline = source
 window.tw.windows = {
   ...window.tw.windows,
   takeOpenRequest: async () => navigationFixture ? null : ({ kind: 'talk', outlinePath: talks[0].outlinePath }),
@@ -149,30 +161,250 @@ createRoot(document.getElementById('root')).render(<WindowChrome><App /></Window
   const html = join(scratch, 'fixture.html')
   writeFileSync(html, '<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="fixture.css"><div id="root"></div><script src="fixture.js"></script>')
   browser = await chromium.launch({ headless: true })
-  const variants = navigationShots
-    ? [[820, 600, 'light'], [820, 600, 'dark'], [1000, 631, 'light'], [1000, 631, 'dark'], [1440, 900, 'light'], [1440, 900, 'dark']]
-    : [[1000, 631, 'light'], [1440, 900, 'light']]
-  if (navigationShots) mkdirSync(navigationShots, { recursive: true })
-  for (const [width, height, theme] of variants) {
-    const navigationPage = await browser.newPage({ viewport: { width, height }, reducedMotion: 'reduce', colorScheme: theme })
-    navigationPage.setDefaultTimeout(12000)
-    await navigationPage.route(/^https?:/, route => route.abort())
-    await navigationPage.goto(pathToFileURL(html).href + '?editor-navigation')
-    await checkEditorNavigation(navigationPage, `${width}x${height}-${theme}`)
-    await navigationPage.close()
+  if (!tableOnly) {
+    const variants = navigationShots
+      ? [[820, 600, 'light'], [820, 600, 'dark'], [1000, 631, 'light'], [1000, 631, 'dark'], [1440, 900, 'light'], [1440, 900, 'dark']]
+      : [[1000, 631, 'light'], [1440, 900, 'light']]
+    if (navigationShots) mkdirSync(navigationShots, { recursive: true })
+    for (const [width, height, theme] of variants) {
+      const navigationPage = await browser.newPage({ viewport: { width, height }, reducedMotion: 'reduce', colorScheme: theme })
+      navigationPage.setDefaultTimeout(12000)
+      await navigationPage.route(/^https?:/, route => route.abort())
+      await navigationPage.goto(pathToFileURL(html).href + '?editor-navigation')
+      await checkEditorNavigation(navigationPage, `${width}x${height}-${theme}`)
+      await navigationPage.close()
+    }
+
+    const gridCommands = await browser.newPage({ viewport: { width: 1440, height: 900 }, reducedMotion: 'reduce' })
+    gridCommands.setDefaultTimeout(12000)
+    await gridCommands.route(/^https?:/, route => route.abort())
+    await gridCommands.goto(pathToFileURL(html).href + '?vault-grid-commands')
+    await checkVaultGridCommands(gridCommands)
+    await gridCommands.close()
   }
 
-  const gridCommands = await browser.newPage({ viewport: { width: 1440, height: 900 }, reducedMotion: 'reduce' })
-  gridCommands.setDefaultTimeout(12000)
-  await gridCommands.route(/^https?:/, route => route.abort())
-  await gridCommands.goto(pathToFileURL(html).href + '?vault-grid-commands')
-  await checkVaultGridCommands(gridCommands)
-  await gridCommands.close()
-
-  if (!process.argv.includes('--navigation-look')) await checkWorkspacePathways(browser, html)
+  if (!process.argv.includes('--navigation-look')) {
+    await checkTableCommands(browser, html)
+    if (!tableOnly) await checkWorkspacePathways(browser, html)
+  }
+  if (tableShots) {
+    mkdirSync(tableShots, { recursive: true })
+    for (const [width, height] of [[1440, 900], [1000, 631]]) {
+      for (const theme of ['light', 'dark']) await captureTableToolbar(browser, html, width, height, theme)
+    }
+  }
 } finally {
   await browser?.close()
   rmSync(scratch, { recursive: true, force: true })
+}
+
+async function openTableFixture(browser, html, { width, height, theme, closeSidebar = false }) {
+  const page = await browser.newPage({ viewport: { width, height }, reducedMotion: 'reduce', colorScheme: theme })
+  page.setDefaultTimeout(12000)
+  await page.route(/^https?:/, route => route.abort())
+  await page.exposeFunction('renderTableIcon', key => iconSvg(normalizeIconOverrideKey(key) ?? ''))
+  let revision = 0
+  await page.exposeFunction('compileTableFixture', async (text, surface) => {
+    const model = await prepareSource('table-toolbar-fixture.md', text, 'Garden notes', undefined, undefined,
+      { projectionsOnly: surface === 'rows' })
+    if (surface === 'rows') return buildPerSlideProjections(model, 'garden-0')
+    const file = join(scratch, `table-preview-${width}-${height}-${theme}-${++revision}.html`)
+    writeFileSync(file, model.fullHtml)
+    return pathToFileURL(file).href
+  })
+  await page.goto(pathToFileURL(html).href + '?table-toolbar')
+  await page.evaluate(() => {
+    window.savedOutline = window.fixtureOutline
+    window.tw.talk.writeOutline = async (_path, text) => {
+      window.savedOutline = text
+      return { ok: true, content: text }
+    }
+    window.tw.talk.compile = async (_path, text) => window.compileTableFixture(text ?? window.fixtureOutline, 'rows')
+    window.tw.slide.renderPreview = async (_path, text) => window.compileTableFixture(text, 'preview')
+    window.tw.icons = { names: async () => ['lucide:flame'], svg: window.renderTableIcon, search: async () => [] }
+  })
+  await page.getByRole('group', { name: 'View', exact: true }).getByRole('button', { name: 'Outline', exact: true }).click()
+  if (closeSidebar) {
+    const sidebar = page.getByTestId('sidebar-toggle')
+    if (await sidebar.getAttribute('aria-pressed') === 'true') await sidebar.click()
+    assert.equal(await sidebar.getAttribute('aria-pressed'), 'false')
+  }
+  await page.locator('[data-view="outline"] .tw-obj-table tbody td').first().dblclick()
+  const toolbar = page.getByRole('group', { name: 'Table editing', exact: true })
+  const table = toolbar.getByRole('group', { name: 'This table', exact: true })
+  const cell = toolbar.getByRole('group', { name: 'This cell', exact: true })
+  const area = (row, column) => page.locator(`.tge textarea[data-row="${row}"][data-column="${column}"]`)
+  const chooseHeaders = mode => table.getByRole('button', { name: mode, exact: true }).click()
+  const openMenu = async label => {
+    await toolbar.getByRole('button', { name: new RegExp(`^${label}(?::|$)`) }).click()
+    const menu = toolbar.getByRole('menu', { name: label, exact: true })
+    await menu.waitFor()
+    return menu
+  }
+  const pick = async (label, name, role = 'menuitem') => {
+    await (await openMenu(label)).getByRole(role, { name, exact: true }).click()
+  }
+  return { page, toolbar, area, chooseHeaders, openMenu, pick }
+}
+
+async function checkTableCommands(browser, html) {
+  const { page, toolbar, area, chooseHeaders, openMenu, pick } = await openTableFixture(browser, html,
+    { width: 1000, height: 631, theme: 'light', closeSidebar: true })
+  const original = await page.evaluate(() => window.fixtureOutline)
+  const saved = () => page.evaluate(() => window.savedOutline)
+  const expectSaved = async text => {
+    try {
+      await page.waitForFunction(value => window.savedOutline === value, text)
+    } catch {
+      const note = await page.locator('.oe-parse-note:visible').allTextContents()
+      assert.equal(await saved(), text, `Unexpected saved outline. ${note.join(' ')}`)
+    }
+  }
+  const snapshots = [original]
+  const edit = async (outline, action) => {
+    await action()
+    await expectSaved(outline)
+    snapshots.push(outline)
+    await toolbar.waitFor()
+  }
+  const cell = toolbar.getByRole('group', { name: 'This cell', exact: true })
+  const firstBodyCell = area(1, 0)
+  await firstBodyCell.press('End')
+  const rowMenu = await openMenu('Row')
+  await rowMenu.getByRole('menuitem', { name: 'Insert above', exact: true }).focus()
+  await page.keyboard.press('ArrowDown')
+  await page.keyboard.press('ArrowDown')
+  assert.equal(await rowMenu.getByRole('menuitem', { name: 'Move up', exact: true })
+    .evaluate(el => el === document.activeElement), true, 'arrows move focus within the open menu')
+  await page.keyboard.type('im')
+  assert.equal(await rowMenu.isVisible(), true, 'typing does not choose a menu action')
+  assert.equal(await page.locator('.tge tr').count(), 3)
+  assert.equal(await saved(), original)
+  await page.keyboard.press('Enter')
+  await page.getByRole('status').filter({ hasText: 'This row cannot be moved' }).waitFor()
+  await page.keyboard.type('im')
+  assert.equal(await firstBodyCell.inputValue(), 'Beansim', 'typing after a refused move edits the active cell')
+  assert.equal(await page.locator('.tge tr').count(), 3, 'typing did not insert or move a row')
+  await page.keyboard.press('Backspace')
+  await page.keyboard.press('Backspace')
+  assert.equal(await firstBodyCell.inputValue(), 'Beans')
+  assert.equal(await saved(), original)
+  const header = area(0, 0)
+  await header.focus()
+  await edit(original.replace('{id=harvest}{table}', '{id=harvest}{table}{headers=both}'),
+    () => chooseHeaders('Both'))
+  assert.equal(await page.locator('.tge th[scope="col"]').count(), 3)
+  assert.equal(await page.locator('.tge th[scope="row"]').count(), 2)
+  assert.equal(await header.evaluate(el => el === document.activeElement), true, 'Changing headers keeps the selected cell')
+  const pickFlame = async () => {
+    await page.locator('[data-plain-icon-picker] [data-icon-key="lucide:flame"]').first().click()
+  }
+  await edit((await saved()).replace('| Crop |', '| {icon=lucide:flame} Crop |'), async () => {
+    await cell.getByRole('button', { name: 'Icon', exact: true }).click()
+    await pickFlame()
+  })
+  await area(1, 1).focus()
+  await (await openMenu('Align')).getByRole('menuitemradio', { name: 'Right', checked: true }).click()
+  assert.equal(await area(1, 1).evaluate(el => el === document.activeElement), true, 'choosing the current alignment keeps cell focus')
+  await edit((await saved()).replace('| Beans | 12 |', '| Beans | {icon=check} 12 |'),
+    () => cell.getByRole('button', { name: 'Tick', exact: true }).click())
+  await area(1, 2).focus()
+  await edit((await saved()).replace('| Monday |', '| **Monday** |'),
+    () => cell.getByRole('button', { name: 'Bold', exact: true }).click())
+  await edit((await saved()).replace('| **Monday** |', '| **Monday** {mark=column} |'),
+    () => pick('Shade', 'Column', 'menuitemcheckbox'))
+  await (await openMenu('Shade')).getByRole('menuitemcheckbox', { name: 'Column', checked: true }).waitFor()
+  await page.keyboard.press('Escape')
+  await edit((await saved()).replace('| Peas |', '|  |  |  |\n| Peas |'),
+    () => pick('Row', 'Insert below'))
+  assert.equal(await area(2, 2).evaluate(el => el === document.activeElement), true, 'Insert selects the new row')
+  await edit((await saved()).replace('|  |  |  |\n| Peas | 8 | **Tuesday** or Friday |',
+    '|  Peas|  8|  **Tuesday** or Friday|\n|  |  |  |'),
+    () => pick('Row', 'Move down'))
+
+  await area(2, 2).focus()
+  await cell.getByRole('button', { name: 'Bold', exact: true }).click()
+  await page.getByRole('status').filter({ hasText: 'this command cannot wrap safely' }).waitFor()
+  assert.equal(await saved(), snapshots.at(-1))
+  const compiled = await browser.newPage()
+  await compiled.route(/^https?:/, route => route.abort())
+  const slideTable = compiled.locator('section.slide[data-id="harvest"] table.slide-table')
+  const compile = async text => {
+    await compiled.setContent((await prepareSource('table-toolbar-fixture.md', text, 'Garden notes')).fullHtml)
+    await slideTable.waitFor({ state: 'attached' })
+  }
+  await compile(snapshots.at(-1))
+  assert.equal(await slideTable.locator('th[scope="row"]').count(), 3)
+  assert.equal(await slideTable.locator('.table-shaded').count(), 4)
+  assert.equal(await slideTable.locator('[data-table-icon="lucide:flame"], [data-table-icon="check"]').count(), 2)
+  assert.equal(await slideTable.locator('strong').filter({ hasText: 'Monday' }).count(), 1)
+
+  for (const snapshot of snapshots.slice(0, -1).reverse()) {
+    await area(1, 0).focus()
+    await page.keyboard.press('ControlOrMeta+z')
+    await expectSaved(snapshot)
+  }
+  await area(1, 0).press('ControlOrMeta+k')
+  const actions = page.locator('[data-actions-here]')
+  await actions.getByRole('option', { name: /Bold table cell/ }).waitFor()
+  await page.keyboard.press('Escape')
+  await pick('Row', 'Delete row…')
+  const deletion = page.getByRole('dialog', { name: 'Delete this row?' })
+  await deletion.getByRole('button', { name: 'Cancel' }).click()
+  await page.waitForFunction(() => document.activeElement?.matches('.tge textarea[data-row="1"][data-column="0"]'))
+  assert.equal(await saved(), original)
+  await pick('Row', 'Delete row…')
+  await deletion.getByRole('button', { name: 'Delete row', exact: true }).click()
+  await expectSaved(original.replace('| Beans | 12 | Monday |\n', ''))
+  await area(1, 0).press('ControlOrMeta+z')
+  await expectSaved(original)
+  await page.locator('.oe-done').click()
+  await compile(await saved())
+  const tableShape = node => [...node.rows].map(row => [...row.cells].map(td =>
+    [td.tagName, td.scope, td.textContent.trim(), td.className.replace(' sel', '')]))
+  assert.deepEqual(await page.locator('table.tw-obj-table').evaluate(tableShape), await slideTable.evaluate(tableShape))
+  console.log('PASS table toolbar with sidebar closed: seven edits, inline refusal, seven undos, and matching slide')
+  await compiled.close()
+  await page.close()
+}
+
+async function captureTableToolbar(browser, html, width, height, theme) {
+  const { page, toolbar, area, chooseHeaders, pick } = await openTableFixture(browser, html,
+    { width, height, theme })
+  const cell = toolbar.getByRole('group', { name: 'This cell', exact: true })
+  await chooseHeaders('Both')
+  await page.locator('.tge th[scope="row"]').first().waitFor()
+  await area(0, 0).press('ControlOrMeta+i')
+  await page.locator('[data-plain-icon-picker] [data-icon-key="lucide:flame"]').first().click()
+  await page.locator('.tge [data-table-icon="lucide:flame"] svg').waitFor({ state: 'attached' })
+  await area(1, 1).focus()
+  await cell.getByRole('button', { name: 'Tick', exact: true }).click()
+  await page.locator('.tge [data-table-icon="check"] svg').waitFor({ state: 'attached' })
+  await area(1, 2).focus()
+  await cell.getByRole('button', { name: 'Bold', exact: true }).click()
+  await page.locator('.tge strong').filter({ hasText: 'Monday' }).waitFor({ state: 'attached' })
+  await pick('Shade', 'Column', 'menuitemcheckbox')
+  await page.locator('.tge th.table-shaded').waitFor()
+  const preview = page.frameLocator('iframe[title="Inspector live preview"]')
+  await preview.locator('section.slide.active[data-id="harvest"] .table-shaded').first().waitFor()
+  const inspector = page.locator('.tw-inspector')
+  await inspector.locator('.tw-right-adjust').getByRole('button', { name: /^Table\b/ }).click()
+  await inspector.locator('[data-section="table"]').getByRole('group', { name: 'Empty cells' }).waitFor()
+  await page.locator('[data-view="outline"] .tw-obj-table tbody td').first().dblclick()
+  assert.equal(await toolbar.getByRole('button', { name: 'Both', exact: true, pressed: true }).isVisible(), true,
+    'the header choice stays a one-click control at this width')
+  await area(0, 2).focus()
+  await toolbar.evaluate(el => el.parentElement.closest('.oe').scrollIntoView({ block: 'center' }))
+  const geometry = await toolbar.evaluate(el => ({
+    width: el.clientWidth,
+    scrollWidth: el.scrollWidth,
+    top: el.getBoundingClientRect().top,
+    gridBottom: el.parentElement.querySelector('table').getBoundingClientRect().bottom,
+  }))
+  assert.ok(geometry.scrollWidth <= geometry.width, 'every toolbar control fits inside the card')
+  assert.ok(geometry.top >= 0 && geometry.gridBottom <= height, 'toolbar and grid fit on screen together')
+  await page.screenshot({ path: join(tableShots, `table-toolbar-${width}x${height}-${theme}.png`) })
+  await page.close()
 }
 
 async function checkWorkspacePathways(browser, html) {

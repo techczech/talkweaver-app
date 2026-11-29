@@ -1,3 +1,4 @@
+import { tableStyle } from "./table-markup.mjs";
 import { readVideoMarker } from "./video-markers.mjs";
 import { readdir, readFile, realpath, stat } from "node:fs/promises";
 import { createReadStream } from "node:fs";
@@ -889,23 +890,8 @@ export function adaptMarkdownOutlineV2(markdown, fallbackTitle, defaults, run = 
         if (b && b.type === "timeline") b.mode = slide.attrs.timeline;
       }
     }
-    // Ticket 21 — table options. {table-header=off}: the first row is an ordinary row (no tint,
-    // no weight, rendered inside tbody). {table-columns=off}: hairline rules between rows only.
-    // Both ride onto every table block on the slide (pipe tables and the {table} outline alike).
-    const tableHeaderOff = String(slide.attrs["table-header"] ?? "").trim().toLowerCase() === "off";
-    const tableColumnsOff = String(slide.attrs["table-columns"] ?? "").trim().toLowerCase() === "off";
-    // {table-first-column=off}: the first column is not set in the accent (the 0.41 default).
-    const tableFirstOff = String(slide.attrs["table-first-column"] ?? "").trim().toLowerCase() === "off";
-    const tableBands = slide.attrs["table-bands"] === "on";
-    if (tableHeaderOff || tableColumnsOff || tableFirstOff || tableBands) {
-      for (const b of blocks) {
-        if (b && b.type === "table") {
-          if (tableHeaderOff) b.headerRow = false;
-          if (tableColumnsOff) b.columnRules = false;
-          if (tableFirstOff) b.firstColumnAccent = false;
-          if (tableBands) b.rowBands = true;
-        }
-      }
+    for (const block of blocks) {
+      if (block?.type === "table") block.style = tableStyle(slide.attrs);
     }
     // Wire the flow diagram direction from the slide heading onto every flow block:
     //   {flow=horizontal|vertical|loop|branch}  (default horizontal). An unknown value falls

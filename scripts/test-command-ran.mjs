@@ -95,6 +95,12 @@ const mapStart = layout.indexOf('commandHandlersRef.current = reportingHandlers(
 const mapEnd = layout.indexOf('}, (handlerId) => { if (!SELF_REPORTING_HANDLERS.has(handlerId)) commandRan(handlerId) })', mapStart)
 const handlerMap = mapStart >= 0 && mapEnd > mapStart ? layout.slice(mapStart, mapEnd) : ''
 const handlerIds = new Set([...handlerMap.matchAll(/^ {4}(?:'([^']+)'|([A-Za-z][\w]*)):/gm)].map((x) => x[1] ?? x[2]))
+const { TABLE_COMMAND_IDS } = await import('../src/shared/objects/table-commands.ts')
+if (handlerMap.includes('TABLE_COMMAND_IDS.map(id => [id, () => runTableCommand(id)])')) {
+  TABLE_COMMAND_IDS.forEach(id => handlerIds.add(id))
+}
+const tableKeyHandlers = layout.includes('TABLE_COMMAND_IDS.find(id => eventMatchesEffectiveShortcut(e, id))') &&
+  layout.includes('runRegisteredCommand(tableCommand)') ? new Set(TABLE_COMMAND_IDS) : new Set()
 
 const keymapSource = read('src/renderer/src/keymap/registry.ts')
 const editorKeymapIds = new Set()
@@ -150,7 +156,7 @@ await test('every command in a chapter has a reporting route; a key of its own i
     const registry = COMMAND_REGISTRY.find((c) => c.id === command.id)
     const hasMainWindowKey = registry?.shortcutId && ['app', 'deck'].includes(registry.scope)
     if (hasMainWindowKey && !byKeymap) {
-      const keyRoute = literal || layout.includes(`runRegisteredCommand('${command.handlerId}')`)
+      const keyRoute = literal || tableKeyHandlers.has(command.id) || layout.includes(`runRegisteredCommand('${command.handlerId}')`)
       if (!keyRoute) unreported.push(`${command.id} (its key, ${registry.shortcutId})`)
     }
     rows.push([command.id, routes.join(' + ')])
