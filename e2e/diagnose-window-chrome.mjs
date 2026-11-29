@@ -7,7 +7,7 @@ import { once } from 'node:events'
 import { join, resolve } from 'node:path'
 import { createAppScratch, launchApp } from './lib/launch-app.mjs'
 import { chromeCollisions } from './lib/window-chrome-geometry.mjs'
-import { openVaultStorage } from './lib/vault-storage.mjs'
+import { openVaultExplorer, openVaultStorage } from './lib/vault-storage.mjs'
 
 const repo = resolve(import.meta.dirname, '..')
 const baseline = process.argv.includes('--baseline')
@@ -231,11 +231,9 @@ try {
   const expand = editor.locator('[data-sidebar-expand]')
   if (!baseline && await expand.isVisible()) await expand.click()
 
-  await editor.getByRole('button', { name: 'Vault Explorer', exact: true }).click()
-  const explorer = editor.getByRole('dialog', { name: 'Vault Explorer', exact: true })
-  await explorer.waitFor()
+  const explorer = await openVaultExplorer(editor)
   if (!baseline) await inspect(editor, 'vault-explorer', { explorer, titles: explorerTitles })
-  const gallery = await openVaultStorage(editor)
+  const gallery = await openVaultStorage(editor, { overview: true })
   await gallery.locator('.vg-crumb.here.top').waitFor()
   const galleryTitles = { titles: '.vg-crumb.here' }
   await inspect(editor, 'vault-gallery-overview', galleryTitles)
@@ -250,6 +248,7 @@ try {
     await gallery.waitFor({ state: 'detached' })
     await explorer.locator('[data-mode-back]').click()
     await explorer.waitFor({ state: 'detached' })
+    await showTalkView(editor, 'slide')
 
     const titleBarLabels = '.workspace-view-titlebar .toolbar-btn-content > span'
     const pathwaySwitch = editor.locator('.workspace-pathway-switch')

@@ -9,7 +9,7 @@ import { readVideoMarker } from "./video-markers.mjs";
 // Pure: no node: imports, so the renderer can bundle it (the lexer itself pulls in the icon catalogue and cannot
 // be bundled). scripts/test-quote-forms.mjs compiles each snippet of a table and reads it with scanQuotes' callers,
 // so a construct the walker misses is caught by a test.
-import { quoteFromQuotedParagraph, PARAGRAPH_STOP_RE, foldQuoteAttribution, isBareUrl } from './02-triggers-layout.mjs'
+import { hasDoubleQuotedText, quoteFromQuotedParagraph, PARAGRAPH_STOP_RE, foldQuoteAttribution, isBareUrl } from './02-triggers-layout.mjs'
 import { hasKeyCap } from './00-inline-protection.mjs'
 import { parseMarkdownFenceOpeningLine, isMarkdownFenceClosingLine } from './image-line-rules.mjs'
 import { chartObjectTokenAt } from './03-object-token.mjs'
@@ -108,6 +108,18 @@ export function promoteQuotedParagraph(paraText, lines, end) {
   return { block: { type: 'quote', text: promoted.text, paragraphs: [promoted.text], cite }, end: next, foldedLine }
 }
 
+/** An explicit Quote design can style a quotation embedded in an otherwise ordinary line. */
+export function quoteForExplicitLayout(text) {
+  if (!hasDoubleQuotedText(text)) return null
+  const quote = quoteFromQuotedParagraph(text, true)
+  const lastSpace = text.lastIndexOf(' ')
+  // A quote-shaped paragraph fused with a bare address stays under the existing
+  // quote-source rules. This also covers notes removed between its two lines.
+  if (!quote && lastSpace >= 0 && isBareUrl(text.slice(lastSpace + 1)) &&
+      quoteFromQuotedParagraph(text.slice(0, lastSpace), true)) return null
+  return { type: 'quote', ...(quote ?? { text, cite: '' }), paragraphs: [quote?.text ?? text] }
+}
+
 const ACTION_RE_A = /^\[Action:\s*(.+?)\s*(?:→|->)\s*(\S+?)\]$/i
 const ACTION_RE_B = /^\[Action:\s*(.+?)\]\((\S+?)\)$/i
 const QR_RE = /^\[QR:\s*([^\]|]+?)\s*(?:\|\s*(.+?)\s*)?\]$/i
@@ -119,7 +131,11 @@ const QR_RE = /^\[QR:\s*([^\]|]+?)\s*(?:\|\s*(.+?)\s*)?\]$/i
  * Only the lexer constructs that take whole lines out of reach of a quotation are followed: fenced code and the
  * one-line directives; every other line either starts a `>` block, starts a paragraph, or is a line the lexer skips.
  */
-export function scanQuotes(lines) {
+export function scanQuotes(lines, explicit = false) {
+  if (explicit) {
+    const authored = scanQuotes(lines)
+    if (authored.some(entry => !entry.block.practice)) return authored
+  }
   const found = []
   let i = 0
   while (i < lines.length) {
@@ -141,6 +157,14 @@ export function scanQuotes(lines) {
       i = taken.end
       continue
     }
+    const item = explicit && lines[i].match(/^(?:[-*+]\s+|\d+[.)]\s+)(.+)$/)
+    const itemQuote = item && !/^\s+(?:[-*+]\s+|\d+[.)]\s+)/.test(lines[i + 1] ?? '') &&
+      quoteForExplicitLayout(item[1].replace(/\s*(?:\{[^}]*\}\s*)+$/, ''))
+    if (itemQuote) {
+      found.push({ kind: 'explicit', block: itemQuote, start: i, bodyEnd: i + 1, end: i + 1, citeLine: -1, foldedLine: -1 })
+      i += 1
+      continue
+    }
     const paragraph = takeParagraph(lines, i)
     if (!paragraph.parts.length) { i += 1; continue }
     const text = paragraph.parts.join(' ')
@@ -151,6 +175,8 @@ export function scanQuotes(lines) {
         i = promoted.end
         continue
       }
+      const inline = explicit && quoteForExplicitLayout(text)
+      if (inline) found.push({ kind: 'explicit', block: inline, start: i, bodyEnd: paragraph.end, end: paragraph.end, citeLine: -1, foldedLine: -1 })
     }
     i = paragraph.end
   }

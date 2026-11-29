@@ -56,13 +56,15 @@ try {
   const flat = fixture([[2,'o','One'],[2,'t','Two'],[2,'h','Three']])
   const leaf = fixture([[2,'i','Intro'],[2,'a','Alpha'],[3,'a1','One'],[3,'a2','Two']])
   const sections = fixture([[2,'a','Alpha'],[3,'a1','One'],[2,'b','Beta'],[3,'b1','Two'],[3,'b2','Three']])
+  const nested = fixture([[2,'a','Alpha'],[3,'a1','Subsection'],[4,'x','One'],[4,'y','Two'],[4,'z','Three']])
   const fields = rows => rows.map(({slide_id,role,section,source_line,order}) => ({slide_id,role,section,source_line,order}))
   for (const [label,src,id,target,kind,accepted] of [
     ['flat h2',flat,'o','h','after',false],
     ['leaf h2 to end',leaf,'i','a2','after',false],
     ['child under leaf',leaf,'a1','i','after',false],
     ['sole child out',sections,'a1','b2','after',false],
-    ['section swap',sections,'b','a','before',true]
+    ['section swap',sections,'b','a','before',true],
+    ['reorder slides within a subsection',nested,'y','z','after',true]
   ]) {
     const lines = src.split('\n')
     const ref = id => { const line = lines.indexOf('{id='+id+'}'); return {line,headingText:lines[line-1]} }

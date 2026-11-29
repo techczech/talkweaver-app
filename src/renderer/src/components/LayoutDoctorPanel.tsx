@@ -52,6 +52,7 @@ const KIND_ORDER: DoctorFindingKind[] = [
   'unregistered-value',
   'trigger-conflict',
   'competing-layouts',
+  'list-without-points',
   'duplicate-layout',
   'duplicate-slide-id',
   'stranded-title-icon'
@@ -63,6 +64,7 @@ const KIND_LABELS: Record<DoctorFindingKind, string> = {
   'unregistered-value': 'Unregistered value',
   'trigger-conflict': 'Trigger conflict',
   'competing-layouts': 'Competing layouts',
+  'list-without-points': 'List layout on a slide without a list',
   'duplicate-layout': 'Duplicate layout',
   'duplicate-slide-id': 'Duplicate slide id',
   'stranded-title-icon': 'Icon not on the title'
@@ -282,7 +284,8 @@ function CompetingLayoutRow({ finding, scan, waiting, onJump, onApply }: {
   const current = preview && preview.scan.text === scan.text && !waiting ? preview : null
   const review = () => {
     setError(null)
-    const plan = planCompetingLayoutRepair(scan.text, finding.headingLine)
+    const plan = planCompetingLayoutRepair(scan.text, finding.headingLine,
+      finding.kind === 'list-without-points' ? finding.kind : undefined)
     if (plan.ok) setPreview({ scan, plan })
     else setError(plan.error)
   }
@@ -511,14 +514,14 @@ export default function LayoutDoctorPanel({
             ) : (
               <>
                 <div style={S.sectionNote}>
-                  Select a row to close the doctor and place the editor on its authored trigger line.
+                  Select a row to go to that line.
                 </div>
                 {talkGroups.map((group) => (
                   <div key={group.kind} style={S.kindGroup}>
                     <div style={S.kindHeading}>
                       {KIND_LABELS[group.kind]} · {group.findings.length}
                     </div>
-                    {group.findings.map((finding, index) => finding.kind === 'competing-layouts' && competingScan && onApplyLayoutRepair ? (
+                    {group.findings.map((finding, index) => (finding.kind === 'competing-layouts' || finding.kind === 'list-without-points') && competingScan && onApplyLayoutRepair ? (
                       <CompetingLayoutRow
                         key={`${talk.outlinePath}:${finding.headingLine}`}
                         finding={finding}

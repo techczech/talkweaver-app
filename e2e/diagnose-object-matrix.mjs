@@ -67,7 +67,7 @@ async function check(specimen, surface, page, run) {
 
 const active = (page, id) => page.locator('.slide.active[data-id="' + id + '"]')
 const currentPane = presenter => presenter.frameLocator('#currentPreview iframe[title="Slide preview"]:not(.preview-incoming):not(.preview-outgoing)')
-const mode = (page, name) => page.locator('.workspace-view-titlebar').getByRole('button', { name, exact: true }).click()
+const mode = (page, name) => page.getByRole('group', { name: 'View', exact: true }).getByRole('button', { name, exact: true }).click()
 
 async function picture(slide, specimen, { first = false, share = false } = {}) {
   await slide.waitFor()
@@ -155,8 +155,8 @@ try {
   const rows = await page.evaluate(([path, outline]) => window.tw.talk.compile(path, outline), [path, outline])
   assert.ok(Array.isArray(rows), 'compile returned projected slides')
   const gridCell = specimen => page.locator('.grid-cell[data-slide-index="' + rows.findIndex(row => row.slide_id === specimen.id) + '"]')
-  const inspector = page.frameLocator('.tw-inspector-stage iframe')
-  const slideEditor = page.frameLocator('.workspace-slide-stage iframe')
+  const inspector = page.frameLocator('.tw-inspector-stage iframe[title="Inspector live preview"]')
+  const slideEditor = page.frameLocator('.workspace-slide-stage iframe[title="Slide preview"]')
   const cardTables = new Map()
 
   for (const specimen of cases) {

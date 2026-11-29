@@ -19,6 +19,8 @@ import {
   type SurfaceOptionModel
 } from '../../../shared/metadata-surfaces.ts'
 import { editFrontmatterText, isFrontmatterDelimiter, parseFrontmatterPairs } from '../../../shared/frontmatter-editor.ts'
+import { talkTitleActions, titleValues } from './talkTitleActions.ts'
+import { replaceDocTransaction } from '../lib/replaceDocTransaction.ts'
 import { metadataDefaultsSnapshot } from '../lib/metadata-defaults.ts'
 import type { StripFile, WorkStrips } from '../../../shared/work-strips.ts'
 import { drawWorkFileSelect, drawWorkStrips, isWorkKey, stripsFor, workStripHandlersFacet, workStripMenuPlugin, workStripsField, type WorkStripHandlers } from './workStrips.ts'
@@ -64,7 +66,7 @@ export const rawField = StateField.define<boolean>({
  * the frontmatter (or, with no frontmatter, at the top of the document) is the widget it returns
  * instead of the table. Markdown mode provides none and keeps the table exactly as it was.
  */
-export type FrontmatterBlockFactory = (parsed: Parsed | null) => WidgetType
+export type FrontmatterBlockFactory = (parsed: Parsed | null, titles: ReturnType<typeof titleValues>) => WidgetType
 export const frontmatterBlockFacet = Facet.define<FrontmatterBlockFactory, FrontmatterBlockFactory | null>({
   combine: (values) => values[0] ?? null
 })
@@ -84,13 +86,16 @@ export interface WorkStripsView { strips: WorkStrips; files: StripFile[]; handle
 export class FrontmatterWidget extends WidgetType {
   readonly pairs: Pair[]
   readonly work: WorkStripsView | null
-  constructor(pairs: Pair[], work: WorkStripsView | null = null) {
+  readonly titles?: ReturnType<typeof titleValues>
+  constructor(pairs: Pair[], work: WorkStripsView | null = null, titles?: ReturnType<typeof titleValues>) {
     super()
     this.pairs = pairs
     this.work = work
+    this.titles = titles
   }
   eq(other: FrontmatterWidget): boolean {
     return JSON.stringify(other.pairs) === JSON.stringify(this.pairs)
+      && JSON.stringify(other.titles) === JSON.stringify(this.titles)
       && JSON.stringify(other.work && [other.work.strips, other.work.files]) === JSON.stringify(this.work && [this.work.strips, this.work.files])
   }
   // Declare the rendered height so CodeMirror maps click coordinates for the lines BELOW the
@@ -124,6 +129,7 @@ export class FrontmatterWidget extends WidgetType {
     editBtn.addEventListener('click', () => window.dispatchEvent(new Event(OPEN_TALK_TAB_EVENT)))
     header.append(editBtn, rawBtn)
     wrap.appendChild(header)
+    if (this.titles) wrap.appendChild(talkTitleActions(view, this.titles, () => titleValues(view.state, parseFrontmatter(view.state)?.pairs ?? [])))
 
     // One edit through the shared byte-preserving editor: comments, nested maps and unrelated
     // keys keep their bytes, and an alias spelling already in the file is edited in place.
@@ -132,7 +138,11 @@ export class FrontmatterWidget extends WidgetType {
       if (!parsed) return
       const next = editFrontmatterText(parsed.text, [{ key, value, aliases, raw }])
       if (next === parsed.text) return
-      view.dispatch({ changes: { from: parsed.from, to: parsed.to, insert: next } })
+      if (key === 'title' || key === 'subtitle') {
+        const current = view.state.doc.toString()
+        const spec = replaceDocTransaction(current, next + current.slice(parsed.to), { ownUndoStep: true })
+        if (spec) view.dispatch(spec)
+      } else view.dispatch({ changes: { from: parsed.from, to: parsed.to, insert: next } })
     }
 
     const model = frontmatterSurfaceViewModel(METADATA_REGISTRY, this.pairs)
@@ -359,7 +369,7 @@ function buildDecorations(state: EditorState): DecorationSet {
   const factory = state.facet(frontmatterBlockFacet)
   if (!parsed) {
     if (!factory) return Decoration.none
-    return Decoration.set([Decoration.widget({ widget: factory(null), block: true, side: -1 }).range(0)])
+    return Decoration.set([Decoration.widget({ widget: factory(null, titleValues(state, [])), block: true, side: -1 }).range(0)])
   }
   if (state.field(rawField)) {
     const line = state.doc.lineAt(parsed.from)
@@ -369,16 +379,25 @@ function buildDecorations(state: EditorState): DecorationSet {
   }
   const loaded = factory ? null : stripsFor(state, parsed.pairs)
   const work: WorkStripsView | null = loaded ? { ...loaded, handlers: state.facet(workStripHandlersFacet) } : null
+  const titles = titleValues(state, parsed.pairs)
   return Decoration.set([
-    Decoration.replace({ widget: factory ? factory(parsed) : new FrontmatterWidget(parsed.pairs, work), block: true }).range(
+    Decoration.replace({ widget: factory ? factory(parsed, titles) : new FrontmatterWidget(parsed.pairs, work, titles), block: true }).range(
       parsed.from,
       parsed.to
     )
   ])
 }
 
+const titleActionsTheme = EditorView.baseTheme({
+  '.cm-talk-title-actions:not(:empty)': { display: 'grid', justifyItems: 'start', gap: '0.45rem', margin: '0.6rem 0', whiteSpace: 'normal', overflowWrap: 'anywhere' },
+  '.cm-talk-title-notice': { display: 'grid', gap: '0.55rem', padding: '0.65rem', border: '1px solid var(--line)', borderRadius: '0.45rem', background: 'color-mix(in srgb, #e9b93f 17%, var(--panel))', color: 'var(--ink)', width: '100%', boxSizing: 'border-box' },
+  '.cm-talk-title-choice': { display: 'grid', justifyItems: 'start', gap: '0.2rem' },
+  '.cm-talk-title-actions button': { whiteSpace: 'normal', textAlign: 'left', maxWidth: '100%', overflowWrap: 'anywhere' },
+  '.cm-talk-title-actions button:focus-visible': { outline: '2px solid var(--focus)', outlineOffset: '2px' }
+})
+
 export function frontmatterTableExtension(): Extension {
   // Derived from state (not a view plugin), so the block decorations are allowed; it re-reads the
   // facet, so a Plain/Markdown switch swaps the table and the panel without a document change.
-  return [rawField, workStripsField, workStripMenuPlugin, EditorView.decorations.compute([rawField, frontmatterBlockFacet, workStripsField, 'doc'], buildDecorations)]
+  return [titleActionsTheme, rawField, workStripsField, workStripMenuPlugin, EditorView.decorations.compute([rawField, frontmatterBlockFacet, workStripsField, 'doc'], buildDecorations)]
 }

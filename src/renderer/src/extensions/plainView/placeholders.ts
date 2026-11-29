@@ -15,6 +15,7 @@ import { isStructureLine, outlineHeading } from '../../../../shared/plain-view-o
 import { hiddenLayoutOf, plainFactsOf } from './outlineLines'
 import { headingTail } from './headingTail'
 import { startBodyWithBullet } from '../outliner'
+import { slideTextInput } from '../focusScope'
 
 export const TITLE_PLACEHOLDER = 'Slide title'
 const SECTION_PLACEHOLDER = 'Section name'
@@ -47,11 +48,12 @@ export function placeholderSpots(doc: Text, heads: readonly number[]): Array<{ p
   const read = facts.read
   const hidden = hiddenLayoutOf(doc)
   // (A title with a comment on its line is a title when the compiler reads one there.)
-  const headingOn = (k: number): boolean => isStructureLine(read, k - 1) ? isHeading(doc.line(k).text) : !!outlineHeading(read, k - 1, doc.line(k).text)
+  const headingOn = (k: number): boolean => !!outlineHeading(read, k - 1, doc.line(k).text) ||
+    (isStructureLine(read, k - 1) && isHeading(doc.line(k).text))
   for (let n = 1; n <= doc.lines; n += 1) {
     if (!headingOn(n)) continue
     const line = doc.line(n)
-    const heading = headingLine(line.text)
+    const heading = outlineHeading(read, n - 1, line.text)
     const tail = headingTail(line.from, line.text)
     const emptyTitle = BARE_MARKS.test(line.text) || !!heading?.empty ||
       (!!heading && !!tail && tail.textEnd <= line.from + heading.textFrom)
@@ -75,14 +77,16 @@ export function placeholderSpots(doc: Text, heads: readonly number[]): Array<{ p
 function build(state: EditorState): DecorationSet {
   const heads = state.selection.ranges.map((r) => r.head)
   const bodyPlaceholder = state.facet(startBodyWithBullet) ? 'First point' : BODY_PLACEHOLDER
+  const titlePlaceholder = state.facet(slideTextInput) ? 'Untitled slide' : TITLE_PLACEHOLDER
   const ranges: Range<Decoration>[] = placeholderSpots(state.doc, heads).map((s) =>
-    Decoration.widget({ widget: new PlaceholderWidget(s.kind === 'title' ? s.section ? SECTION_PLACEHOLDER : TITLE_PLACEHOLDER : bodyPlaceholder, s.kind), side: 1 }).range(s.pos))
+    Decoration.widget({ widget: new PlaceholderWidget(s.kind === 'title' ? s.section ? SECTION_PLACEHOLDER : titlePlaceholder : bodyPlaceholder, s.kind), side: 1 }).range(s.pos))
   return Decoration.set(ranges, true)
 }
 
 const placeholderField = StateField.define<DecorationSet>({
   create: build,
   update: (value, tr) => (tr.docChanged || tr.selection ||
+    tr.startState.facet(slideTextInput) !== tr.state.facet(slideTextInput) ||
     tr.startState.facet(startBodyWithBullet) !== tr.state.facet(startBodyWithBullet) ? build(tr.state) : value),
   provide: (f) => EditorView.decorations.from(f)
 })

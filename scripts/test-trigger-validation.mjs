@@ -158,6 +158,7 @@ for (const [token, expectedFlagged] of [
 ]) assertAgreement(token, expectedFlagged)
 
 const dynamicSamples = [
+  'quote-from-text',
   'countdown-digits-30s',
   'countdown-bar-3min',
   'sidebar-30',

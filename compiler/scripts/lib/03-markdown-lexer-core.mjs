@@ -95,40 +95,40 @@ export function takeParagraphIconWith(text, normalizeIconKey) {
   return { text: String(text).slice(0, token.from).trim(), icon: normalizeIconKey(token.key), key: token.key };
 }
 
-// A list item's trailing icon token (see takeList below for the two forms), or null: `index` (the
-// start of the whitespace before `{` in `text`), `key` (NAME as written) and `icon` (normalised).
+// A list item's trailing icon token. Shorthand is recognised only when the
+// icon catalogue resolves the name.
 const LIST_ITEM_EXPLICIT_ICON_RE = /\s*\{\s*icon\s*=\s*([^}]+?)\s*\}\s*$/i;
 const LIST_ITEM_BARE_ICON_RE = /\s*\{\s*([^}=]+?)\s*\}\s*$/;
+const LIST_ITEM_SHORTCODE_RE = /(?:^|\s+):((?:(?:lucide|svgl|tabler):)?[a-z0-9_-]+):\s*$/i;
+const LIST_ITEM_BRAND_RE = /(?:^|\s+)(svgl:[a-z0-9_-]+)\s*$/i;
 export function listItemIconTokenAt(text, normalizeIconKey) {
-  const explicit = text.match(LIST_ITEM_EXPLICIT_ICON_RE);
-  if (explicit) return { index: explicit.index, key: explicit[1], icon: normalizeIconKey(explicit[1]) };
-  const bare = text.match(LIST_ITEM_BARE_ICON_RE);
-  // Shorthand still recognises names only. The cross modifier requires an explicit icon value.
-  if (bare && !bare[1].endsWith("!")) {
-    const icon = normalizeIconKey(bare[1]);
-    if (icon) return { index: bare.index, key: bare[1], icon };
-  }
-  return null;
+  const span = listItemIconTokenSpanAt(text, normalizeIconKey);
+  return span && { index: span.from, key: span.key, icon: span.icon };
 }
 
-// The same token with the offsets a writer splices by (outline-list-item-icon.mjs), read with
-// the same two patterns: `explicit` (the `{icon=NAME}` form), `from` (listItemIconTokenAt's
-// `index`), `tokenFrom` (`{`), `keyFrom`/`keyTo` (NAME as written), `tokenTo` (after `}`), `key`
-// and `icon`. null exactly when listItemIconTokenAt answers null.
 const withIndices = (re) => new RegExp(re.source, `${re.flags}d`);
-const LIST_ITEM_EXPLICIT_ICON_SPAN_RE = withIndices(LIST_ITEM_EXPLICIT_ICON_RE);
-const LIST_ITEM_BARE_ICON_SPAN_RE = withIndices(LIST_ITEM_BARE_ICON_RE);
+const LIST_ITEM_ICON_SPELLINGS = [
+  [withIndices(LIST_ITEM_EXPLICIT_ICON_RE), "{", "}", true],
+  [withIndices(LIST_ITEM_BARE_ICON_RE), "{", "}", false],
+  [withIndices(LIST_ITEM_SHORTCODE_RE), ":", ":", false],
+  [withIndices(LIST_ITEM_BRAND_RE), "", "", false]
+];
+
 export function listItemIconTokenSpanAt(text, normalizeIconKey) {
   const s = String(text ?? "");
-  const token = listItemIconTokenAt(s, normalizeIconKey);
-  if (!token) return null;
-  const explicit = LIST_ITEM_EXPLICIT_ICON_SPAN_RE.exec(s);
-  const m = explicit || LIST_ITEM_BARE_ICON_SPAN_RE.exec(s);
-  const [keyFrom, keyTo] = m.indices[1];
-  return {
-    explicit: Boolean(explicit), from: m.index, tokenFrom: s.indexOf("{", m.index), keyFrom, keyTo,
-    tokenTo: s.indexOf("}", keyTo) + 1, key: token.key, icon: token.icon
-  };
+  for (const [pattern, opening, closing, explicit] of LIST_ITEM_ICON_SPELLINGS) {
+    const match = pattern.exec(s);
+    if (!match) continue;
+    const key = match[1];
+    const icon = explicit || !key.endsWith("!") ? normalizeIconKey(key) : null;
+    if (!explicit && (!icon || (opening !== "{" && icon.startsWith("fallback:")))) return null;
+    const [keyFrom, keyTo] = match.indices[1];
+    const tokenFrom = opening ? s.indexOf(opening, match.index) : keyFrom;
+    const tokenTo = closing ? s.indexOf(closing, keyTo) + 1 : keyTo;
+    return { explicit, from: match.index, tokenFrom, keyFrom, keyTo, tokenTo, key, icon,
+      ...(opening !== "{" ? { replaceToken: true } : {}) };
+  }
+  return null;
 }
 
 /** A list row: indentation, mark, text. The text is `.+`: no carriage return, no U+2028 / U+2029. */

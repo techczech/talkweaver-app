@@ -130,7 +130,8 @@ try {
   const h=setup();const handlers=new Map();const receipt={from:'old',to:'destination',settled:false};
   const entry={outlinePath:'destination',win:{isDestroyed:()=>false}};
   let releaseRetire;const gate=new Promise(r=>releaseRetire=r);let retiring=false;
-  const env={ipcMain:{handle:(k,v)=>handlers.set(k,v)},movedEditorReceipts:new Map([[1,receipt]]),editorWindows:new Map([[1,entry]]),retiredMovePaths:new Map(),outlineRecovery:{save:async(p,t)=>{if(retiring)await gate;await h.store.save(p,t)}}};
+  const openTalkChanges=[]
+  const env={ipcMain:{handle:(k,v)=>handlers.set(k,v)},movedEditorReceipts:new Map([[1,receipt]]),editorWindows:new Map([[1,entry]]),retiredMovePaths:new Map(),outlineRecovery:{save:async(p,t)=>{if(retiring)await gate;await h.store.save(p,t)}},openTalks:{set:(...args)=>openTalkChanges.push(args)}};
   env.validMoveReceipt=()=>receipt.retired?null:receipt;
   vm.createContext(env);const main=readMainSource();
   {const start=main.indexOf("ipcMain.handle('window:adopt-moved-talk'");vm.runInContext(transformSync(main.slice(start,main.indexOf('\n})',start)+3),{loader:'ts'}).code,env)}
@@ -142,6 +143,7 @@ try {
   acknowledge();await tick();h.type();assert.equal(h.text,'latest actual text');
   releaseRetire();assert.equal(await selection.promise,false);assert.equal(await close.promise,true);
   assert.equal(entry.outlinePath,null);assert.equal(h.closed,1);
+  assert.deepEqual(openTalkChanges, [[1, null]], 'retirement releases the open-talk record');
   assert.equal((await h.store.read('destination')).text,h.text);
   console.log('PASS delayed adoption plus close: close supersedes handoff, filter stays frozen, current text on disk, every caller answered');h.cleanup();
  }

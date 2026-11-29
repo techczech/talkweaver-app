@@ -120,7 +120,19 @@ try {
   const errors = []
 
   const openPresenter = async (target, runId) => {
-    const next = app.waitForEvent('window')
+    // Hidden thumbnail windows (twpresent://thumbnail/…) open by themselves while a talk is prepared; only the
+    // window that shows the deck with ?presenter=1 is the presenter.
+    const next = app.waitForEvent('window', {
+      timeout: 60_000,
+      predicate: async (candidate) => {
+        for (const end = Date.now() + 30_000; Date.now() < end; await sleep(50)) {
+          const url = candidate.url()
+          if (/[?&]presenter=1/.test(url)) return true
+          if (url && !url.startsWith('about:')) return false
+        }
+        return false
+      },
+    })
     const opened = editor.evaluate(({ path, text, run }) => window.tw.talk.present(path, text, 'presenter', undefined, run), { path: target.path, text: target.text, run: runId })
     const presenter = await next
     const answer = await opened

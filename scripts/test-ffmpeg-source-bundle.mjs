@@ -340,24 +340,42 @@ try {
   }
 
   // ── 5. The release wiring ───────────────────────────────────────────────────────────────────
-  await step('release.yml packages without publishing and hands the exact Mac files to scripts/release-mac-assets.mjs', () => {
+  await step('private tags verify packages and the public workflow uploads verified Mac files', () => {
     const workflow = read('.github', 'workflows', 'release.yml')
     const mac = workflow.slice(workflow.indexOf('  macos:'), workflow.indexOf('  windows:'))
     const windows = workflow.slice(workflow.indexOf('  windows:'))
-    const at = (text) => { const index = mac.indexOf(text); assert.ok(index > 0, `the macOS job has: ${text}`); return index }
-    const assemble = at('run: node scripts/build-ffmpeg-source-bundle.mjs')
-    const pack = at('run: npx electron-builder --mac --publish never\n')
-    const release = at('node scripts/release-mac-assets.mjs --repo "$REPO" --tag "v$VERSION" "${DMG[0]}" "${ZIP[0]}" "ffmpeg-mac-source/$BASE.tar" "ffmpeg-mac-source/$BASE.SHA256SUMS"')
-    assert.ok(assemble < pack && pack < release, 'make the source, package, then release the Mac files')
-    assert.match(mac, /\[ \$\{#DMG\[@\]\} -eq 1 \] && \[ \$\{#ZIP\[@\]\} -eq 1 \]/, 'exactly one dmg and one zip')
-    assert.match(mac, /REPO=\$\(node -p "const p=require\('\.\/package\.json'\)\.build\.publish; p\.owner \+ '\/' \+ p\.repo"\)/, 'to the repository electron-builder publishes to')
-    assert.match(mac, /BASE="TalkWeaver-\$VERSION-ffmpeg-\$FFMPEG-corresponding-source"/, 'the source under its fixed asset name')
-    assert.equal((mac.replace(/^\s*#.*$/gm, '').match(/electron-builder/g) ?? []).length, 1, 'the macOS job runs electron-builder once, to package')
-    const uploadCommands = workflow.replace(/^\s*#.*$/gm, '').replace(/^          gh release upload "v\$VERSION" TalkWeaver-demo-vault\.zip --repo techczech\/talkweaver-app$/m, '')
-    // Only the exact demo-vault upload is allowed outside the verified Mac asset uploader.
-    assert.doesNotMatch(uploadCommands, /gh release upload|--clobber|electron-builder publish|electron-builder --mac --publish (always|onTag)/, 'nothing else uploads Mac files')
-    assert.match(windows, /npx electron-builder --win --publish always/, 'Windows is published as before')
-    assert.doesNotMatch(windows, /ffmpeg-source|release-mac-assets/, 'the Windows job does not handle the Mac files')
+    const pkg = JSON.parse(read('package.json'))
+    if (pkg.build.publish.repo === 'talk-weaver') {
+      assert.match(workflow, /^permissions:\n  contents: read$/m, 'the private tag cannot write a release')
+      assert.match(mac, /npx electron-builder --mac --dir --publish never -c\.mac\.identity=null -c\.mac\.notarize=false/)
+      assert.match(mac, /node scripts\/verify-electron-security\.cjs --allow-unsigned release\/mac-arm64\/TalkWeaver\.app/)
+      assert.match(mac, /node scripts\/verify-mac-package\.mjs release\/mac-arm64\/TalkWeaver\.app/)
+      assert.match(windows, /npx electron-builder --win --dir --publish never/)
+      assert.match(windows, /node scripts\/verify-electron-security\.cjs release\/win-unpacked\/TalkWeaver\.exe/)
+      assert.match(windows, /npx electron-builder --win --publish never --prepackaged release\/win-unpacked/)
+      const commands = workflow.replace(/^\s*#.*$/gm, '')
+      assert.doesNotMatch(commands, /gh release|release-mac-assets\.mjs|electron-builder publish|--publish (always|onTag)/)
+    } else {
+      const at = (text) => { const index = mac.indexOf(text); assert.ok(index > 0, `the macOS job has: ${text}`); return index }
+      const assemble = at('run: node scripts/build-ffmpeg-source-bundle.mjs')
+      const pack = at('npx electron-builder --mac --publish never\n')
+      const release = at('node scripts/release-mac-assets.mjs --repo "$REPO" --tag "v$VERSION" "${DMG[0]}" "${ZIP[0]}" "ffmpeg-mac-source/$BASE.tar" "ffmpeg-mac-source/$BASE.SHA256SUMS"')
+      assert.ok(assemble < pack && pack < release, 'make the source, package, then release the Mac files')
+      assert.match(mac, /\[ \$\{#DMG\[@\]\} -eq 1 \] && \[ \$\{#ZIP\[@\]\} -eq 1 \]/, 'exactly one dmg and one zip')
+      assert.match(mac, /REPO=\$\(node -p "const p=require\('\.\/package\.json'\)\.build\.publish; p\.owner \+ '\/' \+ p\.repo"\)/, 'to the repository electron-builder publishes to')
+      assert.match(mac, /BASE="TalkWeaver-\$VERSION-ffmpeg-\$FFMPEG-corresponding-source"/, 'the source under its fixed asset name')
+      const packageCommands = mac.replace(/^\s*#.*$/gm, '').match(/npx electron-builder --mac[^\n]*/g)
+      assert.deepEqual(packageCommands?.sort(), [
+        'npx electron-builder --mac --publish never',
+        'npx electron-builder --mac --publish never -c.mac.notarize=false',
+      ], 'neither Mac packaging path uploads release files')
+      const uploadCommands = workflow.replace(/^\s*#.*$/gm, '').replace(/^          gh release upload "v\$VERSION" TalkWeaver-demo-vault\.zip --repo techczech\/talkweaver-app$/m, '')
+        .replace(/^          gh release upload "v\$VERSION" NOT-NOTARISED\.txt --repo "\$REPO" --clobber$/m, '')
+      // Only the demo vault and skipped-notarisation marker may be uploaded outside the Mac asset uploader.
+      assert.doesNotMatch(uploadCommands, /gh release upload|--clobber|electron-builder publish|electron-builder --mac --publish (always|onTag)/, 'nothing else uploads Mac files')
+      assert.match(windows, /npx electron-builder --win --publish always/, 'Windows is published as before')
+      assert.doesNotMatch(windows, /ffmpeg-source|release-mac-assets/, 'the Windows job does not handle the Mac files')
+    }
     const packaged = read('.github', 'workflows', 'packaged.yml')
     const unsigned = packaged.indexOf('npx electron-builder --mac --dir --publish never')
     const gate = packaged.indexOf('node scripts/verify-mac-package.mjs release/mac-arm64/TalkWeaver.app')
@@ -371,7 +389,7 @@ try {
       assert.match(flat, /The public repo's own `release\.yml` must call this script for the Mac files and nothing else in it may publish Mac files/, 'and what the public workflow must do')
     }
     assert.match(read('.gitignore'), /^\/ffmpeg-mac-source\/$/m, 'downloads stay out of git')
-    assert.equal(JSON.parse(read('package.json')).scripts['build:ffmpeg-source'], 'node scripts/build-ffmpeg-source-bundle.mjs')
+    assert.equal(pkg.scripts['build:ffmpeg-source'], 'node scripts/build-ffmpeg-source-bundle.mjs')
   })
 
   // ── 6. scripts/release-mac-assets.mjs, with a fake gh ───────────────────────────────────────

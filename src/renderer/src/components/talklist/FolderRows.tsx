@@ -7,6 +7,7 @@ interface FolderShared {
   name: string
   path: string
   expanded: boolean
+  current: boolean
   focused: boolean
   talkCount: number
   isDropTarget: boolean
@@ -23,7 +24,7 @@ interface FolderShared {
  *  PowerPoint imports, drawn dimmed with an archive icon (ADR-0029 §3; frames L1, L2) — the
  *  caller passes its label as `name`. */
 export function FolderHeader({
-  name, path, expanded, focused, talkCount, isDropTarget, archive = false,
+  name, path, expanded, current, focused, talkCount, isDropTarget, archive = false,
   rowRef, onToggle, onContextMenu, onDragOver, onDragLeave, onDrop
 }: Omit<FolderShared, 'onDrill'> & { archive?: boolean }) {
   const cls = ['tl-fhead']
@@ -37,6 +38,7 @@ export function FolderHeader({
       className={cls.join(' ')}
       role="treeitem"
       aria-expanded={expanded}
+      aria-current={current ? 'location' : undefined}
       data-talk-group-header
       data-folder-path={path}
       onClick={onToggle}
@@ -55,7 +57,7 @@ export function FolderHeader({
 
 /** Nested folder row: indented like a talk row, with a hover drill-in affordance (→ on keyboard). */
 export function FolderRow({
-  name, path, depth, expanded, focused, talkCount, isDropTarget,
+  name, path, depth, expanded, current, focused, talkCount, isDropTarget,
   rowRef, onToggle, onDrill, onContextMenu, onDragOver, onDragLeave, onDrop
 }: FolderShared & { depth: number }) {
   const cls = ['tl-row', 'tl-row--folder']
@@ -68,6 +70,7 @@ export function FolderRow({
       className={cls.join(' ')}
       role="treeitem"
       aria-expanded={expanded}
+      aria-current={current ? 'location' : undefined}
       style={{ paddingLeft: 6 + depth * 14 }}
       data-talk-group-header
       data-folder-path={path}

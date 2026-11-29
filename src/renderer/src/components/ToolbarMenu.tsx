@@ -197,7 +197,7 @@ export default function ToolbarMenu({
   return (
     <div className={defaultAction ? 'toolbar-split' : undefined} style={{ position: 'relative', display: defaultAction ? 'inline-flex' : 'inline-block' }}>
       {defaultAction && (
-        <button type="button" className="toolbar-btn toolbar-btn--primary" onClick={defaultAction} title={title ?? label}>
+        <button type="button" className="toolbar-btn toolbar-btn--primary" onClick={defaultAction} aria-label={label} title={title ?? label}>
           <span className="toolbar-btn-content"><Icon name={icon} size={15} /><span>{label}</span></span>
         </button>
       )}

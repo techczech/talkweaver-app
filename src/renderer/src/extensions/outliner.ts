@@ -36,7 +36,7 @@ import { notify } from '../lib/notify'
 import { minimalChange } from '../lib/minimalChange'
 import { hasOpenObjectBlock, objectBlocksIn } from './objectBlocks/field'
 import { typedByKey } from './keyTypedMark'
-import { currentFocusRange } from './focusScope'
+import { currentFocusRange, slideTextTitleAt } from './focusScope'
 import { plainFactsOf } from './plainView/outlineLines'
 import { insertAtHeadingEnd } from './headingEndInsert'
 import { relocateBlock, relocateBlockInto, relocateBlockToEnd } from './slideOutline'
@@ -567,6 +567,7 @@ export function reLevel(
   byKey = false
 ): boolean {
   if (cursorInFrontmatter(view)) return true // protected metadata — consume, no-op
+  if (slideTextTitleAt(view.state)) return true
   const blocked = delta < 0 ? headingPromotionReason(view.state) : undefined
   if (blocked) {
     notify(blocked, 'info', 'promote-heading')
@@ -715,7 +716,7 @@ function landAfterTriggerBlock(
     return openBodyLine(view, at, atDocEnd, marker)
   }
   const at = view.state.doc.line(target.targetLine + 1).from
-  if (objectStartsAt(view, at)) return openLineAboveObject(view, at, marker)
+  if (!slideTextTitleAt(view.state) && objectStartsAt(view, at)) return openLineAboveObject(view, at, marker)
   return moveToBodyLine(view, at, marker)
 }
 
@@ -723,7 +724,7 @@ function openBodyLine(view: EditorView, at: number, atDocEnd: boolean, marker = 
   const focus = currentFocusRange(view.state)
   // The start of the next heading is outside the focused slide. Insert at
   // the previous line's end so the new body line belongs to this slide.
-  const beforeNextHeading = !!marker && !!focus && at === focus.to + 1
+  const beforeNextHeading = !!focus && at === focus.to + 1
   const from = beforeNextHeading ? at - 1 : at
   const after = atDocEnd || beforeNextHeading
   view.dispatch({
@@ -737,8 +738,10 @@ function openBodyLine(view: EditorView, at: number, atDocEnd: boolean, marker = 
 function moveToBodyLine(view: EditorView, at: number, marker = ''): boolean {
   const focus = currentFocusRange(view.state)
   const line = view.state.doc.lineAt(at)
+  if (focus && at === focus.to + 1 && (marker || slideTextTitleAt(view.state))) {
+    return openBodyLine(view, at, false, marker)
+  }
   if (marker && !line.text.trim()) {
-    if (focus && at === focus.to + 1) return openBodyLine(view, at, false, marker)
     view.dispatch({
       changes: { from: at, to: line.to, insert: marker },
       selection: EditorSelection.cursor(at + marker.length),
@@ -777,7 +780,7 @@ function landAfterUnstampedHeading(
   if (next >= lines.length) return openBodyLine(view, view.state.doc.length, true, marker)
   const at = view.state.doc.line(next + 1).from
   if (headingLevel(lines[next]) > 0) return openBodyLine(view, at, false, marker)
-  if (objectStartsAt(view, at)) return openLineAboveObject(view, at, marker)
+  if (!slideTextTitleAt(view.state) && objectStartsAt(view, at)) return openLineAboveObject(view, at, marker)
   return moveToBodyLine(view, at, marker)
 }
 
@@ -862,7 +865,24 @@ export const headingEnterOwners = Facet.define<(view: EditorView) => boolean>()
 export const goToSectionChild = Facet.define<(line: number) => void>()
 export const markdownHeadingEnter = Facet.define<boolean, boolean>({ combine: values => values.some(Boolean) })
 
+/** Slide text edits one existing title. Both Return keys go to its body. */
+export function enterFromSlideTextTitle(view: EditorView): boolean {
+  const title = slideTextTitleAt(view.state)
+  if (!title || view.state.readOnly || view.composing || view.compositionStarted) return false
+  const { doc } = view.state
+  const lines = doc.toString().split('\n')
+  const heading = title.number - 1
+  const focus = currentFocusRange(view.state)
+  const firstBody = logicalTriggerBlockAfterHeading(lines, heading)?.end ?? title.number
+  const lastLine = focus ? doc.lineAt(focus.to).number : title.number
+  const startList = view.state.facet(startBodyWithBullet) && headingLevel(title.text) >= 3
+    && lines.slice(firstBody, lastLine).every(line => !line.trim())
+  const marker = startList ? '- ' : ''
+  return landAfterTriggerBlock(view, lines, heading, marker) || landAfterUnstampedHeading(view, lines, heading, marker)
+}
+
 export function enterFromHeading(view: EditorView, headings: { test(line: string): boolean } = PROTECTED_HEADING_RE): boolean {
+  if (slideTextTitleAt(view.state)) return enterFromSlideTextTitle(view)
   const sel = view.state.selection.main
   if (hasOpenObjectBlock(view.state)) return false
   const lines = view.state.doc.toString().split('\n')

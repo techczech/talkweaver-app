@@ -40,6 +40,7 @@ interface Props {
   /** Reverse-portal target: WorkspaceLayout appends the live editor host into this node. */
   editorSlotRef: (node: HTMLDivElement | null) => void
   /** A notice shown between the top chrome and the body (the outline external-change bar). */
+  sidebarToggle?: React.ReactNode
   banner?: React.ReactNode
   onPrev: () => void
   onNext: () => void
@@ -60,7 +61,7 @@ const STATUS_DEBOUNCE_MS = 600
 
 export default function SlideFocus({
   talk, vaultRoot, slideIndex, slideCount, section, slideTitle, compiledSlideId, headingLine, outlineContent,
-  editorSlotRef, banner, onPrev, onNext, onExit, onAdoptCurrent, onDetach, onShowOutlineLine, suspendKeys
+  editorSlotRef, sidebarToggle, banner, onPrev, onNext, onExit, onAdoptCurrent, onDetach, onShowOutlineLine, suspendKeys
 }: Props) {
   // The focused block markdown + its id, derived live from the outline (recomputes each keystroke).
   const blockMarkdown = useMemo(() => extractSlideBlock(outlineContent, headingLine), [outlineContent, headingLine])
@@ -175,6 +176,7 @@ export default function SlideFocus({
     <div className="lt lt-focus">
       {/* ---------- top chrome: crumb + prev/next ---------- */}
       <div className="lt-focus-top">
+        {sidebarToggle}
         <ModeBack talkTitle={talk.title} onBack={onExit} />
         <div className="lt-crumb">
           <span className="lt-c-sec">{section || 'slide'}</span>

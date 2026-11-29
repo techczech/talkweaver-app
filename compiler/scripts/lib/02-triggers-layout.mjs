@@ -846,16 +846,40 @@ export const PARAGRAPH_STOP_RE = new RegExp(/^([>|!#]|[-*]\s|\d+[.)]\s|\[(Embed|
 //
 // Returns { text, cite } on success (text has the outer quotes stripped; cite may be ""),
 // or null when the paragraph is not a wholly-quoted statement.
-export function quoteFromQuotedParagraph(rawText) {
+const DOUBLE_QUOTE_CLOSE = { '"': '"', '“': '”', '„': '“', '«': '»' };
+
+/** Pairs anywhere in prose, for an explicit choice of Quote. */
+export function hasDoubleQuotedText(text) {
+  const pairs = /"([^"\n]+)"|“([^“”\n]+)”|„([^„“\n]+)“|«([^«»\n]+)»/g;
+  for (const pair of text.matchAll(pairs)) {
+    if ((pair[1] ?? pair[2] ?? pair[3] ?? pair[4]).trim()) return true;
+  }
+  return false;
+}
+
+export function quoteFromQuotedParagraph(rawText, extendedMarks = false) {
   const text = String(rawText ?? "").trim();
   if (!text) return null;
   const open = text[0];
-  if (open !== '"' && open !== "“") return null;
-  // The closing mark is the LAST double-quote character of either flavour in the string.
-  const closeIdx = Math.max(text.lastIndexOf('"'), text.lastIndexOf("”"));
+  const close = DOUBLE_QUOTE_CLOSE[open];
+  if (!close || (!extendedMarks && open !== '"' && open !== '“')) return null;
+  // Preserve existing paragraphs that mix English straight and curly marks.
+  const closeIdx = open === '"' || open === "“"
+    ? Math.max(text.lastIndexOf('"'), text.lastIndexOf("”"))
+    : text.lastIndexOf(close);
   if (closeIdx <= 0) return null; // no close, or close === open position
   const inner = text.slice(1, closeIdx).trim();
   if (!inner) return null;
+  if (extendedMarks) {
+    // Two separate quoted words are not one quotation wrapped around the paragraph.
+    if (open === close && inner.includes(close)) return null;
+    let depth = 0;
+    for (const mark of inner) {
+      if (mark === open) depth += 1;
+      else if (mark === close && --depth < 0) return null;
+    }
+    if (depth !== 0) return null;
+  }
   // The quoted span must contain real content with no further UNescaped paragraph break;
   // a stray opening-only quote that never closes is excluded by closeIdx > 0 above.
   let tail = text.slice(closeIdx + 1).trim();

@@ -11,7 +11,7 @@ import type { TalkAction, FolderAction } from './menus'
 // Vault operations for the Talks browser. Every op toasts on failure — a silent no-op
 // re-render reads as "the click didn't register" (ADR-0023 never fail silently).
 
-export type Prompt = { label: string; kind?: string; mode?: 'new' | 'rename'; initial: string; cta: string; onSubmit: (value: string) => void | Promise<void> }
+export type Prompt = { label: string; kind?: string; mode?: 'new' | 'rename'; initial: string; cta: string; splitTitle?: boolean; onSubmit: (value: string, subtitle?: string) => void | Promise<void> }
 export type Confirm = { label: string; title?: string; itemName?: string; consequence?: string; recovery?: string; cta: string; danger?: boolean; onConfirm: () => void | Promise<void> }
 
 interface Deps {
@@ -76,14 +76,14 @@ export function useTalkActions(deps: Deps) {
   }
 
   function startRename(talk: TalkInfo): void {
-    setPrompt({ label: 'Rename talk', kind: 'talk', mode: 'rename', initial: talk.title, cta: 'Rename', onSubmit: (v) => doRename(talk, v) })
+    setPrompt({ label: 'Rename talk', kind: 'talk', mode: 'rename', initial: talk.title, cta: 'Rename', splitTitle: true, onSubmit: (title, subtitle) => doRename(talk, title, subtitle) })
   }
-  async function doRename(talk: TalkInfo, newTitle: string): Promise<void> {
+  async function doRename(talk: TalkInfo, newTitle: string, subtitle?: string): Promise<void> {
     const wasActive = activeTalk?.outlinePath === talk.outlinePath
     // Flush the editor's pending autosave BEFORE the folder moves — a late write to the old
     // path would recreate it and the two copies would drift (2026-07-05 hazard class).
     if (wasActive && !(await settleActive())) return
-    const renamed = await window.tw.vault.renameTalk(talk.outlinePath, newTitle)
+    const renamed = await window.tw.vault.renameTalk(talk.outlinePath, newTitle, subtitle)
     const res = renamed && !('error' in renamed) ? inVaultOf(talk, renamed) : renamed
     if (res && 'error' in res) {
       if (res.error === 'open-elsewhere') notify(`“${talk.title}” is open in another window — close it there first.`, 'error')
@@ -101,11 +101,11 @@ export function useTalkActions(deps: Deps) {
 
   }
   function startDuplicate(talk: TalkInfo): void {
-    setPrompt({ label: 'Duplicate talk', initial: `${talk.title} (copy)`, cta: 'Duplicate', onSubmit: (v) => doClone(talk, v) })
+    setPrompt({ label: 'Duplicate talk', initial: `${talk.title} (copy)`, cta: 'Duplicate', splitTitle: true, onSubmit: (title, subtitle) => doClone(talk, title, subtitle) })
   }
-  async function doClone(talk: TalkInfo, newTitle: string): Promise<void> {
+  async function doClone(talk: TalkInfo, newTitle: string, subtitle?: string): Promise<void> {
     if (activeTalk?.outlinePath === talk.outlinePath && !(await settleActive())) return
-    const cloned = await window.tw.vault.cloneTalk(talk.outlinePath, newTitle)
+    const cloned = await window.tw.vault.cloneTalk(talk.outlinePath, newTitle, subtitle)
     if (cloned) { await onRefresh(); const copy = inVaultOf(talk, cloned); onOperationResult?.({ talk: copy }); commandRan('browser.duplicate', { outlinePath: talk.outlinePath }); await onSelectTalk(copy) }
     else notify(`Couldn’t duplicate “${talk.title}”.`, 'error')
   }

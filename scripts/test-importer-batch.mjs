@@ -62,6 +62,7 @@ assert.deepEqual(requests.map((request) => request.options.slug), ['a', 'b'])
 const singleRequest = importRequestsForBatch({
   sources: [a],
   singleTitle: 'Custom title',
+  singleSubtitle: 'With a subtitle',
   singleSlug: 'custom-title',
   defaultDestination: '',
   destinationOverrides: {},
@@ -70,8 +71,17 @@ const singleRequest = importRequestsForBatch({
 })[0]
 
 assert.equal(singleRequest.options.title, 'Custom title')
+assert.equal(singleRequest.options.subtitle, 'With a subtitle')
 assert.equal(singleRequest.options.slug, 'custom-title')
 assert.equal(singleRequest.options.topicFolder, '')
 assert.equal(singleRequest.options.slideRange, '1-2')
 
+const named = source('/decks/named.pptx', 'Frontier models: research teams.pptx')
+const titleRequests = importRequestsForBatch({
+  sources: [named, b], singleTitle: '', singleSlug: '', defaultDestination: '', destinationOverrides: {},
+  splitTitles: { [named.path]: { title: 'Frontier models', subtitle: 'research teams' } }, slideRange: '', settings
+})
+assert.deepEqual(titleRequests.map(({ options }) => [options.title, options.subtitle, options.slug]), [
+  ['Frontier models', 'research teams', 'frontier-models'], ['b', undefined, 'b']
+])
 console.log('importer batch: append, destinations and requests passed')

@@ -1,8 +1,13 @@
 import {
+  parseChartItems,
   parseChartListSource,
   renderChartBlock,
+  withOceanBarWidths,
   type ChartShape,
 } from '../../../../compiler/scripts/lib/06-chart-renderer.mjs'
+import { parseChartFenceBodyList } from '../../../../compiler/scripts/lib/03-object-token.mjs'
+import type { SlideObjectPaint } from '../../../../compiler/scripts/lib/slide-paint.mjs'
+import { previewList, previewSourceLines } from './preview-list.ts'
 import type { MountedEditor } from './shell.ts'
 import {
   indentNode,
@@ -21,22 +26,21 @@ function lineDepth(line: string): number {
   return Math.floor((/^\s*/.exec(line)?.[0].replace(/\t/g, '  ').length ?? 0) / 2)
 }
 
-function readableChart(source: string): boolean {
-  const parsed = parseChartListSource(source)
-  return (
-    parsed.invalidLines.length === 0
-    && parsed.unparsed.length === 0
-    && parsed.points.length > 0
-  )
+function parseChartDraft(source: string, fenced: boolean) {
+  const list = fenced ? parseChartFenceBodyList(previewSourceLines(source)) : previewList(source)
+  return list ? parseChartItems(list.items, list.children) : null
 }
 
 export function mountChartEditor(
   source: string,
-  shape: ChartShape
+  shape: ChartShape,
+  paint?: SlideObjectPaint,
+  fenced = false
 ): MountedEditor | null {
   // O-C: do not construct a visual editor for source it cannot parse. The registry will mount the
   // exact markup fallback instead, so an unfamiliar list can never be normalised by this editor.
-  if (!readableChart(source)) return null
+  const initial = parseChartDraft(source, fenced)
+  if (!initial?.points.length || initial.unparsed.length) return null
 
   let value = source
   let active = 0
@@ -45,36 +49,47 @@ export function mountChartEditor(
   const tree = document.createElement('div')
   tree.className = 'oe-outline-tree'
   const preview = document.createElement('div')
-  preview.className = 'oe-chart-preview tw-obj-chart'
+  preview.className = 'oe-chart-preview'
+  const canvas = document.createElement('div')
+  canvas.className = 'oe-chart-canvas'
+  const slide = document.createElement('div')
+  slide.className = 'slide'
+  const ocean = paint?.look !== 'classic'
+  if (ocean) {
+    slide.dataset.look = 'ocean'
+    if (paint?.palette) slide.dataset.palette = paint.palette
+    slide.dataset.companion = paint?.companion ?? 'accent'
+    slide.dataset.lead = paint?.lead ?? 'blue'
+  }
+  if (paint?.noValues) slide.setAttribute('data-novalues', '')
+  if (paint?.style) slide.setAttribute('style', paint.style)
+  const content = document.createElement('div')
+  content.className = 'slide-content'
+  canvas.append(slide)
+  slide.append(content)
+  preview.append(canvas)
   root.append(tree, preview)
 
-  const renderPreview = (): void => {
-    const parsed = parseChartListSource(value)
-    if (
-      parsed.invalidLines.length > 0
-      || parsed.unparsed.length > 0
-      || parsed.points.length === 0
-    ) {
+  const renderPreview = (parsed = parseChartDraft(value, fenced)): void => {
+    if (!parsed?.points.length || parsed.unparsed.length) {
       const error = document.createElement('div')
       error.className = 'tw-obj-error'
-      const details = [
-        ...parsed.invalidLines.map((line) => `Not a list item: ${line}`),
-        ...parsed.unparsed.map((line) => `No chart value: ${line}`),
-      ]
+      const details = parsed
+        ? parsed.unparsed.map((line) => `No chart value: ${line}`)
+        : parseChartListSource(value).invalidLines.map((line) => `Not a list item: ${line}`)
       error.textContent = details.join(' · ') || 'Add a list item with a numeric chart value.'
-      preview.innerHTML = ''
-      preview.replaceChildren(error)
+      content.replaceChildren(error)
       return
     }
-    preview.replaceChildren()
-    preview.innerHTML = renderChartBlock({ type: 'chart', shape, points: parsed.points })
+    const html = renderChartBlock({ type: 'chart', shape, points: parsed.points })
+    content.innerHTML = ocean ? withOceanBarWidths(html) : html
   }
 
   const focus = (): void => {
     tree.querySelector<HTMLInputElement>(`input[data-node="${active}"]`)?.focus()
   }
 
-  const render = (): void => {
+  const render = (parsed?: ReturnType<typeof parseChartDraft>): void => {
     tree.replaceChildren()
     sourceLines(value).forEach((line, index) => {
       const row = document.createElement('div')
@@ -136,10 +151,10 @@ export function mountChartEditor(
       row.append(dot, input)
       tree.append(row)
     })
-    renderPreview()
+    renderPreview(parsed)
   }
 
-  render()
+  render(initial)
   return {
     element: root,
     serialise: () => value,

@@ -8,7 +8,8 @@ interface GridMoveRow { source_line?: number | null; section?: string; subsectio
  * to compilation. The shared heading reader excludes fences, comments and frontmatter. */
 export function projectGridMove<T extends GridMoveRow>(rows: readonly T[], before: string, after: string): T[] | null {
   if (before === after) return [...rows]
-  if (rows.some(row => row.subsection)) return null // nested navigation needs compiler context
+  const nested = rows.some(row => row.subsection)
+  if (nested && !rows.some(row => row.role === 'subsection-title')) return null
   const split = (text: string) => {
     const lines = text.split('\n'), headings = slideRows(text)
     return {
@@ -27,6 +28,21 @@ export function projectGridMove<T extends GridMoveRow>(rows: readonly T[], befor
   // Losing/gaining the last child can change compiler role and artwork, not just order.
   if (next.blocks.some((block, i) => hadChildren.get(block.text) !== ((next.blocks[i + 1]?.level ?? 0) > block.level))) return null
   if (destinations.size !== next.blocks.length || new Set(old.blocks.map(block => block.text)).size !== old.blocks.length) return null // unstamped identical blocks: no safe identity
+  if (nested) {
+    // Reordering siblings leaves their compiled subsection intact. Moving them
+    // between parents can change inheritance and must be resolved by the compiler.
+    const parents = (blocks: typeof old.blocks): Map<string, string | undefined> => {
+      const stack: typeof blocks = []
+      return new Map(blocks.map(block => {
+        while (stack.length && stack[stack.length - 1].level >= block.level) stack.pop()
+        const parent = stack.at(-1)?.text
+        stack.push(block)
+        return [block.text, parent]
+      }))
+    }
+    const beforeParents = parents(old.blocks)
+    if ([...parents(next.blocks)].some(([block, parent]) => beforeParents.get(block) !== parent)) return null
+  }
   const byOldLine = new Map<number, number>()
   for (const block of old.blocks) {
     const line = destinations.get(block.text)

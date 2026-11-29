@@ -1,7 +1,9 @@
+import { slideAccentsBySection, slideObjectPaint } from "./slide-paint.mjs";
 import { createHash } from "node:crypto";
 import { parseTagsValue } from "./12-outline-edit.mjs";
 import { UNDERLINE_SOURCE, keyCapsToText } from "./00-inline-protection.mjs";
 import { imagePlacementsForSlide } from "./image-placement.mjs";
+import { automaticListStyle } from "./05-icons.mjs";
 
 // ----------------------------------------------------------------------------
 // PER-SLIDE PROJECTIONS (P1 integration bridge — the safe, non-destructive half).
@@ -251,6 +253,8 @@ export function buildPerSlideProjections(model, deckSlug) {
     if (!cardsBySlide.has(parent)) cardsBySlide.set(parent, []);
     cardsBySlide.get(parent).push(beat.slideId);
   }
+  const palette = model.palette || "";
+  const accents = slideAccentsBySection(slides, palette);
   return slides.map((slide, index) => {
     const blocks = Array.isArray(slide.blocks) ? slide.blocks : [];
     // Slides modelled with rich blocks use blockText; html-only slides (source-project
@@ -280,6 +284,8 @@ export function buildPerSlideProjections(model, deckSlug) {
     const idStamped = Boolean(stampedIds?.has(slide.id) || slide.idStamped);
     const slideId = slide.id || `${deckSlug}-slide-${index + 1}`;
     const triggers = slide.attrs && typeof slide.attrs === "object" ? { ...slide.attrs } : {};
+    const automaticStyle = blocks.map(block => automaticListStyle(slide, block)).find(Boolean);
+    const hasPinnedIcons = blocks.some(block => block?.type === "feature-list" && block.iconOverrides?.some(Boolean));
     const wordCount = normalizeProjectionText(slideText).split(/\s+/).filter(Boolean).length;
     return {
       slide_id: slideId,
@@ -293,6 +299,9 @@ export function buildPerSlideProjections(model, deckSlug) {
       subsection: slide.subsection || "",
       role: slide.role || "content",
       layout: slide.layout || "",
+      ...(automaticStyle ? { automatic_list_style: automaticStyle,
+        automatic_list_variant: model.automaticListVariants?.[index] } : {}),
+      ...(hasPinnedIcons ? { has_pinned_point_icons: true } : {}),
       nav_title: slide.navTitle || slide.title || "",
       title: slide.title || "",
       text_excerpt: shortExcerpt(slideText, 240),
@@ -326,6 +335,8 @@ export function buildPerSlideProjections(model, deckSlug) {
       // Where each image of this slide lands (full screen, beside text, in a row, ...) in outline
       // order — the compiler's own decision, read by the editor's image preview label.
       image_placements: imagePlacementsForSlide(slide),
+      ...(blocks.some(block => block?.type === "chart" || block?.type === "mindmap")
+        ? { object_paint: slideObjectPaint(slide, palette, accents) } : {}),
       ...(cardsBySlide.has(slideId) ? { carousel_cards: cardsBySlide.get(slideId) } : {}),
       warnings: warningsBySlide.get(slideId) || []
     };

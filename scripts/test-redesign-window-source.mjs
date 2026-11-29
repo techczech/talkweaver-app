@@ -9,7 +9,9 @@ import { previewLayout } from '../src/shared/layout-verbs.ts'
 const fresh = newTalkSource('Rota: #3', 'test123')
 assert.equal(parseFrontmatterPairs(fresh).find(pair => pair.key === 'title').value, 'Rota: #3')
 assert.match(fresh, /defaults:\n  title: top\n/)
-assert.match(fresh, /\n### \{id=test123\}\n\{list\}\n/)
+assert.match(fresh, /\n### \{id=test123\}\n\n$/)
+assert.doesNotMatch(fresh, /\{list\}/)
+assert.equal(isEmptyAuthoringSlide('### {id=test123}\n'), true)
 assert.equal(isEmptyAuthoringSlide('### {id=test123}\n{list}\n'), true)
 assert.equal(isEmptyAuthoringSlide('### {id=test123}\n{list}\n- Visible'), false)
 assert.equal(normalizePositions(fresh), fresh, 'saving an untitled slide keeps its heading')
@@ -22,19 +24,21 @@ assert.equal(placePictures(talk, 3, true, pictures, 'test123'), talk.replace('##
 assert.equal(placePictures(talk, null, true, pictures, 'test123'), talk.replace('## Section', '### Picture {id=test123}\n\n![](assets/img-a.webp)\n![](assets/img-b.webp)\n\n## Section'))
 assert.equal(placePictures('### First\n\n```js\nopen\n', 1, false, pictures, 'test123'), null)
 const panes = '### Parent {id=parent}\n\n#### Child {id=child}\n\n- Kept\n\n### Next\n'
-assert.equal(placeBlankSlide(panes, 1, false, 'blank'), panes.replace('### Next', '### {id=blank}\n{list}\n\n### Next'))
+assert.equal(placeBlankSlide(panes, 1, false, 'blank'), panes.replace('### Next', '### {id=blank}\n\n### Next'))
 assert.match(placeBlankSlide('## At level two\n', 1, false, 'blank'), /\n## \{id=blank\}/)
 for (const eol of ['\n', '\r\n']) {
   const before = ['### First {id=first}', '- Kept on First', ''].join(eol)
   const after = ['', '- Now on the new slide', '', '### Next {id=next}', ''].join(eol)
   const typing = before + '### ' + after
   const completed = completeBlankSlide(typing, before.length, 'blank')
-  assert.equal(completed, before + '###  {id=blank}' + eol + '{list}' + after)
+  assert.equal(completed, before + '###  {id=blank}' + after)
   assert.deepEqual(readSlides(completed).slides.map(slide => slide.id), ['first', 'blank', 'next'])
 }
-assert.equal(completeBlankSlide('### ', 0, 'blank'), '###  {id=blank}\n{list}\n')
+assert.equal(completeBlankSlide('### ', 0, 'blank'), '###  {id=blank}\n')
 assert.equal(completeBlankSlide('### Existing title', 0, 'blank'), null)
 assert.equal(completeBlankSlide('- ### ', 2, 'blank'), null)
+const embedded = fresh + '[Embed: https://example.org/page]\n'
+assert.doesNotMatch(normalizePositions(embedded), /\{list\}/, 'ordinary save leaves an embed’s rendering implicit')
 let id = 0
 const separate = splitPictureRow(placed, pictures, false, () => 'test' + ++id)
 assert.match(separate, /:::notes\nprivate\n:::\n\n### Picture \{id=test1\}\n\n!\[\]\(assets\/img-a\.webp\)/)

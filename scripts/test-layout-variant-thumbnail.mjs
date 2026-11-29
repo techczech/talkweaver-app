@@ -124,7 +124,7 @@ assert.equal(counts.render, beforeConcurrent + 1)
 // 8. "Cannot take" is told apart from "render failed" and from a bad request.
 const cannot = await ask('grid-zoom')
 assert.equal(cannot.status, 'cannot-take')
-assert.equal(cannot.reason, 'Needs a ## section heading')
+assert.equal(cannot.reason, 'Needs a section heading')
 assert.equal((await renderer({ outlinePath, outline, slideId: 'missing', layout: 'cards' })).status, 'invalid')
 assert.equal((await ask('no-such-layout')).status, 'invalid')
 assert.equal((await ask('cards', [{ group: 'reactions', token: 'reactions=a\n## Injected' }])).status, 'invalid', 'a token that would write a new line is refused')
@@ -360,14 +360,13 @@ console.log('ok: variants render, differ by layout and option, cache, and say wh
   console.log('ok: the IPC handler gates, varies by layout and caches')
 }
 
-// 5. Where a variant compiles. The behaviour (uncached, on the preparation gate's background lane, the
-//    live deck's compile first) is tested on the real cache and gate in test-prepared-talk-cache.mjs
-//    ("preparation route"). index.ts is Electron-bound and cannot be imported here, so what is left is
-//    that main asks for that route and registers the handler tested above: two call sites, nothing more.
+// 5. The variant handler uses the selected-slide utility rather than putting
+//    alternatives in the full-deck preparation cache.
 {
   const main = readMainSource()
   const wiring = main.slice(main.indexOf('const renderVariantThumbnail = createVariantThumbnailRenderer('), main.indexOf("ipcMain.handle('layout:variant-thumbnail'"))
-  assert(wiring.includes("'variant')"), 'the variant renderer compiles on the variant route')
+  assert.match(wiring, /await prepareAuthoringSlide\(\{[\s\S]*?authoringSlide:\s*\{ slideId: target\.slideId/)
+  assert.doesNotMatch(wiring, /\bprepareTalk\(/, 'variant cards do not prepare a full deck in main')
   assert.match(main, /(?:return|await) routePreparation\(lane, key, group, load, supersedeKey\)/, 'prepareTalk goes through the tested route')
   assert(main.includes("ipcMain.handle('layout:variant-thumbnail', createVariantThumbnailHandler(outlineRefused, renderVariantThumbnail))"),
     'main registers the handler tested above')

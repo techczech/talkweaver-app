@@ -1,10 +1,11 @@
+import type { SlideObjectPaint } from '../../../../compiler/scripts/lib/slide-paint.mjs'
 import { slideFiles } from '../../../shared/slide-handling/query'
 declare const __TW_SECURITY_TEST__: boolean
 import { scratchDropExtension } from '../extensions/scratchDrop'
 import type { SlidePlace } from '../../../shared/slide-handling/place'
 import { runActionBarEditing } from './actionBar/editing-command'
 import { boardStarterInsertion, mintBoardSlideId } from '../../../../compiler/scripts/lib/board-slide.mjs'
-import { useEffect, useRef, useCallback } from 'react'
+import { useEffect, useRef, useCallback, useState } from 'react'
 import { imageWidgetExtension, imagePlacementsChanged, editorImageUrl } from '../extensions/imageWidget'
 import { cardMediaFacet } from '../extensions/objectBlocks/cardWidgets'
 import { insertSpeakerNotes, objectDeletionNotices, objectStatusRequests } from '../extensions/objectBlocks/commands'
@@ -54,8 +55,8 @@ import {
   type ConsumeInsertFence
 } from '../extensions/objectBlocks/field'
 import { Decoration, EditorView, type DecorationSet, keymap, highlightActiveLine, showPanel, showTooltip } from '@codemirror/view'
-import { ChangeSet, EditorState, EditorSelection, Prec, Compartment, Annotation, StateEffect, StateField, Transaction } from '@codemirror/state'
-import { history, isolateHistory } from '@codemirror/commands'
+import { ChangeSet, EditorState, EditorSelection, Prec, Compartment, Annotation, StateEffect, StateField, Transaction, type Extension } from '@codemirror/state'
+import { history, historyField, isolateHistory, redoDepth, undoDepth } from '@codemirror/commands'
 import { editorBaseKeymap } from '../extensions/editorBaseKeymap'
 import { search, highlightSelectionMatches, openSearchPanel, gotoLine } from '@codemirror/search'
 import { commandRan } from '../commands/command-ran'
@@ -74,7 +75,7 @@ import {
 import type { TalkInfo } from '../../../preload/index'
 import { notify } from '../lib/notify'
 import { queueOutlineWrite } from '../lib/saveQueue'
-import { lookForRecovery, noteOutlineSaveReply, outlineDiskChanges } from '../lib/outlineDiskChange'
+import { lookForRecovery, noteOutlineSaveReply, outlineDiskChanges, type DiskBufferOptions } from '../lib/outlineDiskChange'
 import { replaceDocTransaction } from '../lib/replaceDocTransaction'
 import { isSlideMergeReviewOpen, slideMergeHistory, slideMergeSaveReply, slideMergeTransaction } from '../lib/slideMergeTransaction'
 import type { EditorDocumentReply, EditorDocumentRequestBody } from '../../../shared/editor-document'
@@ -136,6 +137,7 @@ import {
   focusScopeExtension,
   inSlideTextPanel,
   slideTextInput,
+  slideTextTitleAt,
   setFocusRange,
   FOCUS_SCOPE_EVENT,
   type FocusRange
@@ -191,10 +193,11 @@ interface Props {
   talk: TalkInfo
   content: string
   onContentChange: (content: string, adoptedFrom?: string) => void
-  onSaved?: () => void
+  onSaved?: (outlinePath: string, savedText: string) => void
   /** Save-health signal: true on a real user edit (autosave pending), false once it reaches disk.
    *  A refused/failed save never reports false — the status bar keeps showing unsaved. */
   onDirty?: (dirty: boolean) => void
+  onSaveStalled?: (stalled: boolean) => void
   vaultRoot?: string | null
   /** Jump target. takeFocus=true moves keyboard focus into the editor (sidebar/⌘E jumps);
    *  false only aims the viewport/caret (strip card clicks keep their own keyboard nav). */
@@ -275,8 +278,9 @@ interface Props {
     /** Await pending writes and stamped-text adoption; reject a refused save. */
     settleSave: (signal?: AbortSignal) => Promise<void>
     /** Write the current text even when it looks saved (a close's 'resave', ADR-0044 §6); false when not written. */
-    forceSave: (signal?: AbortSignal) => Promise<boolean>
+    forceSave: (signal?: AbortSignal, expectedDiskHash?: string) => Promise<boolean>
     cancelDebouncedSave: (outlinePath: string) => void
+    noteSaveFailure: (outlinePath: string) => void
     commitSlideMerge: CommitSlideMerge
     // Scroll the editor to reveal the current cursor (selection head) WITHOUT changing the selection,
     // and focus it. Used when a view switch re-shows the editor so it lands on the slide you're on
@@ -352,6 +356,7 @@ interface Props {
   // The layout the compiler gave the compiled slide whose heading is on a line: the web form's link-edit rule (spec 3.1) needs it
   // for a quote-only slide with no `{quote}` token.
   compiledLayoutAt?: (headingLine: number) => string | undefined
+  objectPaintAt?: (headingLine: number) => SlideObjectPaint | undefined
   /** Plain view, Command-I: where the caret is, and the one write of a verified icon change. */
   registerPlainIconTools?: (tools: PlainIconTools) => void
   /** The pre-work and post-work strips' "Plan a Run": opens the plan sheet for this talk. */
@@ -372,15 +377,12 @@ function plainViewOptions(menus: MarginMenuHandlers): PlainViewOptions {
 
 export type { PlainIconTools }
 
-export type ReplaceEditorDoc = (text: string, opts?: {
+export type ReplaceEditorDoc = (text: string, opts?: DiskBufferOptions & {
   save?: boolean
   savedFrom?: string
   reviewedLayoutRepair?: true
   ownUndoStep?: boolean
   headingOrder?: readonly number[]
-  fromDisk?: boolean
-  diskBase?: string
-  diskHash?: string
 }) => string | null
 
 export type CommitSlideMerge = (request: Extract<EditorDocumentRequestBody, { kind: 'slide-merge' }>) => Promise<EditorDocumentReply>
@@ -479,6 +481,7 @@ export default function Editor({
   onContentChange,
   onSaved,
   onDirty,
+  onSaveStalled,
   vaultRoot,
   focusLine,
   focusRange,
@@ -520,6 +523,7 @@ export default function Editor({
   onCaptureEmbedAt,
   registerHeadingTools,
   compiledLayoutAt,
+  objectPaintAt,
   registerPlainIconTools,
   onPlanRun
 }: Props) {
@@ -530,6 +534,7 @@ export default function Editor({
   // Closing (ADR-0044 §6, rules B and D; lib/closeFreeze.ts): from the close request until the window closes, or the
   // close is called off, the person's edits are refused. Only Reload's text and the adoption of a save's ids pass.
   const closeFrozenRef = useRef(false)
+  const flushJournalRef = useRef<() => void>(() => {})
   const closeFreezeCompartment = useRef(new Compartment())
   const loadEpochRef = useRef(0)
   useEffect(() => {
@@ -545,6 +550,7 @@ export default function Editor({
     const onCloseFreeze = (event: Event) => {
       const { frozen, update } = (event as CustomEvent<CloseFreezeDetail>).detail
       closeFrozenRef.current = frozen
+      if (frozen) flushJournalRef.current()
       const view = viewRef.current
       if (!view) return
       view.dispatch({ effects: closeFreezeCompartment.current.reconfigure(frozen ? closeFreezeExtension(update) : []) })
@@ -582,9 +588,10 @@ export default function Editor({
     onLayoutMenu: (line, anchor) => marginMenusRef.current.onMarginLayoutMenu?.(line, anchor)
   }).current
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const retrySaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   // A debounce is only scheduled work, not evidence that a write succeeded. Keep the last
   // acknowledged text independently; replace this object on load/Reload to invalidate old replies.
-  const cleanDocumentRef = useRef<{ text: string | null; dirty: boolean; diskHash?: string; pending?: Promise<boolean> & { text: string; doc: EditorState['doc'] } }>({ text: null, dirty: false })
+  const cleanDocumentRef = useRef<{ text: string | null; dirty: boolean; diskHash?: string; pendingDiskDocument?: EditorState['doc']; dirtyAt?: number; acknowledgedAt?: number; failed?: boolean; failureReason?: string; reopenRequired?: boolean; pending?: Promise<boolean> & { text: string; doc: EditorState['doc'] } }>({ text: null, dirty: false })
   const acknowledgedIds = useRef(new WeakMap<object, string>())
   const adoptingDiskRef = useRef(false)
   // The replace seam's last save (`save: true`): the text it returned to be written, and the editor's
@@ -635,6 +642,61 @@ export default function Editor({
   const lastLineCommandsUnavailableRef = useRef(false)
   const onDirtyRef = useRef(onDirty)
   useEffect(() => { onDirtyRef.current = onDirty }, [onDirty])
+  const [saveWarningAt, setSaveWarningAt] = useState<number | null>(null)
+  const [retryingSave, setRetryingSave] = useState(false)
+  const [copying, setCopying] = useState(false)
+  const [copyMessage, setCopyMessage] = useState('')
+  useEffect(() => {
+    const check = () => {
+      const baseline = cleanDocumentRef.current
+      const now = Date.now()
+      if (baseline.dirty) baseline.dirtyAt ??= now
+      else delete baseline.dirtyAt
+      const stalled = baseline.dirtyAt !== undefined &&
+        now - Math.max(baseline.dirtyAt, baseline.acknowledgedAt ?? 0) >= 20_000
+      const warning = baseline.failed || stalled
+      setSaveWarningAt(warning ? Math.floor(now / 1000) * 1000 : null)
+      onSaveStalled?.(stalled)
+      if (!warning) setCopyMessage('')
+    }
+    const interval = setInterval(check, 250)
+    return () => { clearInterval(interval); onSaveStalled?.(false) }
+  }, [onSaveStalled])
+
+  const lastJournalRef = useRef<{
+    baseline: typeof cleanDocumentRef.current; doc: EditorState['doc'] | null; at: number
+  } | null>(null)
+  const sendJournal = useCallback((force = false) => {
+    const path = loadedPathRef.current
+    const view = viewRef.current
+    const baseline = cleanDocumentRef.current
+    const send = window.tw.talk.journal
+    if (!send || !view || !path || path !== currentTalkRef.current ||
+        loadFrozenRef.current || moveFrozenRef.current || mergeSavingRef.current || outlineDiskChanges.isDiscarded(path)) return
+    if (baseline.pendingDiskDocument === view.state.doc) return
+    if (!baseline.dirty && !undoDepth(view.state) && !redoDepth(view.state)) return
+    const doc = view.state.doc
+    const last = lastJournalRef.current
+    const now = Date.now()
+    if (last?.baseline === baseline && (last.doc === doc || (!force && now - last.at < 2_000))) return
+    const snapshot = { baseline, doc, at: now }
+    lastJournalRef.current = snapshot
+    const retry = (): void => {
+      if (lastJournalRef.current === snapshot) lastJournalRef.current = { ...snapshot, doc: null }
+    }
+    try {
+      const provisional = provisionalTriggerRef.current
+      const history = provisional ? undefined : view.state.toJSON({ history: historyField }).history
+      void send(path, provisional?.before ?? doc.toString(), { dirty: baseline.dirty, history })
+        .then(ok => { if (!ok) retry() }, retry)
+    } catch { retry() }
+  }, [])
+  flushJournalRef.current = () => sendJournal(true)
+  useEffect(() => {
+    const interval = setInterval(sendJournal, 250)
+    return () => clearInterval(interval)
+  }, [sendJournal])
+
   const placementRowsRef = useRef(placementRows)
   const placementMemo = useRef<{ doc: unknown; rows: unknown; text: string } | null>(null)
   const onImageWidgetClickRef = useRef(onImageWidgetClick)
@@ -649,6 +711,8 @@ export default function Editor({
   researchDropRef.current = onResearchDrop
   // Ref, not closure: the engagement triggers live in the mount-once view (domEventHandlers +
   // updateListener below), so a prop re-render must be visible there without re-creating the view.
+  const objectPaintAtRef = useRef(objectPaintAt)
+  useEffect(() => { objectPaintAtRef.current = objectPaintAt }, [objectPaintAt])
   const compiledLayoutAtRef = useRef(compiledLayoutAt)
   useEffect(() => { compiledLayoutAtRef.current = compiledLayoutAt }, [compiledLayoutAt])
 
@@ -679,13 +743,14 @@ export default function Editor({
   // Capture text and heading owners from the same state before entering the queue.
   // `revision`: the editor's revision of `source` (lib/editorRevision.ts), sent with the save: what a close confirms
   // against. `force`: write even when the same text is being written (a close's 'resave').
-  const writeQueued = useCallback((outlinePath: string, state: EditorState, revision: number = editorRevision.current(), force = false): Promise<boolean> => {
+  const writeQueued = useCallback(function write(outlinePath: string, state: EditorState, revision: number = editorRevision.current(), force = false, expectedDiskHash?: string): Promise<boolean> {
     // Every immediate write supersedes the debounce, including a settle continuation after IPC.
     if (saveTimerRef.current) { clearTimeout(saveTimerRef.current); saveTimerRef.current = null }
     const baseline = cleanDocumentRef.current
     const source = state.doc.toString()
     const text = textForSave(state, source)
     if (!force && baseline.pending?.text === text && baseline.pending.doc === state.doc) return baseline.pending
+    if (retrySaveTimerRef.current) { clearTimeout(retrySaveTimerRef.current); retrySaveTimerRef.current = null }
     const identity = captureOutlineIdentity(state, text, acknowledgedIds.current)
     // Track the entire write, including synchronous stamped-content adoption, on the same
     // acknowledged-document state that load/Reload invalidates. The queue alone ends before adoption.
@@ -696,17 +761,17 @@ export default function Editor({
       const res = await queueOutlineWrite(outlinePath, async () => {
         if (cleanDocumentRef.current !== baseline) return false
         const reply = await window.tw.talk.writeOutline(outlinePath, text, {
-          revision, expectedDiskHash: baseline.diskHash, identity: identity.options()
+          revision, expectedDiskHash: expectedDiskHash ?? baseline.diskHash, identity: identity.options()
         })
         if (reply && reply.ok && cleanDocumentRef.current === baseline) identity.acknowledge(reply.content ?? text)
         return reply
-      })
+      }).catch(() => false as const)
       if (cleanDocumentRef.current !== baseline) return !!res && res.ok === true
       // Save-indicator honesty (2026-07-05): only stamp "saved" on a REAL write. If the main-process
       // backstop refused (structurally-empty over a non-empty file), the disk is unchanged — say so
       // instead of a false "saved just now". `res === false` is an IO failure (also not a save).
       if (res && res.ok === true) {
-        onSaved?.()
+        onSaved?.(outlinePath, res.content ?? text)
         // Stamped-id adoption (see adoptStampedContent). On the talk-switch flush path the view may
         // already be torn down or repointed — the helper's viewRef/doc-unchanged guards make that a
         // safe no-op (disk is stamped either way; the reload will read the stamped file).
@@ -715,14 +780,36 @@ export default function Editor({
           if (sameDocument) adoptStampedContent(source, text, res)
           const saved = typeof res.content === 'string' ? res.content : text
           delete baseline.diskHash
+          delete baseline.pendingDiskDocument
           baseline.text = viewRef.current?.state.toText(saved).toString() ?? saved
           // Undo may deliberately decline stamped-id adoption to preserve redo. A successful write
           // acknowledges that unchanged source too; only an edit made during the write needs saving again.
           baseline.dirty = !sameDocument
+          baseline.acknowledgedAt = Date.now()
+          baseline.failed = false
+          delete baseline.failureReason
+          delete baseline.reopenRequired
+          if (!baseline.dirty) delete baseline.dirtyAt
           onDirtyRef.current?.(baseline.dirty)
+          const recovery = outlineDiskChanges.recovery(outlinePath)
+          if (recovery) void lookForRecovery(outlinePath, {
+            store: outlineDiskChanges,
+            recovery: async (path) => {
+              const offer = await window.tw.talk.outlineRecovery?.(path, recovery.hash)
+              return outlineDiskChanges.recovery(path) === recovery && cleanDocumentRef.current === baseline ? offer ?? null : null
+            },
+          })
         }
         return true
       }
+      baseline.failed = true
+      baseline.reopenRequired = !!res && !res.ok && res.refused === 'ownership'
+      baseline.failureReason = !res || res.ok ? 'TalkWeaver couldn’t confirm the write.' :
+        res.refused === 'ownership' ? 'This editor no longer has permission to save this file. Reopen the talk to resume saving.' :
+        res.refused === 'ownership-unavailable' ? 'The vault folder is temporarily unavailable. TalkWeaver will try again.' :
+        res.refused === 'empty-over-nonempty' ? 'Saving an empty outline would erase the contents of this file.' :
+        res.refused === 'changed-on-disk' ? 'The talk file changed on disk. Review the changes above the editor.' :
+        'error' in res ? res.error : 'TalkWeaver couldn’t confirm the write.'
       // External-change guard: the file differs from what this editor holds. The bar at the top of the
       // talk offers the choice; the typing stays in the editor (and in main's recovery copy). A talk
       // switch or a close waits for that choice (useOutlineDiskChange), so a save for a talk this editor
@@ -733,17 +820,25 @@ export default function Editor({
         }
         return false
       }
-      if (res && res.ok === false && res.refused === 'outside-vault') {
-        // The talk is not in the current vault (the vault root changed while this window held it).
-        notify(res.error || 'This talk is not in your current vault; it was not saved. Switch back to that vault to keep editing it.', 'error', 'save-failed')
-      } else if (res && res.ok === false && res.refused === 'ownership') {
-        notify('This talk’s editing access changed, so it was not saved. Your edits remain in the editor. Reopen the talk when its vault is available to continue saving.', 'warning', 'save-ownership')
-      } else if (res && res.ok === false) {
-        notify('Save skipped — the app refused to overwrite the outline with empty content. Your file on disk is unchanged.', 'warning', 'save-refused')
-      } else {
-        // IO failure (write threw: permissions, disk, file vanished). Without this the status
-        // bar keeps ageing "Saved Xm ago" while every keystroke is silently lost.
-        notify('Save FAILED — the outline could not be written to disk. Your recent edits are not saved.', 'error', 'save-failed')
+      if (retrySaveTimerRef.current) clearTimeout(retrySaveTimerRef.current)
+      retrySaveTimerRef.current = null
+      if (res && res.ok === false && res.refused === 'ownership-unavailable') {
+        const retry = (): void => {
+          retrySaveTimerRef.current = null
+          const view = viewRef.current
+          if (!view || cleanDocumentRef.current !== baseline || !baseline.dirty ||
+              loadedPathRef.current !== outlinePath || currentTalkRef.current !== outlinePath) return
+          const change = outlineDiskChanges.get(outlinePath)
+          if (baseline.pending || mergeSavingRef.current || moveFrozenRef.current || loadFrozenRef.current ||
+              closeFrozenRef.current || provisionalTriggerRef.current || (change && change.kind !== 'recovery') ||
+              !view.state.doc.toString().trim()) {
+            retrySaveTimerRef.current = setTimeout(retry, 5000)
+            return
+          }
+          void write(outlinePath, view.state).catch(() => false)
+        }
+        retrySaveTimerRef.current = setTimeout(retry, 5000)
+        return false
       }
       return false
     })(), { text, doc: state.doc })
@@ -869,6 +964,11 @@ export default function Editor({
               }
               const plain = clipboard.getData('text/plain')
               const text = plain || (mixedImage ? htmlClipboardText(clipboard) : '')
+              if (/[\r\n]/.test(text) && slideTextTitleAt(view.state)) {
+                event.preventDefault()
+                notify('The slide title takes one line. Paste multiple lines into the slide body.', 'info', 'slide-title-paste')
+                return true
+              }
               // Whole slides going in as slides are not read as an SVG or a table to convert.
               const asSlides = Boolean(text && viewRef.current && wouldPasteAsSlides(viewRef.current, text))
               if (text && !asSlides && isSvgText(text)) {
@@ -1069,6 +1169,7 @@ export default function Editor({
           // RIVER object blocks: slide-white rendered widgets in the warm-paper outline flow.
           objectBlocksExtension({
             mountSource: mountMarkdownSourceEditor,
+            objectPaintAt: (line) => objectPaintAtRef.current?.(line),
             onInsertMenu: (coords, consumeFence) => onInsertObjectMenuRef.current?.(coords, consumeFence),
             cheatSheet: {
               isShortcut: (event) => eventMatchesEffectiveShortcut(event, 'app.help'),
@@ -1195,7 +1296,6 @@ export default function Editor({
               provisionalTriggerRef.current = null
               const fromSave = update.transactions.some(tr => tr.annotation(savedTextAdopted))
               authoredEdit = content
-              onContentChange(content, fromSave ? update.startState.doc.toString() : undefined)
               // Autosave ONLY once this talk's real content is loaded AND the doc still belongs to the
               // active talk — never during the fresh-mount `doc:''` transient or the load's own initial
               // content dispatch (data-loss guard, 2026-07-05). scheduleAutosave also skips empty text.
@@ -1204,9 +1304,11 @@ export default function Editor({
                 // that save wrote).
                 if (!fromSave) editorRevision.bump()
                 cleanDocumentRef.current.dirty = true
+                cleanDocumentRef.current.dirtyAt ??= Date.now()
                 onDirtyRef.current?.(true)
                 scheduleAutosave(currentTalkRef.current, content)
               }
+              onContentChange(content, fromSave ? update.startState.doc.toString() : undefined)
               // (The `/` auto-popup was removed — it left stray slashes behind. The layout picker is
               // now ⌘L, which places the trigger on the slide's Trigger line with no slash to clean up.
               // See registerInsertLayout below + WorkspaceLayout's global ⌘L handler.)
@@ -1325,7 +1427,9 @@ export default function Editor({
       // flows persist their own content, so the editor's pending save is redundant here (data-loss
       // guard, 2026-07-05).
       if (saveTimerRef.current) { clearTimeout(saveTimerRef.current); saveTimerRef.current = null }
+      if (retrySaveTimerRef.current) { clearTimeout(retrySaveTimerRef.current); retrySaveTimerRef.current = null }
       if (__TW_SECURITY_TEST__ && testWindow.__twSecurityEditorText === readTestDocument) delete testWindow.__twSecurityEditorText
+      flushJournalRef.current()
       view.destroy()
       viewRef.current = null
     }
@@ -1455,6 +1559,7 @@ export default function Editor({
     // can write during the load (data-loss guard, 2026-07-05).
     loadedPathRef.current = null
     cleanDocumentRef.current = { text: null, dirty: false }
+    setSaveWarningAt(null)
     if (saveTimerRef.current) { clearTimeout(saveTimerRef.current); saveTimerRef.current = null }
     const pathAtLoad = talk.outlinePath
     const movedBuffer = movedBufferRef.current
@@ -1481,30 +1586,52 @@ export default function Editor({
           loadFrozenRef.current = false
           moveFrozenRef.current = false
           outlineDiskChanges.loaded(pathAtLoad)
+          // A pending recovery offer moved with the talk: offer it at the new path too.
+          void lookForRecovery(pathAtLoad, {
+            store: outlineDiskChanges,
+            recovery: async (path) => {
+              const offer = await window.tw.talk.outlineRecovery?.(path)
+              return ownsLoad() ? offer ?? null : null
+            },
+          })
           onContentChange(movedBuffer.text)
           return
         }
-        viewRef.current.dispatch({
-          changes: { from: 0, to: viewRef.current.state.doc.length, insert: content },
+        const editor = viewRef.current
+        const normalized = editor.state.toText(content).toString()
+        const storedUndo = await window.tw.talk.editorHistory?.(pathAtLoad, normalized).catch(() => null)
+        if (!ownsLoad() || viewRef.current !== editor) return
+        const extension = history({ minDepth: 200 })
+        let historyExtensions: Extension = extension
+        if (storedUndo) {
+          try {
+            const restored = EditorState.fromJSON({ doc: normalized, selection: EditorSelection.single(0).toJSON(), history: storedUndo },
+              { extensions: extension }, { history: historyField })
+            const field = restored.field(historyField)
+            historyExtensions = [extension, historyField.init(() => field)]
+          } catch { /* an unreadable history never prevents loading the outline */ }
+        }
+        editor.dispatch({
+          changes: { from: 0, to: editor.state.doc.length, insert: content },
           selection: { anchor: 0 },
           filter: false // Only the owning load may replace text while mutation admission is closed.
         })
-        // RESET the undo stack across the talk boundary: detach + re-attach history() so the
-        // load dispatch above (and every edit belonging to the PREVIOUS talk) is not undoable
-        // in this one. ⌘Z in a freshly opened talk must be a no-op, never a revert-to-empty.
-        viewRef.current.dispatch({ effects: historyCompartment.reconfigure([]) })
-        viewRef.current.dispatch({ effects: historyCompartment.reconfigure(history({ minDepth: 200 })) })
-        cleanDocumentRef.current = { text: viewRef.current.state.doc.toString(), dirty: false }
+        // A load may only inherit history for a matching document of this talk.
+        editor.dispatch({ effects: historyCompartment.reconfigure([]) })
+        editor.dispatch({ effects: historyCompartment.reconfigure(historyExtensions) })
+        cleanDocumentRef.current = { text: editor.state.doc.toString(), dirty: false }
         loadedPathRef.current = pathAtLoad
         loadFrozenRef.current = false
         moveFrozenRef.current = false
         // A fresh load: whatever the guard reported for this talk is settled by this text; then offer
         // any unsaved text a refused save kept (an earlier session ended before the person chose).
         outlineDiskChanges.loaded(pathAtLoad)
-        void lookForRecovery(pathAtLoad, content, {
+        void lookForRecovery(pathAtLoad, {
           store: outlineDiskChanges,
-          recovery: (path) => window.tw.talk.outlineRecovery?.(path) ?? Promise.resolve(null),
-          discardRecovery: (path) => window.tw.talk.discardOutlineRecovery?.(path) ?? Promise.resolve(false),
+          recovery: async (path) => {
+            const offer = await window.tw.talk.outlineRecovery?.(path)
+            return ownsLoad() ? offer ?? null : null
+          },
         })
         onContentChange(content)
       }
@@ -1695,7 +1822,7 @@ export default function Editor({
           // Typing during the IPC can defer adoption. Save that newer buffer before binding an ID.
         }
       },
-      forceSave: async (signal) => {
+      forceSave: async (signal, expectedDiskHash) => {
         signal?.throwIfAborted()
         if (saveTimerRef.current) { clearTimeout(saveTimerRef.current); saveTimerRef.current = null }
         const path = currentTalkRef.current
@@ -1707,7 +1834,11 @@ export default function Editor({
         if (!v || loadedPathRef.current !== path) return false
         const current = v.state.doc.toString()
         if (current.trim() === '') return false
-        return await writeQueued(path, v.state, editorRevision.current(), true)
+        return await writeQueued(path, v.state, editorRevision.current(), true, expectedDiskHash)
+      },
+      noteSaveFailure: outlinePath => {
+        if (loadedPathRef.current === outlinePath && currentTalkRef.current === outlinePath)
+          cleanDocumentRef.current.failed = true
       },
       cancelDebouncedSave: outlinePath => {
         if (loadedPathRef.current !== outlinePath || !saveTimerRef.current) return
@@ -1728,7 +1859,7 @@ export default function Editor({
         seamSaveRef.current = null
         closeCompletion(view)
         const previous = cleanDocumentRef.current
-        const staged = { text: previous.text, diskHash: previous.diskHash, dirty: true }
+        const staged = { text: previous.text, diskHash: previous.diskHash, dirty: true, acknowledgedAt: previous.acknowledgedAt, failed: false }
         cleanDocumentRef.current = staged // invalidate autosaves queued against the previous editor epoch
         provisionalTriggerRef.current = null
         const transaction = slideMergeTransaction(view.state, next)
@@ -1751,6 +1882,7 @@ export default function Editor({
             // The file may already hold the merge. Keep the staged text dirty for the next guarded save.
           }
           if (outcome === 'refused') {
+            previous.failed = true
             refused = true
             return { ok: false, error: 'The reviewed merge could not be saved.' }
           }
@@ -1758,11 +1890,11 @@ export default function Editor({
           if (active() && cleanDocumentRef.current === staged) {
             if (saved) {
               identity.acknowledge(text)
-              cleanDocumentRef.current = { text, dirty: false }
-            }
+              cleanDocumentRef.current = { text, dirty: false, acknowledgedAt: Date.now() }
+            } else staged.failed = true
             onContentChange(text)
             onDirtyRef.current?.(!saved)
-            if (saved) onSaved?.()
+            if (saved) onSaved?.(outlinePath, text)
           }
           return saved ? { ok: true, text } : { ok: false, error: 'The merge save could not be confirmed.' }
         } finally {
@@ -1771,13 +1903,16 @@ export default function Editor({
             // Restore the prior document AND history. An undo here would leave the refused merge
             // available as Redo, allowing its stale choices to be saved as an ordinary edit.
             view.setState(before)
-            cleanDocumentRef.current = { text: previous.text, diskHash: previous.diskHash, dirty: previous.dirty }
+            cleanDocumentRef.current = { ...previous, pending: undefined }
           }
         }
       }),
       scrollCursorIntoView: () => {
         const v = viewRef.current
         if (!v) return
+        // The Slide text panel sits below the slide in a scrolling Slide view: revealing the caret
+        // would scroll that view past the slide. Keep the caret and take focus without scrolling.
+        if (v.dom.closest('.workspace-slide-text')) { v.contentDOM.focus({ preventScroll: true }); return }
         const head = v.state.selection.main.head
         v.dispatch({ effects: EditorView.scrollIntoView(head, { y: 'start' }) })
         // Apply the scroll now. CodeMirror's next hit-test would otherwise flush this measure
@@ -2038,6 +2173,13 @@ export default function Editor({
       // A save-bound change needs the talk's real text in the doc: before the load lands the doc is a
       // transient the load will replace, so the change (and its save) would be lost or wrong.
       if ((opts?.save || opts?.fromDisk) && !loaded) return null
+      if (opts?.diskAcceptance === 'accepted') {
+        const baseline = cleanDocumentRef.current
+        if (!loaded || !baseline.pendingDiskDocument || baseline.diskHash !== opts.diskHash) return null
+        delete baseline.pendingDiskDocument
+        onDirtyRef.current?.(baseline.dirty)
+        return view.state.doc.toString()
+      }
       if (opts?.fromDisk) {
         if (saveTimerRef.current) { clearTimeout(saveTimerRef.current); saveTimerRef.current = null }
         seamSaveRef.current = null
@@ -2054,7 +2196,8 @@ export default function Editor({
         try { if (spec) view.dispatch(spec, { annotations: [closeFreezeExempt.of(true), Transaction.addToHistory.of(false)] }) } finally { adoptingDiskRef.current = false }
         const diskBase = view.state.toText((opts.diskBase ?? text).replace(/^\uFEFF/, '')).toString()
         cleanDocumentRef.current = { text: diskBase, diskHash: opts.diskHash, dirty: view.state.doc.toString() !== diskBase }
-        onDirtyRef.current?.(cleanDocumentRef.current.dirty)
+        if (opts.diskAcceptance === 'pending') cleanDocumentRef.current.pendingDiskDocument = view.state.doc
+        onDirtyRef.current?.(cleanDocumentRef.current.dirty || !!cleanDocumentRef.current.pendingDiskDocument)
         return view.state.doc.toString()
       }
       // The text a save wrote for `savedFrom`: adopted as the save's undo step, and only while the
@@ -2067,6 +2210,9 @@ export default function Editor({
         if (sameSave) seamSaveRef.current = null
         if (sameDocument) adoptSavedText(view, view.state.doc.toString(), text)
         delete cleanDocumentRef.current.diskHash
+        delete cleanDocumentRef.current.pendingDiskDocument
+        cleanDocumentRef.current.failed = false
+        cleanDocumentRef.current.acknowledgedAt = Date.now()
         cleanDocumentRef.current.text = view.state.toText(text).toString()
         cleanDocumentRef.current.dirty = !sameDocument
         onDirtyRef.current?.(cleanDocumentRef.current.dirty)
@@ -2120,7 +2266,9 @@ export default function Editor({
         ? provisional.before : view.state.doc.toString()
       const pending = seamSaveRef.current
       const saveIdentity = pending && options?.saveText === pending.sent ? pending.identity : undefined
-      return { path: currentTalkRef.current, text, caret: view.state.selection.main.head, base: cleanDocumentRef.current.text, dirty: cleanDocumentRef.current.dirty, epoch: cleanDocumentRef.current, diskHash: cleanDocumentRef.current.diskHash, saveIdentity }
+      const baseline = cleanDocumentRef.current
+      return { path: currentTalkRef.current, text, caret: view.state.selection.main.head, base: baseline.text,
+        dirty: baseline.dirty || !!baseline.pendingDiskDocument, epoch: baseline, diskHash: baseline.diskHash, saveIdentity }
     })
   }, [registerReadDoc, rollbackProvisionalTrigger])
 
@@ -2146,11 +2294,56 @@ export default function Editor({
       // 'start' parks the target line at the TOP of the editor viewport — matching the slide
       // strip/preview, which already scrolls the selected card to the top. 'center' left the
       // jumped-to slide mid-screen, which read as inconsistent with the previews.
-      effects: focusRange && startWithBullet ? reveal
+      effects: slideTextPanel || (focusRange && startWithBullet) ? reveal
         : [...reveal, EditorView.scrollIntoView(line.from, { y: 'start' })]
     })
-    if (focusLine.takeFocus) view.focus()
+    if (focusLine.takeFocus) {
+      if (slideTextPanel) view.contentDOM.focus({ preventScroll: true })
+      else view.focus()
+    }
   }, [focusLine])
 
-  return <div ref={containerRef} className="editor-container" data-place-region="editor" />
+  const saveAgain = async (): Promise<void> => {
+    const view = viewRef.current
+    const path = loadedPathRef.current
+    if (!view || !path || path !== currentTalkRef.current || provisionalTriggerRef.current ||
+        loadFrozenRef.current || moveFrozenRef.current || closeFrozenRef.current || mergeSavingRef.current) return
+    setRetryingSave(true)
+    try { await writeQueued(path, view.state, editorRevision.current(), true) } finally { setRetryingSave(false) }
+  }
+  const saveCopy = async (): Promise<void> => {
+    const view = viewRef.current
+    const path = loadedPathRef.current
+    if (!view || !path || path !== currentTalkRef.current) return
+    const text = provisionalTriggerRef.current?.before ?? view.state.doc.toString()
+    setCopying(true)
+    setCopyMessage('')
+    try {
+      const result = await window.tw.talk.saveOutlineCopy(path, text)
+      if (result) setCopyMessage(result.ok ? 'Copy saved.' : 'Couldn’t save the copy. Choose a new file name and try again.')
+    } catch {
+      setCopyMessage('Couldn’t save the copy. Choose a new file name and try again.')
+    } finally {
+      setCopying(false)
+    }
+  }
+  const lastSaveAt = cleanDocumentRef.current.acknowledgedAt
+  const seconds = saveWarningAt === null || lastSaveAt === undefined ? null : Math.max(0, Math.floor((saveWarningAt - lastSaveAt) / 1000))
+  return <div className="editor-with-save-warning">
+    {saveWarningAt !== null && <div className="editor-save-warning">
+      <div>
+        <strong role="alert">Your edits have not been written to the talk file.</strong>
+        <div>{cleanDocumentRef.current.failureReason ?? 'TalkWeaver is still waiting for the file to save.'}</div>
+        <div>{seconds === null ? 'No save confirmed since opening this talk.' : seconds < 60
+          ? `Last save ${seconds}s ago.` : `Last save ${Math.floor(seconds / 60)}m ago.`}</div>
+      </div>
+      <div className="editor-save-warning-actions">
+        {!cleanDocumentRef.current.reopenRequired &&
+          <button type="button" disabled={retryingSave} onClick={() => { void saveAgain().catch(() => { cleanDocumentRef.current.failed = true }) }}>Save again</button>}
+        <button type="button" disabled={copying} onClick={() => { void saveCopy() }}>Save a copy…</button>
+        {copyMessage && <span role="status">{copyMessage}</span>}
+      </div>
+    </div>}
+    <div ref={containerRef} className="editor-container" data-place-region="editor" />
+  </div>
 }

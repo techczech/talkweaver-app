@@ -15,7 +15,7 @@
 //
 // Run: cd talk-weaver && npm run build >/dev/null 2>&1 && node e2e/diagnose-sidebar.mjs
 import { createAppScratch, launchApp } from './lib/launch-app.mjs'
-import { activeTalkRow, talkRows as mountedTalkRows, openTalkByTitle, showTalkView, talkRowByTitle } from './lib/talklist.mjs'
+import { showSlidesSidebar, ensureTalksMode, talkRows as mountedTalkRows, openTalkByTitle, showTalkView, talkRowByTitle } from './lib/talklist.mjs'
 import assert from 'node:assert/strict'
 import { fileURLToPath } from 'url'
 import { dirname, join } from 'path'
@@ -139,7 +139,7 @@ await page.waitForLoadState('domcontentloaded')
 await page.waitForTimeout(1200)
 
 const talkRows = () => mountedTalkRows(page)
-const activeTalkSlug = async () => activeTalkRow(page).getAttribute('data-talk-slug').catch(() => null)
+const activeTalkTitle = () => page.getByTitle('Talk menu', { exact: true }).getAttribute('aria-label')
 const focusedLabel = () => page.evaluate(() => document.activeElement?.getAttribute('aria-label') || '')
 const activeEditorText = () => page.locator('.cm-activeLine').first().textContent().catch(() => '')
 
@@ -147,7 +147,7 @@ try {
   // On the start screen the shortcut focuses its own search. Open a talk to test the sidebar path.
   await openTalkByTitle(page, 'C10 Alpha', { view: 'outline' })
   await page.locator('.cm-content').first().waitFor()
-  await page.getByRole('tab', { name: 'Slides', exact: true }).click()
+  await showSlidesSidebar(page)
 
   await page.keyboard.press('Meta+Shift+T')
   const talksFocused = await waitFor(async () => (await focusedLabel()) === 'Filter talks', 4000)
@@ -161,8 +161,8 @@ try {
   await page.keyboard.press('ArrowDown')
   await page.keyboard.press('ArrowDown')
   await page.keyboard.press('Enter')
-  const openedSecond = await waitFor(async () => (await activeTalkSlug()) === 'c10-beta', 30000)
-  record('↓↓ + Enter opens the second filtered talk', openedSecond, `active=${await activeTalkSlug()}`)
+  const openedSecond = await waitFor(async () => (await activeTalkTitle()) === 'C10 Beta', 30000)
+  record('↓↓ + Enter opens the second filtered talk', openedSecond, `active=${await activeTalkTitle()}`)
 
   await showTalkView(page, 'outline')
   await page.getByRole('button', { name: 'Show slides as an outline' }).click()
@@ -202,10 +202,13 @@ try {
 
   await betaRow.click()
   const flyoutGone = await waitFor(async () => !(await page.locator('[data-talklist-flyout]').isVisible().catch(() => false)), 4000)
+  await page.locator('[data-view="outline"] .cm-content').waitFor()
+  await page.locator('aside[aria-label="Vault browser"]').waitFor({ state: 'hidden' })
+  record('choosing the open talk keeps Outline and dismisses the hover preview', flyoutGone)
   const grid = page.locator('[data-view="grid"]')
-  await grid.waitFor({ timeout: 30000 })
-  record('click opens the talk in Grid and leaves no preview card behind', flyoutGone)
 
+  await ensureTalksMode(page)
+  await page.getByLabel('Vault sidebar actions').click()
   await page.locator('[data-talklist-sort]').click()
   await page.locator('[data-sort-key="edited"]').click()
   const sortedEdited = await waitFor(async () => {
@@ -215,38 +218,40 @@ try {
   const order = await talkRows().evaluateAll((els) => els.map((el) => el.getAttribute('data-talk-slug')))
   record('sort by Edited reorders talks by edited date descending', sortedEdited, `order=${JSON.stringify(order)}`)
 
-  const tab = name => page.getByRole('tab', { name, exact: true })
+  const vault = page.getByRole('navigation', { name: 'Talk location' }).getByRole('button', { name: 'Vault', exact: true })
   await (await talkRowByTitle(page, 'C10 Gamma')).click()
   await page.getByTitle('Talk menu', { exact: true }).getByText('C10 Gamma', { exact: true }).waitFor()
   const fifth = grid.locator('.grid-cell[data-slide-index="4"]')
   await fifth.waitFor()
   await grid.locator('.grid-cell[data-slide-index="0"][data-active="true"]').waitFor()
   assert.equal(await grid.evaluate(element => element.scrollTop), 0)
-  assert.equal(await tab('Talks').getAttribute('aria-selected'), 'true')
+  assert.equal(await vault.getAttribute('aria-expanded'), 'false')
 
-  await page.getByRole('button', { name: 'Clear filter', exact: true }).click()
   await grid.evaluate(element => { element.scrollTop = element.scrollHeight })
   assert.ok(await grid.evaluate(element => element.scrollTop > 0), 'the fixture grid can scroll')
-  const recent = page.locator('.tl-recent-head')
-  if (await recent.getAttribute('aria-expanded') === 'false') await recent.click()
-  await page.locator('.tl-recent-row').filter({ hasText: 'C10 Gamma' }).click()
-  await page.waitForFunction(() => document.querySelector('[data-view="grid"]')?.scrollTop === 0)
+  await vault.click()
+  await page.getByRole('button', { name: 'Recent', exact: true }).click()
+  assert.equal(await page.evaluate(() => localStorage.getItem('tw-recent-shown')), '1')
+  await page.locator('.vx-side-recent').getByRole('button', { name: /^C10 Gamma/ }).click()
+  assert.equal(await vault.getAttribute('aria-expanded'), 'false')
+  assert.ok(await grid.evaluate(element => element.scrollTop > 0), 'choosing the same talk preserves the Grid scroll position')
   await fifth.click()
   await fifth.and(page.locator('[data-active="true"]')).waitFor()
   await fifth.dblclick()
   const crumb = page.locator('[data-view="slide"] .workspace-slide-crumb strong')
   await crumb.filter({ hasText: /^Slide 5 of / }).waitFor()
   await page.locator('[data-sidebar][data-slides-mode="previews"] .tw-slide-card').first().waitFor()
-  assert.equal(await tab('Slides').getAttribute('aria-selected'), 'true')
 
-  await tab('Talks').click()
-  assert.equal(await tab('Talks').getAttribute('aria-selected'), 'true')
-  await crumb.filter({ hasText: /^Slide 5 of / }).waitFor()
+  await vault.click()
+  assert.equal(await vault.getAttribute('aria-expanded'), 'true')
+  await grid.locator('.grid-cell[data-slide-index="4"][data-active="true"]').waitFor()
+  assert.equal(await page.getByRole('button', { name: 'Recent', exact: true }).getAttribute('aria-pressed'), 'true')
   await (await talkRowByTitle(page, 'C10 Alpha')).click()
+  assert.equal(await page.evaluate(() => localStorage.getItem('tw-recent-shown')), '0')
   await page.getByTitle('Talk menu', { exact: true }).getByText('C10 Alpha', { exact: true }).waitFor()
   await grid.locator('.grid-cell[data-slide-index="0"][data-active="true"]').waitFor()
   assert.equal(await grid.evaluate(element => element.scrollTop), 0)
-  record('Talks → Grid → double-click slide 5 → Slide with previews → another talk in Grid', true)
+  record('Vault → Grid → double-click slide 5 → Slide with previews → another talk in Grid', true)
 
 } catch (e) {
   record('sidebar harness completed without throwing', false, String(e && e.stack ? e.stack : e))

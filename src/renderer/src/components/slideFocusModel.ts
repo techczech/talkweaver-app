@@ -11,9 +11,9 @@
 // extension's range semantics (from inclusive, to the block's upper edge; an insert AT `to` grows it).
 
 import { plainInlineText } from '../../../../compiler/scripts/lib/00-inline-render.mjs'
+import { listSlideBlocks } from '../../../../compiler/scripts/lib/slide-blocks.mjs'
 import { readOutlineLinesOf } from '../../../shared/plain-view-outline-lines.ts'
 
-const HEADING_RE = /^#{1,6}\s/
 // `{id=…}` slide-identity token, as stamped on a slide's heading or its Trigger line.
 const ID_RE = /\{id=([A-Za-z0-9_-]+)\}/
 
@@ -29,13 +29,13 @@ export function slideBlockBounds(
   const lines = content.split('\n')
   const startIdx = headingLine - 1 // 0-based
   if (startIdx < 0 || startIdx >= lines.length) return null
-  const { kinds } = readOutlineLinesOf(content)
-  if (kinds[startIdx] !== 'outline' || !HEADING_RE.test(lines[startIdx])) return null
+  const { compilerHeading } = readOutlineLinesOf(content)
+  if (!compilerHeading[startIdx]) return null
 
   // First structural heading AFTER the start line bounds the block (exclusive); else EOF.
   let endExclusive = lines.length
   for (let i = startIdx + 1; i < lines.length; i += 1) {
-    if (kinds[i] === 'outline' && HEADING_RE.test(lines[i])) { endExclusive = i; break }
+    if (compilerHeading[i]) { endExclusive = i; break }
   }
   // Trim trailing blank lines so the band ends on real content (never on the boundary blank line).
   let last = endExclusive - 1
@@ -71,14 +71,10 @@ export function extractSlideBlock(content: string, headingLine: number | null): 
  *  non-heading line. */
 export function slideRefForLine(content: string, headingLine: number | null): { heading: string; occurrence: number } | null {
   if (headingLine == null) return null
-  const lines = content.split('\n')
   const idx = headingLine - 1
-  if (idx < 0 || idx >= lines.length) return null
-  const heading = lines[idx]
-  if (!HEADING_RE.test(heading)) return null
-  let occurrence = 0
-  for (let i = 0; i <= idx; i += 1) if (lines[i] === heading) occurrence += 1
-  return { heading, occurrence }
+  if (!readOutlineLinesOf(content).compilerHeading[idx]) return null
+  const block = listSlideBlocks(content).find(({ start }) => start === idx)
+  return block ? { heading: block.heading, occurrence: block.occurrence } : null
 }
 
 /** A slide's `{id=…}` from its block markdown (scans the heading + Trigger lines — the first three

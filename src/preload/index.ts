@@ -37,7 +37,7 @@ import type { PickChange } from '../shared/run-prework-results'
 import type { PreworkFeed } from '../../compiler/scripts/lib/prework.mjs'
 import type { RunPollLike, RunPollResponseLike } from '../shared/run-poll-results'
 import type { RunShareInclude, RunShareLifetime } from '../shared/run-results-share'
-import type { OutlineChangedOnDiskRefusal, OutlineDiskAccept, OutlineDiskChange, OutlineRecoveryCopy } from '../shared/outline-disk-change'
+import type { OutlineChangedOnDiskRefusal, OutlineDiskAccept, OutlineDiskChange, OutlineRecoveryOffer } from '../shared/outline-disk-change'
 import { contextBridge, ipcRenderer, webUtils } from 'electron'
 import type { WorkFilesListing } from '../shared/work-files-view'
 import type { WorkFileAdd } from '../shared/work-file-write'
@@ -298,6 +298,7 @@ export type TimerSettings = {
 }
 
 export type ProjectionRow = {
+  object_paint?: import('../../compiler/scripts/lib/slide-paint.mjs').SlideObjectPaint
   widget_titles?: string[]
   slide_id: string
   deck_slug: string
@@ -344,6 +345,10 @@ export type ProjectionRow = {
   /** ADR-0028 §10: the compiled title regime — 'left' (rail), 'top', 'hidden' (no title painted)
    *  or '' (structural). Absent on rows cached before it existed: read as not known. */
   title_layout?: string
+  /** List treatment inferred from authored point icons, with its compiled shape. */
+  automatic_list_style?: 'icons' | 'logos'
+  automatic_list_variant?: 'list' | 'boxes'
+  has_pinned_point_icons?: true
 }
 
 // One recorded version of a slide id in the vault's version store (_SLIDE-VERSIONS), as
@@ -684,8 +689,8 @@ const api = {
   },
   layoutDoctor: {
     scan: (): Promise<LayoutDoctorTalk[]> => ipcRenderer.invoke('layout:doctor'),
-    verifyRepair: (outlinePath: string, before: string, after: string): Promise<boolean | null> =>
-      ipcRenderer.invoke('talk:verify-layout-repair', outlinePath, before, after)
+    verifyRepair: (outlinePath: string, before: string, after: string, headingLine?: number): Promise<boolean | null> =>
+      ipcRenderer.invoke('talk:verify-layout-repair', outlinePath, before, after, headingLine)
   },
   vault: {
     getRoot: (): Promise<string | null> => ipcRenderer.invoke('vault:get-root'),
@@ -784,15 +789,15 @@ const api = {
       ipcRenderer.on('vault:talk-meta-updated', listener)
       return () => ipcRenderer.removeListener('vault:talk-meta-updated', listener)
     },
-    createTalk: (opts: { title: string; slug: string; topicFolder?: string; vaultId?: string; startWithSketch?: boolean }): Promise<TalkInfo | null> =>
+    createTalk: (opts: { title: string; subtitle?: string; slug: string; topicFolder?: string; vaultId?: string; startWithSketch?: boolean }): Promise<TalkInfo | null> =>
       ipcRenderer.invoke('vault:create-talk', opts),
     // Clone a talk (copy its folder, retitle, strip the published handout link). Lands as a sibling.
-    cloneTalk: (outlinePath: string, newTitle: string): Promise<TalkInfo | null> =>
-      ipcRenderer.invoke('vault:clone-talk', outlinePath, newTitle),
+    cloneTalk: (outlinePath: string, newTitle: string, subtitle?: string): Promise<TalkInfo | null> =>
+      ipcRenderer.invoke('vault:clone-talk', outlinePath, newTitle, subtitle),
     // Rename a talk in place (retitle frontmatter; new slug ⇒ folder + slug files renamed).
     // Errors: 'open-elsewhere' (another window holds it), 'target-exists' (slug folder taken).
-    renameTalk: (outlinePath: string, newTitle: string): Promise<TalkInfo | { error: string } | null> =>
-      ipcRenderer.invoke('vault:rename-talk', outlinePath, newTitle),
+    renameTalk: (outlinePath: string, newTitle: string, subtitle?: string): Promise<TalkInfo | { error: string } | null> =>
+      ipcRenderer.invoke('vault:rename-talk', outlinePath, newTitle, subtitle),
     // Folder management — folders are real vault subfolders (paths are vault-relative, '' = root).
     // The folder calls take an optional vault id (default: the first open vault).
     createFolder: (name: string, parentRel?: string, vaultId?: string): Promise<string | null> =>
@@ -1025,10 +1030,16 @@ const api = {
     // The recovery copy a refused save kept for this talk (userData/recovery), and dropping it.
     preserveOutlineMerge: (outlinePath: string, snapshot: { base: string; mine: string; disk: string; draft?: string }): Promise<string | null> =>
       ipcRenderer.invoke('talk:outline-preserve-merge', outlinePath, snapshot),
-    outlineRecovery: (outlinePath: string): Promise<OutlineRecoveryCopy | null> =>
-      ipcRenderer.invoke('talk:outline-recovery', outlinePath),
-    discardOutlineRecovery: (outlinePath: string): Promise<boolean> =>
-      ipcRenderer.invoke('talk:outline-recovery-discard', outlinePath),
+    journal: (outlinePath: string, text: string, undo: { dirty: boolean; history: unknown }): Promise<boolean> =>
+      ipcRenderer.invoke('talk:journal', outlinePath, text, undo),
+    editorHistory: (outlinePath: string, text: string): Promise<unknown> =>
+      ipcRenderer.invoke('talk:editor-history', outlinePath, text),
+    saveOutlineCopy: (outlinePath: string, text: string): Promise<{ ok: boolean } | null> =>
+      ipcRenderer.invoke('talk:save-outline-copy', outlinePath, text),
+    outlineRecovery: (outlinePath: string, offerId?: string): Promise<OutlineRecoveryOffer | null> =>
+      ipcRenderer.invoke('talk:outline-recovery', outlinePath, offerId),
+    discardOutlineRecovery: (outlinePath: string, offerId?: string): Promise<boolean> =>
+      ipcRenderer.invoke('talk:outline-recovery-discard', outlinePath, offerId),
     // The talk was removed on disk and the person chose Discard: main stops guarding it.
     discardRemovedOutline: (outlinePath: string): Promise<boolean> =>
       ipcRenderer.invoke('talk:outline-discard', outlinePath),
@@ -1083,12 +1094,14 @@ const api = {
       outlinePath: string,
       content: string,
       opts?: { revision?: number; expectedDiskHash?: string; identity?: OutlineSaveIdentity; slideMergeGeneration?: string; layoutRepair?: CompetingLayoutSave }
-    ): Promise<{ ok: true; collisions: string[]; content?: string } | { ok: false; refused: 'empty-over-nonempty' | 'ownership' } | { ok: false; refused: 'outside-vault' | 'layout-repair'; error: string } | OutlineChangedOnDiskRefusal | false> =>
+    ): Promise<{ ok: true; collisions: string[]; content?: string } | { ok: false; refused: 'empty-over-nonempty' | 'ownership' | 'ownership-unavailable' } | { ok: false; refused: 'outside-vault' | 'layout-repair'; error: string } | OutlineChangedOnDiskRefusal | false> =>
       ipcRenderer.invoke('talk:write-outline', outlinePath, content, opts),
     // `{ superseded: true }`: a newer live-preview compile of the same talk from this window replaced
     // this one before it started (main's single-flight gate); ignore it, the newer reply follows.
     compile: (outlinePath: string, content: string): Promise<ProjectionRow[] | null | { superseded: true }> =>
       ipcRenderer.invoke('talk:compile', outlinePath, content),
+    verifySlideKind: (outlinePath: string, before: string, after: string, slideId: string): Promise<boolean | null> =>
+      ipcRenderer.invoke('talk:verify-slide-kind', outlinePath, before, after, slideId),
     selectedThumbnail: (
       outlinePath: string,
       content: string,
@@ -1287,7 +1300,9 @@ const api = {
     // twpresent:// document URL. The renderer adds a slide-id hash for navigation.
     renderPreview: (outlinePath: string, outlineContent: string, surface: import('../shared/slide-preview').SlidePreviewSurface = 'detail',
       target?: import('../shared/slide-preview').AuthoringSlideTarget): Promise<string | null> =>
-      ipcRenderer.invoke('slide:render-preview', outlinePath, outlineContent, surface, target)
+      ipcRenderer.invoke('slide:render-preview', outlinePath, outlineContent, surface, target),
+    cancelFocusedPreview: (surface: import('../shared/slide-preview').SlidePreviewSurface): void =>
+      ipcRenderer.send('slide:cancel-focused-preview', surface)
   },
   publish: {
     history: (): Promise<{ ok: true; attempts: PublishHistoryAttempt[] } | { ok: false; error: string }> => ipcRenderer.invoke('publish:history'),

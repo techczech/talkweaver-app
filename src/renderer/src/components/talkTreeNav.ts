@@ -9,8 +9,10 @@ export type TreeNode = { name: string; path: string; children: TreeNode[]; talks
 
 // The topic subfolder a talk lives in (path between the vault root and the talk folder). '' = root.
 export function topicOf(talk: TalkInfo, vaultRoot: string): string {
-  let rel = talk.path.startsWith(vaultRoot) ? talk.path.slice(vaultRoot.length) : talk.path
-  rel = rel.replace(/^\/+/, '')
+  const path = talk.path.replaceAll('\\', '/').replace(/\/+$/, '')
+  const root = vaultRoot.replaceAll('\\', '/').replace(/\/+$/, '')
+  if (path === root) return ''
+  const rel = (path.startsWith(root + '/') ? path.slice(root.length) : path).replace(/^\/+/, '')
   const parts = rel.split('/')
   parts.pop()
   return parts.join('/')
@@ -20,10 +22,15 @@ export function topicOf(talk: TalkInfo, vaultRoot: string): string {
 // and outline paths re-based under the new name. Null when the talk is not inside `fromTopic`.
 // (shared-talk ticket 08: the editor re-selects the open talk at its new path after a folder rename.)
 export function rebaseTalk(talk: TalkInfo, vaultRoot: string, fromTopic: string, toTopic: string): TalkInfo | null {
-  const base = vaultRoot.replace(/\/+$/, '')
-  const from = `${base}/${fromTopic.replace(/^\/+|\/+$/g, '')}`
-  const to = `${base}/${toTopic.replace(/^\/+|\/+$/g, '')}`
-  const move = (p: string): string | null => (p === from ? to : p.startsWith(from + '/') ? to + p.slice(from.length) : null)
+  const base = vaultRoot.replaceAll('\\', '/').replace(/\/+$/, '')
+  const from = `${base}/${fromTopic.replaceAll('\\', '/').replace(/^\/+|\/+$/g, '')}`
+  const to = `${base}/${toTopic.replaceAll('\\', '/').replace(/^\/+|\/+$/g, '')}`
+  const move = (path: string): string | null => {
+    const normalized = path.replaceAll('\\', '/').replace(/\/+$/, '')
+    if (normalized !== from && !normalized.startsWith(from + '/')) return null
+    const moved = to + normalized.slice(from.length)
+    return path.includes('\\') ? moved.replaceAll('/', '\\') : moved
+  }
   const path = move(talk.path)
   const outlinePath = move(talk.outlinePath)
   return path && outlinePath ? { ...talk, path, outlinePath } : null

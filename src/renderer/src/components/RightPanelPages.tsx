@@ -12,8 +12,8 @@ import PlainIconPicker, { type IconAnchor } from './PlainIconPicker'
 import RightPanelPictures, { type PanelTry } from './RightPanelPictures'
 import { useLiveSlidePreview } from './useLiveSlidePreview'
 import FixedDeckPreview from './FixedDeckPreview'
-import { isPointListLayout, option, panelEdit, tableDesigns, TITLE_GROUPS, TITLE_PLACEMENT_GROUPS, TITLE_STYLES, titlePlace, type Design, type PanelEdit, type PictureSide } from './rightPanelDesigns'
-import { createVariantPictureQueue, markSettled, pictureMarkUrl, type VariantPictureMarks, type VariantPictureQueue } from '../../../shared/variant-picture-queue'
+import { designPictureOrder, groupDesigns, isPointListLayout, option, panelEdit, tableDesigns, TITLE_GROUPS, TITLE_PLACEMENT_GROUPS, TITLE_STYLES, titlePlace, type Design, type PanelEdit, type PictureSide } from './rightPanelDesigns'
+import { createVariantPictureQueue, isGreyMark, markSettled, pictureMarkUrl, type VariantPictureMarks, type VariantPictureQueue } from '../../../shared/variant-picture-queue'
 import { deckClaimStyleForOutline, defaultTitlePlacementForLayout, statementTitleHidden } from '../../../shared/deck-frame'
 import { statementSelections } from '../../../shared/statement-options'
 
@@ -61,17 +61,17 @@ export function AdjustRows({ pages, choose }: { pages: PanelPage[]; choose: (pag
   </div></>
 }
 
-// Each check can compile the whole talk. Wait for the selected slide and text to settle.
-const FIT_PREVIEW_SETTLE_MS = 500
+// Let typing and rapid slide navigation settle before drawing the compact suggestions.
+const FIT_PREVIEW_SETTLE_MS = 180
 
 export function useCheckedDesignPictures(surface: PanelSurface | null, designs: Design[], automaticCount: number, expanded: boolean) {
   const { path, text, slide, layout } = surface ?? {}
   const slideKey = typeof slide === 'string' ? slide : slide ? `line:${slide.headingLine}` : ''
   const candidates = useMemo(() => [
-    ...designs.filter(design => design.check && !design.structure),
-    ...designs.filter(design => design.check && design.structure)
+    ...designPictureOrder(designs.filter(design => design.check && !design.structure && !design.unavailable)),
+    ...designs.filter(design => design.check && design.structure && !design.unavailable)
   ], [designs])
-  const [result, setResult] = useState<{ path: string; text: string; slide: string; candidates: Design[]; marks: VariantPictureMarks }>()
+  const [result, setResult] = useState<{ path: string; text: string; slide: string; candidates: Design[]; marks: VariantPictureMarks; pictures: VariantPictureMarks }>()
   const changeScope = useRef<((expanded: boolean) => void) | undefined>(undefined)
   useEffect(() => {
     if (!path || text === undefined || slide === undefined || !layout || !candidates.length || !window.tw?.talk?.layoutVariantThumbnail) return
@@ -84,8 +84,8 @@ export function useCheckedDesignPictures(surface: PanelSurface | null, designs: 
     // A refusal moves on to the next fit. Closing the gallery drops its queued work.
     const want = () => {
       const accepted = compactKeys.filter(key => pictureMarkUrl(marks[candidates[Number(key)].label])).length
-      const next = accepted < automaticCount ? compactKeys.find(key => !(candidates[Number(key)].label in marks)) : undefined
-      queue?.want(open ? keys : next === undefined ? [] : [next])
+      const next = compactKeys.filter(key => !(candidates[Number(key)].label in marks))
+      queue?.want(open ? keys : next.slice(0, Math.max(0, automaticCount - accepted)))
     }
     const start = () => {
       if (!queue && (open || automaticCount > 0)) {
@@ -96,8 +96,13 @@ export function useCheckedDesignPictures(surface: PanelSurface | null, designs: 
             return window.tw.talk.layoutVariantThumbnail(path, outline, slide, '', undefined, `panel:check:${key}`, batchId, design.check)
           },
           (key, mark) => {
-            marks = markSettled(marks, candidates[Number(key)].label, mark)
-            setResult({ path, text, slide: slideKey, candidates, marks })
+            const label = candidates[Number(key)].label
+            marks = markSettled(marks, label, mark)
+            const settled = marks
+            setResult(previous => ({
+              path, text, slide: slideKey, candidates, marks: settled,
+              pictures: markSettled(previous?.path === path && previous.slide === slideKey ? previous.pictures : {}, label, mark)
+            }))
             if (!open) want()
           }
         )
@@ -122,29 +127,54 @@ export function useCheckedDesignPictures(surface: PanelSurface | null, designs: 
     }
   }, [path, text, slideKey, layout, candidates, automaticCount]) // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { changeScope.current?.(expanded) }, [expanded, path, text, slideKey, layout, candidates, automaticCount])
-  return result?.path === path && result?.text === text && result?.slide === slideKey && result?.candidates === candidates ? result.marks : {}
+  const sameSlide = result?.path === path && result?.slide === slideKey ? result : undefined
+  return {
+    marks: sameSlide?.text === text && sameSlide?.candidates === candidates ? sameSlide.marks : {},
+    pictures: sameSlide?.pictures ?? {}
+  }
 }
 
-export function DesignsBlock({ surface, designs, checkedPictures, count, section, hasSubslides }: {
+export function DesignPictureGroups({ surface, designs, checkedPictures, retainedPictures, currentPicture, gallery, trying }: {
   surface: PanelSurface
   designs: Design[]
   checkedPictures: VariantPictureMarks
+  retainedPictures: VariantPictureMarks
+  currentPicture?: string
+  gallery?: boolean
+  trying?: string
+}) {
+  return <>{groupDesigns(designs).map(({ label, items }, index) =>
+    <section className="tw-design-family" key={label} aria-label={label}>
+      <h4>{label}</h4>
+      <RightPanelPictures {...surface} group={(gallery ? 'gallery-' : 'design-') + index} choices={items}
+        columns={gallery ? 'auto' : 2} checkedPictures={checkedPictures} retainedPictures={retainedPictures}
+        currentPicture={currentPicture} trying={trying} />
+    </section>)}</>
+}
+
+export function DesignsBlock({ surface, designs, checkedPictures, retainedPictures, currentPicture, count, section, hasSubslides }: {
+  surface: PanelSurface
+  designs: Design[]
+  checkedPictures: VariantPictureMarks
+  retainedPictures: VariantPictureMarks
+  currentPicture?: string
   count: number
   section: boolean
   hasSubslides: boolean
 }) {
   const fit = designs.filter(design => !design.structure && !design.unavailable &&
-    (!design.check || pictureMarkUrl(checkedPictures[design.label])))
-  const current = fit.find(design => design.current)
-  const shown = current && fit.indexOf(current) >= count
-    ? [current, ...fit.slice(0, count - 1)] : fit.slice(0, count)
+    (design.current || !isGreyMark(checkedPictures[design.label])))
+  const shown = designPictureOrder(fit).slice(0, count)
   return <div className="tw-right-designs">
     <PageHead label={section ? 'Slides in this section' : fit.length ? 'Designs for this slide' : 'Designs'} aspect="design" onCopy={fit.length ? surface.onCopy : undefined} />
     {!fit.length ? <p className="tw-right-origin">{hasSubslides
       ? 'This slide has two sides. Select one in the sidebar to change it.'
       : 'This slide shows only its title. Add a point under the title to see designs.'}</p> :
-      <RightPanelPictures {...surface} group="design" choices={shown} columns={2}
-        pendingPicture={section ? sectionModePicture : undefined} checkedPictures={checkedPictures} />}
+      section ? <RightPanelPictures {...surface} group="design" choices={shown} columns={2}
+        pendingPicture={section ? sectionModePicture : undefined} checkedPictures={checkedPictures}
+        retainedPictures={retainedPictures} currentPicture={currentPicture} />
+        : <DesignPictureGroups surface={surface} designs={shown} checkedPictures={checkedPictures}
+          retainedPictures={retainedPictures} currentPicture={currentPicture} />}
   </div>
 }
 

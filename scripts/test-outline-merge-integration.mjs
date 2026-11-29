@@ -363,15 +363,18 @@ try {
   const end = workspace.indexOf('\n  }',begin)+4
   const js = ts.transpileModule(workspace.slice(begin,end),{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText
   let epoch = {}, doc = {path:'/fixture',base:'old',epoch}, queued, calls=0, sentHashes=[]
-  const writeWorkspace = Function('editorReadRef','queueOutlineWrite','window', js+';return writeOutline')(
+  const savedTitles = []
+  const writeWorkspace = Function('editorReadRef','queueOutlineWrite','window','recordSavedTalkTitle', js+';return writeOutline')(
     {current:()=>doc}, (_p,work)=>new Promise(resolve=>queued=()=>Promise.resolve(work()).then(resolve)),
-    {tw:{talk:{writeOutline:async(_p,_t,opts)=>{calls++;sentHashes.push(opts?.expectedDiskHash);return {ok:true}}}}})
+    {tw:{talk:{writeOutline:async(_p,_t,opts)=>{calls++;sentHashes.push(opts?.expectedDiskHash);return {ok:true,content:'saved payload'}}}}},
+    (path,text)=>savedTitles.push({path,text}))
   let waiting = writeWorkspace('/fixture','payload')
   doc = {...doc,base:'save receipt changed the text',epoch}
   await queued(); assert.equal((await waiting).ok,true); assert.equal(calls,1)
   waiting = writeWorkspace('/fixture','stale payload')
   doc = {...doc,epoch:{}}
   await queued(); assert.equal(await waiting,false); assert.equal(calls,1)
+  assert.deepEqual(savedTitles,[{path:'/fixture',text:'saved payload'}], 'only the acknowledged write updates the saved title')
   doc={...doc,diskHash:'other-talk-version'}
   waiting=writeWorkspace('/closed-fixture','closed payload')
   await queued(); assert.equal((await waiting).ok,true)

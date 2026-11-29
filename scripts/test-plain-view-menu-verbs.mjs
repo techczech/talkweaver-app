@@ -519,8 +519,11 @@ for (const open of OPEN_PATTERN_TOKENS) {
   assert.ok(OPEN_EXAMPLES[open.key], `an example for the open-pattern token ${open.key} (add one above)`)
   registered.set(OPEN_EXAMPLES[open.key], 'open')
 }
-assert.equal(DYNAMIC_PATTERNS.length, 3, 'an example for every dynamic pattern (add one below)')
-for (const token of ['countdown-digits-5m', 'sidebar-30', 'page-60']) registered.set(token, 'dynamic')
+const dynamicExamples = ['quote-from-text', 'countdown-digits-5m', 'sidebar-30', 'page-60']
+for (const pattern of DYNAMIC_PATTERNS) {
+  assert.ok(dynamicExamples.some(token => new RegExp(pattern.source).test(token)), `an example for ${pattern.source}`)
+}
+for (const token of dynamicExamples) registered.set(token, 'dynamic')
 // Not in the registry at all: kept as written too.
 for (const token of ['title-icon=lucide:star', 'note="a, b"', 'notes', 'unknownword', 'x=1']) registered.set(token, 'unregistered')
 const aloneWrites = (token) => factsAt(`## S\n\n### A\n{${token}}\n- a\n`, 3).tokens.some((t) => t.writesLayout)
@@ -532,7 +535,7 @@ for (const token of registered.keys()) {
 }
 // The attr keys through which a registered token writes a layout: the compiler's authored decision
 // (authored-layout.mjs) and the list style. A new one here is a new kind of token the verbs remove: look before adding it.
-assert.deepEqual([...layoutKeys].sort(), ['blocks', 'cards', 'chart', 'cols', 'contrast', 'curve', 'equation', 'layout', 'liststyle', 'statement', 'statement-align', 'statement-bar', 'statement-bg', 'statement-sidebar', 'timeline'])
+assert.deepEqual([...layoutKeys].sort(), ['blocks', 'cards', 'chart', 'cols', 'contrast', 'curve', 'equation', 'layout', 'liststyle', 'quoteFromText', 'statement', 'statement-align', 'statement-bar', 'statement-bg', 'statement-sidebar', 'timeline'])
 // The brief's four: option tokens that decide a layout alone are layout-writing …
 for (const token of ['cols=3', 'cards=stepped', 'statement-bg=full', 'contrast=rows']) assert.ok(aloneWrites(token), `{${token}} writes a layout`)
 // … and a number of cards per phone ({cards=3}) is not the cards layout.

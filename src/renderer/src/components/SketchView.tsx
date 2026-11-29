@@ -6,7 +6,7 @@ import ModeBack from './ModeBack'
 import '../sketch.css'
 
 export default function SketchView({ talkTitle, name, text, error, sketches, onChange, onOpen, onRename,
-  onCopyDraft, onSaveElsewhere, onDiscard, onBack, toolbar, used, detached = false, frozen = false, children }: {
+  onCopyDraft, onSaveElsewhere, onDiscard, onBack, toolbar, viewSwitch, used, detached = false, frozen = false, children }: {
   talkTitle: string
   name: string
   text: string
@@ -23,6 +23,7 @@ export default function SketchView({ talkTitle, name, text, error, sketches, onC
   frozen?: boolean
   used?: { day: string; show: () => void }
   toolbar?: ReactNode
+  viewSwitch?: ReactNode
   children?: ReactNode
 }) {
   const [menu, setMenu] = useState(false)
@@ -60,6 +61,7 @@ export default function SketchView({ talkTitle, name, text, error, sketches, onC
       <ModeBack talkTitle={children ? 'the sketch' : talkTitle} onBack={onBack} />
       <span className="tw-sketch-chip is-warning"><NotebookPen size={13} aria-hidden="true" />Sketch · not in the talk yet</span>
       <div className="tw-sketch-actions">{toolbar}</div>
+      {viewSwitch}
     </div>
     {children ?? <div className="tw-sketch-page">
       {used && <div className="tw-sketch-notice is-warning" role="status">

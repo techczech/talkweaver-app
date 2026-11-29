@@ -22,6 +22,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { EventEmitter } from 'node:events'
 import { fileURLToPath } from 'node:url'
+import { runInNewContext } from 'node:vm'
 import {
   SECRET_ARGUMENT_ERROR, SETUP_JSON_FORMAT, UNKNOWN_COMMAND_ERROR, NO_TOKEN_INPUT_ERROR, ONE_TOKEN_ERROR, KEYS_INPUT_ERROR,
   ENDPOINT_ERROR, BUCKET_ERROR, PATH_ERROR, ACCOUNT_ID_ERROR, SITE_NAME_ERROR, SHARE_DOMAIN_ERROR, TOKEN_PIPE_HINT,
@@ -552,14 +553,33 @@ try {
   // The instance lock and heap switches are ordered at entry-point startup.
   const indexSource = readFileSync(new URL('../src/main/index.ts', import.meta.url), 'utf8')
   const top = indexSource.slice(0, indexSource.indexOf('// Renderer heap headroom'))
-  // (0.42: `settings` takes no lock, as the settings file has its own; setup still takes the app's.)
-  assert.match(top, /const holdsInstanceLock = SETTINGS_ARGS \|\| AGENT_ARGS \|\| \(PUBLISH_ARGS && !publishNeedsLock\)\s*\? false : app\.requestSingleInstanceLock\(SETUP_ARGS \|\| publishNeedsLock \? SETUP_LOCK_DATA : undefined\)/, 'setup and publishing take the same lock as the app')
+  const lockDeclaration = top.match(/^const holdsInstanceLock = [^\n]*\n[ \t]+[^\n]*/m)?.[0]
+  assert.ok(lockDeclaration, 'the entry point declares its instance lock')
+  const quiet = { talkweaverSetup: true }
+  const lockFor = (mode, allowed = true) => {
+    const calls = []
+    const held = runInNewContext(lockDeclaration + '\nholdsInstanceLock', {
+      SETTINGS_ARGS: null, AGENT_ARGS: null, SETUP_ARGS: null, PUBLISH_ARGS: null, TALK_ARGS: null,
+      publishNeedsLock: false, talkNeedsLock: false, SETUP_LOCK_DATA: quiet,
+      app: { requestSingleInstanceLock: data => { calls.push(data); return allowed } },
+      ...mode
+    })
+    return { held, calls }
+  }
+  for (const mode of [{ SETTINGS_ARGS: [] }, { AGENT_ARGS: [] }, { PUBLISH_ARGS: [] }, { TALK_ARGS: [] }]) {
+    assert.deepEqual(lockFor(mode), { held: false, calls: [] }, 'read-only or separately locked commands skip the app lock')
+  }
+  for (const mode of [{ SETUP_ARGS: [] }, { PUBLISH_ARGS: [], publishNeedsLock: true }, { TALK_ARGS: [], talkNeedsLock: true }]) {
+    assert.deepEqual(lockFor(mode), { held: true, calls: [quiet] }, 'headless writes take the app lock quietly')
+    assert.deepEqual(lockFor(mode, false), { held: false, calls: [quiet] }, 'a held app lock is reported to the command')
+  }
+  assert.deepEqual(lockFor({}), { held: true, calls: [undefined] }, 'normal startup takes the app lock')
   assert.match(top, /const SETTINGS_ARGS = SETUP_ARGS \? null :/, 'a setup command is never a settings command')
   const setupBranch = top.slice(top.indexOf('if (SETUP_ARGS) {'), top.indexOf('} else if (!holdsInstanceLock)'))
   assert.match(setupBranch, /if \(!holdsInstanceLock\) \{[\s\S]*?appOpenRefusal\(SETUP_ARGS\)[\s\S]*?app\.exit\(1\)\n  \}/, 'no lock: the refusal, exit 1')
   assert.ok(!setupBranch.includes("on('second-instance'"), 'the setup process listens for no second launch')
   assert.match(top, /talkweaverSetup === true\) return/, 'an open app brings nothing forward for a refused setup')
-  assert.match(indexSource, /app\.on\('activate', \(\) => \{\s*\/\/[^\n]*\n\s*if \(SETUP_ARGS \|\| PUBLISH_ARGS \|\| !holdsInstanceLock\) return/, 'activate opens no window for headless setup or publishing')
+  assert.match(indexSource, /app\.on\('activate', \(\) => \{\s*\/\/[^\n]*\n\s*if \(SETUP_ARGS \|\| PUBLISH_ARGS \|\| TALK_ARGS \|\| !holdsInstanceLock\) return/, 'activate opens no window for headless setup, publishing or talk metadata')
   for (const gone of ['setup-changes', 'setup:changed', 'onSetupChanged', 'deferredVerifyMs', '.settled()']) assert.ok(!indexSource.includes(gone), `no ${gone} left in the main process`)
   ok('TalkWeaver open on the same folder: setup takes its lock or refuses at once with exit 1 and the fixed sentence (--json: state app-open)')
 

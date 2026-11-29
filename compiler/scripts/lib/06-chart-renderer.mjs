@@ -150,3 +150,10 @@ export function parseChartListSource(source) {
   );
   return { ...parsed, invalidLines };
 }
+
+
+// Ocean's horizontal layout reads the same measured length from a CSS property.
+export function withOceanBarWidths(html) {
+  if (!html.includes('class="chart-bar"')) return html;
+  return html.replace(/class="chart-bar" style="height:(\d+(?:\.\d+)?)%"/g, 'class="chart-bar" style="height:$1%;--bar:$1%"');
+}

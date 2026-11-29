@@ -15,6 +15,7 @@ import {
 } from '../../../compiler/scripts/lib/03-object-token.mjs'
 import {
   closedHtmlComments,
+  readNodeHeading,
   isNotesCloseLine,
   isNotesOpenLine
 } from '../../../compiler/scripts/lib/outline-regions.mjs'
@@ -66,6 +67,7 @@ export interface UnclosedComment {
 export interface OutlineObjectRegions {
   /** One per line (split on `\n`), the plain-view reading. */
   kinds: RegionLineKind[]
+  headingLevels: number[]
   /** Line start offsets; `lineStarts[lines]` is the text length + 1. */
   lineStarts: number[]
   frontmatterLines: number
@@ -92,6 +94,7 @@ export function readOutlineObjectRegions(text: string): OutlineObjectRegions {
   const read = body.split('\n')
   const frontmatterLines = fmEnd > 0 ? newlines + 1 : 0
   const kinds: RegionLineKind[] = new Array(raw.length)
+  const headingLevels = new Array<number>(raw.length).fill(0)
   const inFence: boolean[] = new Array(raw.length).fill(false)
   const inNotes: boolean[] = new Array(raw.length).fill(false)
   const fences: FenceExtent[] = []
@@ -121,9 +124,11 @@ export function readOutlineObjectRegions(text: string): OutlineObjectRegions {
       continue
     }
     if (blanked) { kinds[i] = 'comment'; continue }
-    if (/^#\s+(.+)/.test(line) && !line.startsWith('##')) { kinds[i] = 'outline'; continue }
-    // The compiler's NODE_RE (plain-view-outline-lines.ts): a heading ends an unclosed notes block.
-    if (/^(#{2,6})\s+(.+)/.test(line)) {
+    if (/^#\s+(.+)/.test(line) && !line.startsWith('##')) { kinds[i] = 'outline'; headingLevels[i] = 1; continue }
+    // A titled heading ends an unclosed notes block. An empty title keeps that block opaque.
+    const heading = readNodeHeading(line, read, i, note !== null)
+    if (heading) {
+      headingLevels[i] = heading.level
       if (note) {
         inNotes[i] = false
         notes.push({ start: note.start, close: -1, end: i, closed: false })
@@ -177,5 +182,5 @@ export function readOutlineObjectRegions(text: string): OutlineObjectRegions {
   const lastClose = comments.length ? comments[comments.length - 1].to : bodyOffset
   const stray = text.indexOf('<!--', lastClose)
   if (stray >= 0) unclosedComments.push({ from: stray, line: lineOf(stray) })
-  return { kinds, lineStarts, frontmatterLines, fences, notes, comments, unclosedComments, inFence, inNotes }
+  return { kinds, headingLevels, lineStarts, frontmatterLines, fences, notes, comments, unclosedComments, inFence, inNotes }
 }

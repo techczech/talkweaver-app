@@ -1,6 +1,6 @@
 // Shared harness for editor DOM tests: the real React Editor (both views) in Playwright's bundled
 // Chromium, with IPC replaced by a fixture outline that records every write. `|` marks the caret.
-import { copyFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { tmpdir } from 'node:os'
 import { pathToFileURL } from 'node:url'
@@ -26,7 +26,7 @@ import {pasteTextAtSelection, pasteBlockAtSelection} from './src/renderer/src/ex
 import {detectObjectBlocks} from './src/renderer/src/extensions/objectBlocks/detect.ts'
 import {runActionBarEditing} from './src/renderer/src/components/actionBar/editing-command.ts'
 import {insertSpeakerNotes} from './src/renderer/src/extensions/objectBlocks/commands.ts'
-let source='', mode='plain', serial=0
+let source='', mode='plain', serial=0, focusRange=null, rows=[]
 const root=createRoot(document.getElementById('root'))
 window.writes=[]
 window.previewPages={}
@@ -36,10 +36,10 @@ window.tw={talk:{readOutline:()=>Promise.resolve(source),writeOutline:async(p,te
  staticPreview:async (path,ref)=>{window.previewReads.push([path,ref]);return window.previewPages[ref]??null}
 }}
 function Fixture(){
- return <Editor talk={{outlinePath:'/fixture.md',path:'/',slug:'fixture',title:'Fixture'}} content={source} viewMode={mode} onContentChange={()=>{}} onSectionChild={line=>window.sectionChild=line} registerEditorCommands={c=>window.cmd=c} registerInsert={f=>window.insertAtCaret=f} registerInsertObject={f=>window.insertObject=f}/>
+ return <Editor talk={{outlinePath:'/fixture.md',path:'/',slug:'fixture',title:'Fixture'}} content={source} viewMode={mode} focusRange={focusRange} slideTextPanel={Boolean(focusRange)} objectPaintAt={line => rows.find(row => row.source_line === line)?.object_paint} onContentChange={()=>{}} onSectionChild={line=>window.sectionChild=line} registerEditorCommands={c=>window.cmd=c} registerInsert={f=>window.insertAtCaret=f} registerInsertObject={f=>window.insertObject=f}/>
 }
 window.view=()=>EditorView.findFromDOM(document.querySelector('.cm-editor'))
-window.mount=(text,nextMode)=>{source=text;mode=nextMode;serial++;window.writes=[];window.sectionChild=null;flushSync(()=>root.render(<Fixture key={serial}/>))}
+window.mount=(text,nextMode,range,nextRows)=>{source=text;mode=nextMode;focusRange=range;rows=nextRows;serial++;window.writes=[];window.sectionChild=null;flushSync(()=>root.render(<Fixture key={serial}/>))}
 window.setCaret=(anchor,head)=>{const v=window.view();v.focus();v.dispatch({selection:EditorSelection.single(anchor,head??anchor)})}
 window.shown=()=>{const v=window.view();const r=v.state.selection.main;const t=v.state.doc.toString();if(r.empty)return t.slice(0,r.head)+'|'+t.slice(r.head);return t.slice(0,r.from)+'['+t.slice(r.from,r.to)+']'+t.slice(r.to)}
 window.undoAll=()=>{const v=window.view();while(undoDepth(v.state)>0)undo(v)}
@@ -63,9 +63,10 @@ window.entry={
     outfile: join(scratch, 'harness.js'), logLevel: 'silent'
   })
   // The app's own stylesheet, so object headers, buttons and the gap look as they do in the app.
-  for (const file of ['styles.css', 'app-theme.css', 'chart-widget.css']) {
-    copyFileSync(join(root, 'src/renderer/src', file), join(scratch, file))
-  }
+  await build({
+    entryPoints: [join(root, 'src/renderer/src/styles.css')],
+    bundle: true, outfile: join(scratch, 'styles.css'), logLevel: 'silent'
+  })
   const csp = appCsp ? readFileSync(join(root, 'src/renderer/index.html'), 'utf8')
     .match(/<meta\s+http-equiv="Content-Security-Policy"[^>]+>/)?.[0] : ''
   if (appCsp && !csp) throw new Error('Missing app CSP')
@@ -79,7 +80,7 @@ window.entry={
   await page.goto(pathToFileURL(join(scratch, 'fixture.html')).href)
 
   /** Mount `marked` (caret at the first `|`, or, with no `|`, a selection `[...]`) in a view mode. */
-  async function mount(marked, mode) {
+  async function mount(marked, mode, range = null, rows = []) {
     let anchor, head
     let text = marked
     if (marked.includes('[') && !marked.includes('|')) {
@@ -89,7 +90,7 @@ window.entry={
       anchor = head = marked.indexOf('|'); text = marked.replace('|', '')
     }
     if (fileBacked) writeFileSync(outlinePath, text)
-    await page.evaluate(({ text, mode }) => window.mount(text, mode), { text, mode })
+    await page.evaluate(({ text, mode, range, rows }) => window.mount(text, mode, range, rows), { text, mode, range, rows })
     await page.waitForFunction((t) => window.view()?.state.doc.toString() === t, text)
     await page.evaluate(({ anchor, head }) => window.setCaret(anchor, head), { anchor, head })
     await page.waitForTimeout(50)

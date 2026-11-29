@@ -392,6 +392,19 @@ export const TRIGGER_DICTIONARY = {
 
 export const DYNAMIC_PATTERNS = [
   {
+    "source": "^quote-from-text$",
+    "resolution": [
+      {
+        "key": "layout",
+        "value": "quote"
+      },
+      {
+        "key": "quoteFromText",
+        "value": "yes"
+      }
+    ]
+  },
+  {
     "source": "^countdown-(digits|bar)-(.+)$",
     "resolution": [
       {

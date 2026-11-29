@@ -17,6 +17,7 @@ import { renderBlock } from '../compiler/scripts/lib/06-block-renderers.mjs'
 import { applySlideMonochrome, iconSvg } from '../compiler/scripts/lib/05-icons.mjs'
 import { parseHeadingAttrs, headingIconIsAuthored } from '../compiler/scripts/lib/02-triggers-layout.mjs'
 import { prepareSource } from '../compiler/scripts/lib/08-source-adapters.mjs'
+import { buildPerSlideProjections } from '../compiler/scripts/lib/10-projections.mjs'
 import { extractSlides, extractStyles } from '../compiler/scripts/lib/04-html-extraction.mjs'
 import { buildShareHtml } from '../compiler/scripts/lib/09-output-builders.mjs'
 import { VALUE_TRIGGER_DICTIONARY } from '../compiler/scripts/lib/trigger-dictionary.generated.mjs'
@@ -287,7 +288,7 @@ const rawTokens = (root) => (root.textContent.match(/\{(?:icon|title-icon)=[^}]*
 {
   const { model: m, doc } = await compileText([
     '---', 'title: Phone etiquette', 'auto_title_slide: false', 'auto_thanks_slide: false', '---', '',
-    '### Where to call {icon=lucide:phone! title-icon=above}', '{id=call}', '',
+    '### Where to call {icon=lucide:phone! title-icon=above}', '{id=call}{plainlist}', '',
     'Keep phones silent. {icon=bell!}', '', '- Take a call in the room {icon=lucide:phone!}', '',
     '### Studio rules', '{id=rules}{iconlist}', '',
     '- Do not call while recording {icon=lucide:phone!}', '- Use headphones {icon=lucide:headphones}', '',
@@ -320,6 +321,46 @@ const rawTokens = (root) => (root.textContent.match(/\{(?:icon|title-icon)=[^}]*
     ok(!output.querySelector('[data-id=rules] li:nth-child(2) [data-icon-cross]'), 'an adjacent ordinary icon stays unchanged')
     eq([...output.querySelectorAll('section.slide')].flatMap(rawTokens), [], 'no raw authoring tokens are visible')
   }
+}
+
+// Actual compiler output and the projection used by Designs/Grid.
+{
+  const outline = [
+    '---', 'title: Assigned point icons', 'auto_title_slide: false', 'auto_thanks_slide: false',
+    'defaults:', '  title: top', '---', '',
+    '### No icons {id=plain}', '', '- Read', '- Write', '',
+    '### One icon {id=assigned}', '', '- Read', '- Write {icon=lucide:pen}', '',
+    '### Shortcode {id=shortcode}', '', '- Read', '- Write :pen:', '',
+    '### Brand group {id=brand}', '', '- Mail svgl:gmail', '- Calendar :svgl:google-calendar:', '',
+    '### Explicit plain {id=pinned}', '{plainlist}', '', '- Read', '- Write {icon=lucide:pen}', '',
+    '### Explicit list {id=explicit-list}', '{list}', '', '- Read', '- Write {icon=lucide:pen}', '',
+    '### Explicit annotation {id=annotated}', '{annotated}', '', '- Read {icon=lucide:pen}', '  - On Monday', ''
+  ].join('\n')
+  const { model: rendered, slide } = await compileText(outline)
+  const rows = new Map(buildPerSlideProjections(rendered, 'assigned-point-icons').map(row => [row.slide_id, row]))
+  ok(slide('plain').querySelector('.fl-plain'), 'no assigned icon keeps regular bullets')
+  for (const id of ['assigned', 'shortcode']) {
+    const section = slide(id)
+    ok(section.querySelector('.fl-iconlist-list li:nth-child(2) .fl-icon svg'), 'a pin on the second point draws an icon row')
+    ok(!section.textContent.includes(':pen:'), 'the shortcode stays out of the rendered text')
+    eq(rows.get(id).automatic_list_style, 'icons', 'the Inspector receives the automatic style')
+    eq(rows.get(id).automatic_list_variant, 'list', 'the Inspector receives the rendered shape')
+  }
+  eq(slide('brand').querySelectorAll('.fl-cards svg[data-brand]').length, 2, 'short all-brand items use logo boxes')
+  eq(rows.get('brand').automatic_list_style, 'logos', 'the brand treatment is projected')
+  eq(rows.get('brand').automatic_list_variant, 'boxes', 'the compiled boxes treatment is projected')
+  ok(slide('pinned').querySelector('.fl-plain .fl-inline-icon svg'), 'explicit plain keeps bullets and draws the assigned icon')
+  eq(rows.get('pinned').automatic_list_style, undefined, 'explicit choices are not marked automatic')
+  const explicitList = slide('explicit-list')
+  eq(explicitList.dataset.layout, 'list', 'the explicit list keeps its layout')
+  ok(explicitList.querySelector('.fl-plain li:nth-child(2)[data-pinned-list-marker] .fl-inline-icon svg'), 'the assigned icon replaces its bullet')
+  eq(explicitList.querySelectorAll('li[data-pinned-list-marker]').length, 1, 'points without an assigned icon keep their bullets')
+  ok(slide('annotated').querySelector('.fl-annotated .fl-inline-icon svg'), 'explicit annotation keeps the glyph beside the label')
+  eq(rows.get('annotated').automatic_list_style, undefined, 'the authored annotated layout keeps its own shape')
+  const prior = await compileText(outline.replace('- Write {icon=lucide:pen}', '- Write'))
+  const priorRow = buildPerSlideProjections(prior.model, 'assigned-point-icons').find(row => row.slide_id === 'assigned')
+  eq(rows.get('assigned').content_hash, priorRow.content_hash, 'assigning an icon keeps the slide’s text identity')
+  ok(rows.get('assigned').thumbnail_hash !== priorRow.thumbnail_hash, 'assigning the first icon changes the thumbnail identity')
 }
 
 // ── Styles: only the new markup is selected ─────────────────────────────────

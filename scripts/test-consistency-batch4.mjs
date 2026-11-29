@@ -3,7 +3,7 @@
 //   - the Slide outline's section numbers (§n) and layout marks come from the margin's labels and the compiled rows, the strip's own text;
 //   - the Markdown gutter numbers the title slide on the `# ` heading when the file opens with front matter;
 //   - the presenter's counters are slide numbers out of the slides, not beat positions (the 43-vs-45 defect);
-//   - Recent starts collapsed; every workspace mode draws the one shared back control and none keeps its old route.
+//   - the Vault sidebar remembers its view and defaults to Folders; every workspace mode draws the one shared back control and none keeps its old route.
 // The real app is checked by e2e/diagnose-consistency-batch4.mjs.
 import { readPresenterTemplate } from '../compiler/scripts/lib/presenter-template.mjs'
 import { strict as assert } from 'node:assert'
@@ -57,8 +57,13 @@ assert.match(presenter, /function slideNumberOfBeat\(beatIndex\) \{\s*return sli
 // R7: the margin says §n, as the outline does.
 assert.equal(marginWord({ kind: 'section', sectionNumber: '2.1' }), '§2.1')
 
-// R8: Recent starts collapsed.
-assert.match(read('src/renderer/src/components/talklist/TalkList.tsx'), /localStorage\.getItem\('tw-recent-shown'\) === '1'/, 'Recent starts collapsed')
+// R8: the Vault sidebar defaults to Folders and keeps the last selected view.
+const talkList = read('src/renderer/src/components/talklist/TalkList.tsx')
+assert.match(talkList, /localStorage\.getItem\('tw-recent-shown'\) === '1' \? 'Recent' : 'Folders'/)
+assert.match(talkList, /localStorage\.setItem\('tw-recent-shown', view === 'Recent' \? '1' : '0'\)/)
+const app = read('src/renderer/src/App.tsx')
+assert.match(app, /useState\(readVaultSidebarView\)/)
+assert.match(app, /onSideViewChange=\{view => \{\s*setVaultSideView\(view\)\s*rememberVaultSidebarView\(view\)/)
 
 // R16: one shared back control in every mode, and the old routes are gone.
 const gallery = read('src/renderer/src/components/vault-gallery/VaultGallery.tsx')

@@ -76,7 +76,7 @@ export const REBINDABLE: Readonly<Record<string, string>> = {
   'research.insert-here': 'research-insert-here',
   'research.retry': 'research-retry',
 
-  'app.sidebar-talks': 'sidebar.talks',
+  'app.sidebar-talks': 'sidebar.vault',
   'app.sidebar-outline': 'sidebar.outline',
   'app.sidebar-toggle': 'sidebar.toggle',
   'editor.new-slide': 'new-slide',

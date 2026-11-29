@@ -1,6 +1,7 @@
 import { chartObjectTokenAt, parseMarkdownFenceOpeningLine, isMarkdownFenceClosingLine } from "./03-object-token.mjs";
 import { parseHeadingAttrs, parseTriggerLine, headingIconGroups } from "./02-triggers-layout.mjs";
 import { TRIGGER_ONLY_RE, duplicateIdWarning, resolveSlideId, slideIdsInPrelude } from "./slide-id.mjs";
+import { readNodeHeading } from "./outline-regions.mjs";
 
 // =============================================================================
 // 14. Outline → tree parser — every heading is a node (heading-slide-model, Task 1)
@@ -218,19 +219,20 @@ export function parseOutlineTree(text) {
     // `##`–`######` — opens a Node. A new heading implicitly closes an unterminated
     // `:::notes` block (same reset as the reference scan loop's `##`/`###` handlers in
     // 08-source-adapters.mjs) — otherwise the new node's body would leak into notesLines.
-    if ((m = line.match(/^(#{2,6})\s+(.+)/))) {
+    const heading = readNodeHeading(line, lines, li, inNotes);
+    if (heading) {
       inNotes = false;
-      const level = m[1].length;
+      const { level, title: wording } = heading;
       while (stack.length > 1 && top().level >= level) stack.pop();
       const parent = top();
       if (parent.level !== 0 && level - parent.level > 1) {
         warnings.push(`heading-level-gap:${li + 1}`);
       }
-      const parsed = parseHeadingWithWarnings(m[2], warnings);
+      const parsed = parseHeadingWithWarnings(wording, warnings);
       const node = makeNode(level, parsed.title, parsed.attrs, li + 1, line);
       parent.children.push(node);
       stack.push(node);
-      const ownIcon = headingIconGroups(m[2]).key;
+      const ownIcon = headingIconGroups(wording).key;
       if (ownIcon) node.titleIcon = ownIcon;
 
       const tl = triggerLineAfter(lines, li);

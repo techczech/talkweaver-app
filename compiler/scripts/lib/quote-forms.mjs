@@ -179,6 +179,14 @@ export function parseSourceLine(raw) {
   return { raw: String(raw ?? ''), link, isbn, segments, text }
 }
 
+/** An author, a quoted article title and a marked publication are a source line. */
+export function isQuoteBibliography(text) {
+  const { segments } = parseSourceLine(text)
+  return segments.length >= 3 && !segments[0].article &&
+    segments.some(segment => segment.article && !segment.rest) &&
+    segments.some(segment => segment.container)
+}
+
 /**
  * Where the source line's link sits in `raw` as written: `{ index, length }` of the Markdown link,
  * bare URL, `doi:` reference or bare DOI that `parseSourceLine` takes as the link, or null. The same
@@ -978,15 +986,19 @@ function imageOnlyLine(trimmed) {
  * The quotations the compiler would count on the slide's body lines: `>` blocks and promoted quoted paragraphs,
  * found by the lexer's own grammar (quote-grammar.mjs), less practice quotes (annotateQuoteForm skips them).
  */
-function eligibleQuotes(clean) {
-  return scanQuotes(clean).filter((found) => !found.block.practice)
+function slideQuotes(clean, explicit) {
+  if (explicit) {
+    const only = lonelyContent(clean)
+    if (only && isQuoteBibliography(only.text)) return scanQuotes(clean)
+  }
+  return scanQuotes(clean, explicit)
 }
 
 const cleanLines = (lines) => lines.map((line) => String(line ?? '').replace(/\r$/, ''))
 
 /** How many separate quotations the body lines hold, counted as annotateQuoteForm counts them. */
-export function countQuoteBlocks(lines) {
-  return eligibleQuotes(cleanLines(lines)).length
+export function countQuoteBlocks(lines, explicit = false) {
+  return slideQuotes(cleanLines(lines), explicit).filter(found => !found.block.practice).length
 }
 
 /**
@@ -998,7 +1010,7 @@ export function countQuoteBlocks(lines) {
 function promotedTailSource(clean, start, end, cite) {
   const joined = clean.slice(start, end).map((line) => line.trim()).join(' ')
   const text = joined.trim()
-  const closeIdx = Math.max(text.lastIndexOf('"'), text.lastIndexOf('”'))
+  const closeIdx = Math.max(text.lastIndexOf('"'), text.lastIndexOf('”'), text.lastIndexOf('“'), text.lastIndexOf('»'))
   const tail = text.slice(closeIdx + 1)
   const leadMatch = tail.match(/^[.,;:!?]*\s*([—–-]\s*|\()/)
   const leadAt = closeIdx + 1 + (leadMatch ? leadMatch[0].length - leadMatch[1].length : 0)
@@ -1106,7 +1118,7 @@ function sourceOf(clean, found) {
   if (found.foldedLine >= 0) {
     return { index: found.foldedLine, kind: /^\s*[—–]/.test(clean[found.foldedLine]) ? 'dash' : 'bullet' }
   }
-  if (found.kind === 'promoted' && found.block.cite) return promotedTailSource(clean, found.start, found.bodyEnd, found.block.cite)
+  if (found.kind !== 'block' && found.block.cite) return promotedTailSource(clean, found.start, found.bodyEnd, found.block.cite)
   return null
 }
 
@@ -1125,7 +1137,7 @@ function sourceOf(clean, found) {
  * slide's `form=` value, and that value a set form, the address is the source line, as the compiler reads it there:
  * `cite` is the address, `source.kind` is 'address', and `otherContent` is false.
  */
-export function readQuoteSlideLines(lines, token = '') {
+export function readQuoteSlideLines(lines, token = '', explicit = false) {
   const clean = cleanLines(lines)
   let picture = false
   let pictureIndex = -1
@@ -1135,11 +1147,12 @@ export function readQuoteSlideLines(lines, token = '') {
     const image = clean[i].trim().match(IMAGE_LINE_RE)
     if (image && isPictureTarget(image[1])) { picture = true; pictureIndex = i }
   }
-  const scanned = scanQuotes(clean)
+  const scanned = slideQuotes(clean, explicit)
   const found = scanned.find((entry) => !entry.block.practice)
   if (found) {
     const address = addressUnderQuote(clean, found)
-    const shared = { paragraphs: found.block.paragraphs, picture, pictureIndex, hasQuote: true, quoteEnd: found.bodyEnd, address }
+    const shared = { paragraphs: found.block.paragraphs, picture, pictureIndex, hasQuote: true, quoteEnd: found.bodyEnd, address,
+      ...(found.kind === 'explicit' ? { quoteStart: found.start } : {}) }
     if (address && quoteFormIsSet(token)) return { ...shared, cite: address.url, source: { index: address.index, kind: 'address' }, otherContent: false }
     return { ...shared, cite: found.block.cite, source: sourceOf(clean, found), otherContent: otherPaintingContent(clean, found) }
   }

@@ -1,9 +1,9 @@
 // Plain view, ticket 06 (spec T11), changed by house rule R11: the Talk details line.
 //
 // In Plain the frontmatter block (and, when a talk has none, the top of the document) is one line: "Talk details:" and a few
-// words of what is set, a link that opens the Talk tab of the right sidebar, where a talk's details are edited. It rides
+// words of what is set, a link that opens the Talk tab of the right sidebar, where a talk's details are edited. Title actions appear below when applicable. It rides
 // the table's own block decoration (`frontmatterBlockFacet` in frontmatterTable.ts), so the table still shows in Markdown
-// mode and the raw toggle still works. The line holds no field and writes nothing.
+// mode and the raw toggle still works.
 //
 // The caret never rests inside the frontmatter while the line shows: a selection endpoint that lands there is settled to the
 // line after the closing `---` by a selection added after the transaction (the filter below never changes, cancels or
@@ -12,6 +12,7 @@ import { Decoration, EditorView, WidgetType, type DecorationSet } from '@codemir
 import { EditorSelection, EditorState, StateEffect, StateField, type Extension, type Text, type Transaction } from '@codemirror/state'
 import { METADATA_REGISTRY } from '../../../../shared/metadata-registry.ts'
 import { frontmatterBlockFacet, OPEN_TALK_TAB_EVENT, parseFrontmatter, rawField, toggleRawEffect, type Pair } from '../frontmatterTable'
+import { talkTitleActions, titleValues } from '../talkTitleActions.ts'
 import type { ProtectedRegion } from './protectedRegion'
 
 const entryFor = (key: string) => METADATA_REGISTRY.find((m) => m.key === key)
@@ -39,11 +40,11 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, className?: string, t
   return node
 }
 
-type Refresh = (pairs: readonly Pair[]) => void
+type Refresh = (pairs: readonly Pair[], titles: ReturnType<typeof titleValues>) => void
 
 class TalkDetailsWidget extends WidgetType {
-  constructor(readonly pairs: readonly Pair[]) { super() }
-  eq(other: TalkDetailsWidget): boolean { return JSON.stringify(other.pairs) === JSON.stringify(this.pairs) }
+  constructor(readonly pairs: readonly Pair[], readonly titles: ReturnType<typeof titleValues>) { super() }
+  eq(other: TalkDetailsWidget): boolean { return JSON.stringify(other.pairs) === JSON.stringify(this.pairs) && JSON.stringify(other.titles) === JSON.stringify(this.titles) }
   get estimatedHeight(): number { return 52 }
   ignoreEvent(): boolean { return true }
 
@@ -51,7 +52,7 @@ class TalkDetailsWidget extends WidgetType {
   updateDOM(dom: HTMLElement): boolean {
     const refresh = (dom as HTMLElement & { __refresh?: Refresh }).__refresh
     if (!refresh) return false
-    refresh(this.pairs)
+    refresh(this.pairs, this.titles)
     return true
   }
 
@@ -83,13 +84,21 @@ class TalkDetailsWidget extends WidgetType {
     head.append(link, raw)
     wrap.appendChild(head)
 
-    const refresh: Refresh = (pairs) => {
+    let previousTitles: ReturnType<typeof titleValues> | undefined
+    let actions: HTMLElement | undefined
+    const refresh: Refresh = (pairs, titles) => {
       const text = talkDetailsSummary(pairs)
       summary.textContent = text
       title.textContent = text ? 'Talk details:' : 'Talk details'
+      if (JSON.stringify(previousTitles) === JSON.stringify(titles)) return
+      previousTitles = titles
+      actions?.remove()
+      actions = talkTitleActions(view, titles, () => titleValues(view.state, parseFrontmatter(view.state)?.pairs ?? []))
+      wrap.appendChild(actions)
+      view.requestMeasure()
     }
     ;(slot as HTMLElement & { __refresh?: Refresh }).__refresh = refresh
-    refresh(this.pairs)
+    refresh(this.pairs, this.titles)
     wrap.addEventListener('keydown', (e) => {
       if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); view.focus() }
     })
@@ -194,7 +203,7 @@ const panelTheme = EditorView.theme({
 
 export function talkDetailsExtension(): Extension {
   return [
-    frontmatterBlockFacet.of((parsed) => new TalkDetailsWidget(parsed ? parsed.pairs : [])),
+    frontmatterBlockFacet.of((parsed, titles) => new TalkDetailsWidget(parsed?.pairs ?? [], titles)),
     keepOut,
     measureField,
     panelTheme

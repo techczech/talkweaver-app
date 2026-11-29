@@ -264,7 +264,7 @@ for (const menu of ['Insert', 'Tools', 'Present']) {
   assert(block, `${menu} ToolbarMenu exists`)
   assert(!/items=\{\[\s*\{[\s\S]*?label:/.test(block), `${menu} ToolbarMenu must not contain a literal inline item array`)
 }
-assert.match(workspace, /label=\{plainTalkTitle\(activeTalk\.title\)\} title="Talk menu" items=\{toolbarItems\('deck'\)\}/)
+assert.match(workspace, /label=\{plainTalkTitle\(breadcrumbTitle\)\} title="Talk menu" items=\{toolbarItems\('deck'\)\}/)
 assert(workspace.includes("toolbarItems('tools')"), 'Tools toolbar menu is generated from registered placements')
 const handlerBlock = workspace.match(/commandHandlersRef\.current = (?:reportingHandlers\()?\{([\s\S]*?)\n  \}/)?.[1] ?? ''
 const implementedHandlers = [...handlerBlock.matchAll(/^    (?:'([^']+)'|([a-z][\w-]*)):/gm)]

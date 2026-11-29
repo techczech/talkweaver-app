@@ -58,7 +58,7 @@ const headers = () => page.locator('[data-vault-header]')
 const header = (name) => page.locator(`[data-vault-header][data-vault-name="${name}"]`)
 const panelText = () => page.locator('aside.talk-list').innerText()
 const hasTalk = async (title) => (await page.locator(`.tl-tree [data-talk-title="${title}"]`).count()) > 0
-const recentNames = () => page.locator('.tl-recent-name').allInnerTexts()
+const recentNames = () => page.locator('.tl-vault-recent-title').allInnerTexts()
 
 async function typeInto(lineText, marker) {
   await page.locator('.cm-content .cm-line', { hasText: lineText }).first().click()
@@ -121,11 +121,11 @@ try {
   record('the handout is built beside the second vault talk from its own text',
     !!handout?.success && handout.path.startsWith(dirname(B_PATH)) && handoutHtml.includes('Beta slide') && !handoutHtml.includes('Alpha slide'), JSON.stringify(handout))
   await ensureTalksMode(page) // the first edit moved the sidebar to the slide outline
-  const recentToggle = page.locator('.tl-recent-head')
-  if (await recentToggle.getAttribute('aria-expanded') === 'false') await recentToggle.click()
+  const recentToggle = page.getByRole('button', { name: 'Recent', exact: true })
+  if (await recentToggle.getAttribute('aria-pressed') === 'false') await recentToggle.click()
   await page.waitForTimeout(600)
   const names = await recentNames()
-  record('Recent lists talks across both vaults, each with a vault badge', names.includes('Alpha Talk') && names.includes('Beta Talk') && await page.locator('.tl-recent-row .tl-vb').count() >= 2, JSON.stringify(names))
+  record('Recent lists talks across both vaults, each with a vault badge', names.includes('Alpha Talk') && names.includes('Beta Talk') && await page.locator('.vx-tree-row .tl-vb').count() >= 2, JSON.stringify(names))
 
   // ── (D) no folder path anywhere in the panel ──
   const text = await panelText()

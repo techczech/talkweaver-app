@@ -65,7 +65,7 @@ export const SHORTCUT_REGISTRY: ShortcutEntry[] = [
   ...entries('app', [
     ['app.research-panel', '⌘⇧R', ['Mod-Shift-r'], 'Research', 'Opens or closes the docked research panel.', 'Research'],
     ['app.research-find', '⌘⌥R', ['Mod-Alt-r'], 'Find in research…', 'Opens the research quick picker. Option keeps the panel toggle on Command-Shift-R.', 'Research'],
-    ['app.sidebar-talks', '⌘⇧T', ['Mod-Shift-t'], 'Open Talks panel search', 'Opens the Talks sidebar and moves focus to its search field.', 'Sidebar'],
+    ['app.sidebar-talks', '⌘⇧T', ['Mod-Shift-t'], 'Search talks in Vault', 'Opens the Vault sidebar and moves focus to its search field.', 'Sidebar'],
     ['app.sidebar-outline', '⌘⇧O', ['Mod-Shift-o'], 'Open Slide outline search', 'Opens the slide outline sidebar and moves focus to its search field.', 'Sidebar'],
     ['app.sidebar-toggle', '⌘⇧[ / ⌘\\', ['Mod-Shift-[', 'Mod-\\'], 'Collapse or expand sidebar', 'Toggles the current sidebar without changing its selected mode.', 'Sidebar'],
     ['app.settings', '⌘,', ['Mod-,'], 'Settings', 'Opens or closes the application settings panel.', 'App'],
@@ -126,7 +126,7 @@ export const SHORTCUT_REGISTRY: ShortcutEntry[] = [
     ['editor.jump-prev', '⌘⌥←', ['Mod-Alt-ArrowLeft'], 'Previous heading', 'Moves the caret to the preceding slide heading.', 'Navigate'],
     ['editor.jump-next', '⌘⌥→', ['Mod-Alt-ArrowRight'], 'Next heading', 'Moves the caret to the following slide heading.', 'Navigate'],
     ['editor.delete-slide', '⌘⇧⌫', ['Mod-Shift-Backspace'], 'Delete current slide', 'Deletes the current heading, its body, and its protected trigger line.', 'Reorder'],
-    ['editor.title-continue', '↵', ['Enter'], 'Enter from a title', 'At the very start of a slide title, opens a new line above it. Anywhere else in the title, moves the caret past the protected Trigger line onto the first body line, opening a line there when the slide begins with an object.', 'Lists'],
+    ['editor.title-continue', '↵', ['Enter'], 'Enter from a title', 'In Slide text, moves from anywhere in the title to the body. In Outline and Markdown, opens a line above at the start of a title and moves into the body elsewhere.', 'Lists'],
     ['editor.protected-line-continue', '↵', ['Enter'], 'Enter from a protected line', 'Moves from a canonical Trigger line to its body, or from a block object token to its first list item, without splitting the structural line.', 'Objects'],
     ['editor.list-continue', '↵', ['Enter'], 'Continue list', 'Continues a list or exits it when the current item is empty.', 'Lists'],
     ['editor.quote-paragraph', '⇧↵', ['Shift-Enter'], 'New paragraph in a quotation', 'Shift-Enter: new paragraph in a quotation. Starts a new paragraph inside the quotation, with a bare marker line between the two.', 'Lists'],

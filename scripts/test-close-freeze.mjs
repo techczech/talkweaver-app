@@ -32,8 +32,9 @@ await test('save acknowledgement after undo is clean without adopting ids; a new
     const identity = { ids: ['new'], replay: true }
     let acknowledged
     const wiring = {
-      useCallback: fn => fn, saveTimerRef: { current: null }, cleanDocumentRef: { current: baseline },
-      editorRevision: { current: () => 2 }, outlineDiskChanges: { isDiscarded: () => false },
+      useCallback: fn => fn, saveTimerRef: { current: null }, retrySaveTimerRef: { current: null },
+      cleanDocumentRef: { current: baseline },
+      editorRevision: { current: () => 2 }, outlineDiskChanges: { isDiscarded: () => false, recovery: () => null },
       queueOutlineWrite: async (_path, work) => work(),
       textForSave: (_state, text) => text, acknowledgedIds: { current: new WeakMap() },
       captureOutlineIdentity: () => ({ options: () => identity, acknowledge: saved => { acknowledged = saved } }),

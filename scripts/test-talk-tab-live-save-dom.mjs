@@ -8,7 +8,7 @@ import { chromium } from 'playwright'
 
 const scratch = mkdtempSync(join(tmpdir(), 'tw-talk-metadata-'))
 const outline = join(scratch, 'fixture-outline.md')
-const initial = '---\ntitle: Original title\nevent: Original event\nprework: original-work\noutline_version: 2\n---\n\n# Separate heading\n\n## Section {id=section}\n\n### First slide {id=first}\n\nBody\n\n### Second slide {id=second}\n'
+const initial = '---\ntitle: Original title\nevent: Original event\nprework: original-work\noutline_version: 2\n---\n\n# Separate heading: notes\n\n## Section {id=section}\n\n### First slide {id=first}\n\nBody\n\n### Second slide {id=second}\n'
 writeFileSync(outline, initial)
 let browser
 try {
@@ -96,14 +96,37 @@ createRoot(document.getElementById('root')).render(<App />)
   const cardValue = key => page.locator(cardInput(key))
   const waitValue = (selector, value) => page.waitForFunction(([target, expected]) =>
     document.querySelector(target)?.value === expected, [selector, value])
-  const waitFile = (key, value) => page.waitForFunction(async ([k, v]) =>
-    (await window.readFixture('/fixture-outline.md')).split('\n').includes(k + ': ' + v), [key, value])
+  // Poll the file in Node: a promise returned from a waitForFunction predicate is not awaited by Playwright.
+  const waitFile = async (key, value, line = key + ': ' + value) => {
+    const deadline = Date.now() + 7000
+    while (!readFileSync(outline, 'utf8').split('\n').includes(line)) {
+      if (Date.now() > deadline) assert.fail('the file never gained "' + line + '"')
+      await page.waitForTimeout(50)
+    }
+  }
+  await page.locator('[data-view="grid"] .grid-cell').first().waitFor()
   await page.getByTestId('markdown-toggle').click()
   await page.locator('[data-rc-tab="talk"]').click()
   await waitValue(titleSelector, 'Original title')
   await waitValue(cardInput('title'), 'Original title')
 
+  await title.fill('Separate heading: notes')
+  await tab.getByRole('button', { name: 'Save changes', exact: true }).click()
+  await waitFile('title', '', 'title: "Separate heading: notes"')
+  await waitValue(cardInput('title'), 'Separate heading: notes')
+  const beforeSplit = readFileSync(outline, 'utf8')
+  await tab.getByRole('button', { name: 'Split into title and subtitle', exact: true }).click()
+  await waitFile('subtitle', 'notes')
+  assert.ok(readFileSync(outline, 'utf8').split('\n').includes('# Separate heading'), 'the Talk tab also shortens the heading')
+  assert.equal(await page.locator('.cm-talk-title-notice').count(), 0)
+  await page.locator('.cm-content').press('ControlOrMeta+z')
+  await page.waitForFunction(async expected => await window.readFixture('/fixture-outline.md') === expected, beforeSplit)
+
+  // Since the title notice work, the title is a draft until Save changes; every other field saves live.
   await title.fill('Live title')
+  await tab.getByRole('status').filter({ hasText: 'typed, not saved' }).waitFor()
+  assert.ok(!readFileSync(outline, 'utf8').includes('Live title'), 'a typed title is not written until it is saved')
+  await tab.getByRole('button', { name: 'Save changes', exact: true }).click()
   await waitFile('title', 'Live title')
   await waitValue(cardInput('title'), 'Live title')
   const event = tab.locator('#deck-event')
@@ -115,7 +138,7 @@ createRoot(document.getElementById('root')).render(<App />)
   await waitFile('event', 'Original event')
   await waitValue('#deck-event', 'Original event')
   assert.equal(await cardValue('title').inputValue(), 'Live title', 'undo reverts exactly one metadata commit')
-  assert.ok(readFileSync(outline, 'utf8').includes('# Separate heading'))
+  assert.ok(readFileSync(outline, 'utf8').includes('# Separate heading: notes'))
 
   // Make a second change to the same field while the Talk tab still holds a typed value.
   // Change the actual CodeMirror widget without moving focus, which would commit the first value.
@@ -127,15 +150,18 @@ createRoot(document.getElementById('root')).render(<App />)
     widget.value = 'From the card'
     widget.dispatchEvent(new Event('change', { bubbles: true }))
   }, [titleSelector, cardInput('title')])
-  await title.press('Enter')
-  await page.waitForFunction(() => window.fixtureToast?.startsWith('Couldn’t apply the change to Title.'))
+  await tab.getByRole('button', { name: 'Save changes', exact: true }).click()
+  await page.waitForFunction(() => window.fixtureToast?.startsWith('Couldn’t apply the changes to Title.'))
   assert.equal(await title.inputValue(), 'Retry this title', 'the refused commit keeps typed text in the field')
   await waitValue(cardInput('title'), 'From the card')
   await page.locator('[data-rc-tab="inspector"]').click()
+  await page.locator('[data-rc-tab="talk"]').click()
   assert.equal(await title.inputValue(), 'Retry this title', 'leaving cannot drop the refused text')
-  await title.press('Enter')
-  await waitFile('title', 'Retry this title')
-  await waitValue(cardInput('title'), 'Retry this title')
+  await page.locator('[data-rc-tab="talk"]').click()
+  await title.fill('Retry this title, again')
+  await tab.getByRole('button', { name: 'Save changes', exact: true }).click()
+  await waitFile('title', 'Retry this title, again')
+  await waitValue(cardInput('title'), 'Retry this title, again')
   await tab.getByText('Advanced: more details').click()
   const prework = tab.getByRole('textbox', { name: 'Pre-work', exact: true })
   await prework.fill('new-work')
@@ -184,7 +210,7 @@ createRoot(document.getElementById('root')).render(<App />)
   await tab.getByRole('button', { name: 'Details', exact: true }).click()
   await modal.waitFor()
   await modal.getByRole('button', { name: 'Save', exact: true }).click()
-  await waitValue(titleSelector, 'Retry this title')
+  await waitValue(titleSelector, 'Retry this title, again')
   assert.ok(readFileSync(outline, 'utf8').includes('defaults:\n  image: left'))
   await card('defaults').getByText('image: left', { exact: true }).waitFor()
 

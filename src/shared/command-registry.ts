@@ -333,7 +333,7 @@ const PALETTE_COMMANDS = [
   // replaces the vault list's first vault.
   command({ id: 'change-vault', label: 'Add vault…', scope: 'app', menu: null, palette: { visible: true, keywords: ['add', 'vault', 'folder', 'change'] }, handlerId: 'change-vault' }),
   command({ id: 'vault-gallery', label: 'Vault Explorer', scope: 'app', menu: { path: ['View'], order: 15 }, palette: { visible: true, keywords: ['vault', 'gallery', 'library', 'browse'] }, handlerId: 'vault-gallery' }),
-  command({ id: 'search-talks', label: 'Search talks…', scope: 'app', shortcutId: 'app.sidebar-talks', menu: null, palette: { visible: true, keywords: ['search', 'talks', 'presentations', 'file list', 'find'] }, handlerId: 'search-talks' }),
+  command({ id: 'search-talks', label: 'Search talks…', scope: 'app', shortcutId: 'app.sidebar-talks', menu: null, palette: { visible: true, keywords: ['search', 'talks', 'presentations', 'vault sidebar', 'file list', 'find'] }, handlerId: 'search-talks' }),
   // Talk search 08: the slide picker's talk-search actions. Each runs against the open picker (the
   // palette opens above it); with the picker closed, Find a talk opens it and the others say why
   // they have nothing to act on.

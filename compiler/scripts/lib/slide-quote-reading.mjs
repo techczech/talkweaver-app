@@ -34,9 +34,10 @@
 // =============================================================================
 import { parseGridDims } from "./grid-dims.mjs";
 import { simulationLayoutForFence } from "./simulation-fences.mjs";
-import { applyQuoteTitleAttribution } from "./02-triggers-layout.mjs";
+import { applyQuoteTitleAttribution, hasDoubleQuotedText } from "./02-triggers-layout.mjs";
+import { quoteForExplicitLayout } from "./quote-grammar.mjs";
 import { parseChartItems } from "./06-chart-renderer.mjs";
-import { adoptAddressUnderQuote, annotateQuoteForm } from "./quote-forms.mjs";
+import { adoptAddressUnderQuote, annotateQuoteForm, isQuoteBibliography } from "./quote-forms.mjs";
 import { foldContentTriggerLines, slideAttrsFromNode } from "./slide-attrs.mjs";
 import { pollDirectivesFor, pollDefinitionFor } from "./poll-authoring.mjs";
 import { pollFrameEligible } from "./poll-frame.mjs";
@@ -132,9 +133,39 @@ export function featurizeRemainingLists(blocks) {
     : b));
 }
 
-/** mapBlocksToLayout for the quote layout, which takes no block for itself: the two steps every layout shares. */
-export function mapQuoteSlideBlocks(blocks) {
-  return featurizeRemainingLists(chartsFromObjectTokens(blocks));
+/** An explicit Quote layout can style an embedded quotation while keeping the rest of its slide. */
+export function mapQuoteSlideBlocks(blocks, fromText = false) {
+  const charts = chartsFromObjectTokens(blocks);
+  // A quotation already read by the lexer owns its citation and surrounding prose.
+  if (!fromText || charts.some(block => block.type === "quote" && !block.practice)) return featurizeRemainingLists(charts);
+  const painting = charts.filter(block => block.type !== "image" && block.type !== "image-row");
+  if (painting.length === 1) {
+    const block = painting[0];
+    const text = block.type === "paragraph" ? block.text
+      : block.type === "list" && block.items.length === 1 ? block.items[0] : "";
+    if (text && isQuoteBibliography(text)) return featurizeRemainingLists(charts);
+  }
+  const mapped = charts.flatMap(block => {
+    if (block.type === "paragraph" || block.type === "claim") return [quoteForExplicitLayout(block.text) ?? block];
+    if (block.type !== "list" || !block.items.some(hasDoubleQuotedText)) return [block];
+    const output = [];
+    let start = 0;
+    const keepList = end => {
+      if (start === end) return;
+      output.push({ ...block, items: block.items.slice(start, end), children: block.children?.slice(start, end),
+        iconOverrides: block.iconOverrides?.slice(start, end) });
+    };
+    block.items.forEach((item, index) => {
+      const quote = !block.children?.[index]?.length && quoteForExplicitLayout(item);
+      if (!quote) return;
+      keepList(index);
+      output.push(quote);
+      start = index + 1;
+    });
+    keepList(block.items.length);
+    return output;
+  });
+  return featurizeRemainingLists(mapped);
 }
 
 /**
@@ -298,7 +329,7 @@ export function slideReader(lexMarkdownBlocks) {
     for (const b of rawBlocks) {
       if (b && b.type === "timeline" && attrs.timeline) b.mode = attrs.timeline;
     }
-    const blocks = mapBlocks(layout, rawBlocks);
+    const blocks = mapBlocks(layout, rawBlocks, attrs);
     // The layout mapping may REBUILD the timeline block from a nested list (flushSlide re-applies the mode
     // after mapping for the same reason, 08-source-adapters). Without this the probe that reserves a
     // {timeline=horizontal|spine|pills} slide's continuation ids saw no mode, reserved none, and the
@@ -327,7 +358,8 @@ export function slideReader(lexMarkdownBlocks) {
    */
   function quoteSlideReading(node, deckTriggerDefaults) {
     const warnings = [];
-    const probe = probeNodeSlide(node, deckTriggerDefaults, (layout, rawBlocks) => (layout === "quote" ? mapQuoteSlideBlocks(rawBlocks) : rawBlocks), { warnings });
+    const probe = probeNodeSlide(node, deckTriggerDefaults, (layout, rawBlocks, attrs) =>
+      layout === "quote" ? mapQuoteSlideBlocks(rawBlocks, attrs.quoteFromText === "yes") : rawBlocks, { warnings });
     const drawn = {
       pollFrame: pollFrameEligible({ poll: probe.poll }),
       childFold: childFoldOfNode(node, deckTriggerDefaults)

@@ -434,11 +434,14 @@ await check('no compile in the main process or its worker threads is left withou
   assert.match(index, /prepareTalk\(outlinePath, outline, undefined, undefined, 'variant', undefined, \{ allowedAssetRoots: \[refWork\] \}\)/)
   assert.match(index, /prepareTalk\(outlinePath, resolved, undefined, undefined, 'variant', undefined, \{\s*allowedAssetRoots: assetRootsFor\(outlinePath, \[vaultRoot\]\)/)
   // The live compile's job carries those options to the worker.
-  assert.match(index, /prepareTalkOffThread\(\{ compilerDir, outlinePath, text: resolved, slug, defaults, options: compileOptions, previewDir \}\)/)
+  assert.match(index, /prepareTalkOffThread\(\{\s*compilerDir, outlinePath, text: resolved, slug, defaults, options: compileOptions, editor\s*\}\)/)
   // The search index's rows-only compile (search-rows-off-process.ts) is the only other job, and it too
   // carries the talk's roots. Every job posted is one of these two.
   assert.match(index, /prepareTalkOffThread\(\{\s*compilerDir, outlinePath: talk\.outlinePath, text: source\.resolved, slug: talk\.slug, rowsOnly: true,\s*options: \{ projectionsOnly: true, allowedAssetRoots: assetRootsFor\(talk\.outlinePath\) \}\s*\}\)/)
   assert.equal((index.match(/prepareTalkOffThread\(\{/g) ?? []).length, 2, 'two places post a compile job, and they are the two above')
+  const focusedJobs = [...index.matchAll(/await prepareAuthoringSlide\(\{([\s\S]+?)\n\s*\},?\s*(?:controller\.signal)?\)/g)]
+  assert.equal(focusedJobs.length, 2, 'both focused authoring surfaces carry the same media boundary')
+  for (const [, call] of focusedJobs) assert.match(call, /options: \{.*allowedAssetRoots: assetRootsFor\(outlinePath\)/)
   // Both handout builds and both new preflight jobs must carry the talk's roots.
   // Keep the original two-build invariant; a one-line preflight must not consume the following build.
   const pageJobs = index.match(/buildHandoutPagesOffThread\(\{(?=\s*\n)[\s\S]*?\n\s*\}\)/g) ?? []

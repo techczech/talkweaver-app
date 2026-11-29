@@ -52,7 +52,7 @@ try {
   editor.setDefaultTimeout(30_000)
   await openTalkByTitle(editor, title)
   const titleBar = editor.locator('.workspace-view-titlebar')
-  await titleBar.getByRole('button', { name: 'Grid', exact: true }).click()
+  await editor.getByRole('group', { name: 'View', exact: true }).getByRole('button', { name: 'Grid', exact: true }).click()
   const middle = editor.locator('.grid-cell').filter({ hasText: 'Launch middle' })
   await middle.click()
   await editor.locator('.grid-cell[data-active="true"]').filter({ hasText: 'Launch middle' }).waitFor()

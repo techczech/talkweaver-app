@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react'
 import type { TalkInfo } from '../../../preload/index'
 import { editFrontmatterText, parseFrontmatterPairs, type FrontmatterEdit } from '../../../shared/frontmatter-editor'
-import { readOutlineSlides } from '../../../shared/feedback-accept'
+import { talkDesignSamples } from '../../../shared/talk-design-samples'
 import { inheritedTitleLookForSlide, inheritedTitleToneForSlide } from '../../../shared/deck-frame'
 import RightPanelPictures from './RightPanelPictures'
 import { PageHead } from './RightPanelPages'
@@ -10,7 +10,7 @@ import DeckDesignPanel from './DeckDesignPanel'
 import MetadataPanel from './MetadataPanel'
 import type { TalkMetadata } from './useTalkMetadata'
 
-// Both pages edit the open outline. Only raw YAML maps are held for explicit Save.
+// Both pages edit the open outline. The title and raw YAML maps wait for explicit Save.
 export default function TalkTab({ talk, outlineContent, onSaveDesign, metadata, page, onPage, onCopy, onMarkdown, onAbstract, onTry }: {
   talk: TalkInfo
   outlineContent: string
@@ -24,11 +24,11 @@ export default function TalkTab({ talk, outlineContent, onSaveDesign, metadata, 
   metadata: TalkMetadata
 }) {
   const [advancedOpen, setAdvancedOpen] = useState(false)
-  const read = useMemo(() => readOutlineSlides(outlineContent), [outlineContent])
-  const sample = read.slides.find(slide => slide.level >= 3 && !slide.folded)
+  const samples = useMemo(() => page === 'design' ? talkDesignSamples(outlineContent, talk.title) : null,
+    [page, outlineContent, talk.title])
   const palette = parseFrontmatterPairs(outlineContent).find(pair => pair.key === 'palette')?.value ?? ''
-  const look = inheritedTitleLookForSlide(outlineContent, sample?.line ?? null)
-  const tone = inheritedTitleToneForSlide(outlineContent, sample?.line ?? null)
+  const look = inheritedTitleLookForSlide(outlineContent, samples?.titles.line ?? null)
+  const tone = inheritedTitleToneForSlide(outlineContent, samples?.titles.line ?? null)
   const themes = [['Ocean', ''], ['Ocean, bold amber', 'bold'], ['Forest', 'forest'], ['Slate', 'slate'], ['Classic', 'classic'], ['Green (classic)', 'green']] as const
   const themeEdits = (design: Design): FrontmatterEdit[] => [{ key: 'palette', value: themes.find(([label]) => label === design.label)?.[1] || null }]
   const titleEdits = (design: Design): FrontmatterEdit[] => {
@@ -38,10 +38,10 @@ export default function TalkTab({ talk, outlineContent, onSaveDesign, metadata, 
       { key: 'title_look_tone', aliases: ['title-look-tone'], value: style[2] ? 'soft' : null }
     ] : []
   }
-  const pictureProps = sample ? {
-    path: talk.outlinePath, text: outlineContent, slide: sample.id || { headingLine: sample.line },
+  const pictureProps = {
+    path: talk.outlinePath, text: outlineContent,
     layout: 'list', onTry, currentLabel: 'Talk'
-  } : null
+  }
   return <div className="pane pane--talk" data-talk-tab>
     <div className="tw-talk-switch tw-right-choice" role="group" aria-label="Talk settings">
       {(['details', 'design'] as const).map(tab => <button type="button" key={tab} className="toolbar-btn" aria-pressed={page === tab}
@@ -55,15 +55,18 @@ export default function TalkTab({ talk, outlineContent, onSaveDesign, metadata, 
     <div className="tw-talk-settings">
       {page === 'design' && <>
         <p className="tw-right-origin">Applies to every slide that has not been changed on its own.</p>
-        {pictureProps && <><PageHead label="Theme" aspect="talkdesign" />
-          <RightPanelPictures {...pictureProps} group="talk-theme" choices={themes.map(([label, value]) => ({ label, current: palette === value }))}
+        {samples && <><PageHead label="Theme" aspect="talkdesign" />
+          <RightPanelPictures {...pictureProps} slide={samples.theme.id} group="talk-theme" example={{
+            kind: 'theme', text: samples.theme.text, choose: design => editFrontmatterText(samples.theme.text, themeEdits(design))
+          }} choices={themes.map(([label, value]) => ({ label, current: palette === value }))}
             previewChoice={design => editFrontmatterText(outlineContent, themeEdits(design))} onKeep={design => onSaveDesign(themeEdits(design))} />
           <PageHead label="Titles" aspect="talkdesign" onCopy={onCopy} />
-          <RightPanelPictures {...pictureProps} group="talk-titles" choices={TITLE_STYLES.slice(0, 6).map(([label, token, strength]) => ({
+          <RightPanelPictures {...pictureProps} slide={samples.titles.id} group="talk-titles" example={{
+            kind: 'titles', text: samples.titles.text, choose: design => editFrontmatterText(samples.titles.text, titleEdits(design))
+          }} choices={TITLE_STYLES.slice(0, 6).map(([label, token, strength]) => ({
             label, current: (token.split('=')[1] ?? '') === look && (label !== 'Tab' && label !== 'Soft tab' || !!strength === !!tone)
           }))} previewChoice={design => editFrontmatterText(outlineContent, titleEdits(design))} onKeep={design => onSaveDesign(titleEdits(design))} />
         </>}
-        {!pictureProps && <PageHead label="Design" aspect="talkdesign" onCopy={onCopy} />}
       </>}
       <DeckDesignPanel outlineContent={outlineContent} metadata={metadata} onSave={onSaveDesign} page={page} />
       {page === 'details' && <>

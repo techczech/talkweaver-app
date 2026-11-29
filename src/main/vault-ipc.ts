@@ -29,7 +29,7 @@ export function registerVaultIpc(host: VaultIpcHost): void {
     establishedGalleryClaims, exampleVault, findOutlineIn, galleryAdmission, galleryCatalogue,
     galleryClaimEpochs, galleryFacts, galleryHandoutSites, galleryReservations, invalidateTalkCache,
     invalidateVaultCaches, metadataDefaults, mkdirInVault, movedEditorReceipts, mutationBlocks,
-    otherEditorHolding, otherEditorUnder, outlineDiskGuard, outlineRecovery, primaryVault,
+    openTalks, otherEditorHolding, otherEditorUnder, outlineDiskGuard, outlineRecovery, primaryVault,
     publishSiteDir, readHandoutRegistry, renameSlugFiles, reserveManagementMutation, resolveGalleryTalk,
     retitleOutline, revokeGalleryReads, rootFs, rootOfVault, scheduleVaultWarm, searchCache, shell,
     slugifyTalk, stripPublishedFields, surfacedWarningCount, talkCache, talkInfoFor, transferMovedEditor,
@@ -325,18 +325,20 @@ export function registerVaultIpc(host: VaultIpcHost): void {
       return {ok:false}
     }
     galleryReservations.delete(id)
+    openTalks.set(id, entry.outlinePath)
     return {ok:true}
   })
 
   // Create a talk in the chosen open vault.
-  ipcMain.handle('vault:create-talk', async (event, opts: { title: string; slug: string; topicFolder?: string; vaultId?: string; startWithSketch?: boolean }) => {
+  ipcMain.handle('vault:create-talk', async (event, opts: { title: string; subtitle?: string; slug: string; topicFolder?: string; vaultId?: string; startWithSketch?: boolean }) => {
     // An unavailable vault (or one whose folder has just gone) gets no new talk: its folder is never
     // re-created (ticket 07).
     const vaultRoot = writableRootOfVault(opts?.vaultId)
     if (!vaultRoot) return null
     try {
-      const { title, slug, topicFolder } = opts
+      const { title, subtitle, slug, topicFolder } = opts
       if (typeof title !== 'string' || !title.trim() || /[\r\n]/.test(title)) return null
+      if (subtitle !== undefined && (typeof subtitle !== 'string' || /[\r\n]/.test(subtitle))) return null
       // slug / topicFolder come from the renderer: the new talk folder must land inside the vault.
       const target = newTalkFolder(vaultRoot, slug, topicFolder)
       if (!target.ok) { console.error('[vault:create-talk] refused', target.error); return null }
@@ -349,7 +351,7 @@ export function registerVaultIpc(host: VaultIpcHost): void {
       mkdirInVault(vaultRoot, dirname(talkDir))
       mkdirSync(talkDir)
       {
-        const initialContent = newTalkSource(title, opts.startWithSketch === true ? null : randomBytes(5).toString('hex'))
+        const initialContent = newTalkSource(title, opts.startWithSketch === true ? null : randomBytes(5).toString('hex'), subtitle)
         // Pre-fill the presenter's identity and house style: the vault file's affiliation, style and
         // logo, then this person's author for the vault, then Settings → Presenter identity and deck
         // defaults (several-vaults ticket 04). fill-missing only: nothing already in the template is
@@ -378,7 +380,7 @@ export function registerVaultIpc(host: VaultIpcHost): void {
 
   // Clone a talk: copy its whole folder (skip bundle/ + logs), rename slug files, retitle, strip the
   // published handout_url. Lands as a sibling (same parent folder), exactly like Raycast's Duplicate.
-  ipcMain.handle('vault:clone-talk', async (event, outlinePath: string, newTitle: string) => {
+  ipcMain.handle('vault:clone-talk', async (event, outlinePath: string, newTitle: string, subtitle?: string) => {
     if (galleryReservations.has(event.sender.id) || (movedEditorReceipts.has(event.sender.id) && !movedEditorReceipts.get(event.sender.id)!.settled)) return null
     if (mutationBlocks(outlinePath)) return null
     if (otherEditorHolding(outlinePath, editorWindows.get(event.sender.id)?.win)) return null
@@ -428,7 +430,7 @@ export function registerVaultIpc(host: VaultIpcHost): void {
             if (now.dev !== was.dev || now.ino !== was.ino || now.isSymbolicLink()) throw new Error('Duplicate stage changed')
           }
         }
-        await retitleOutline(newOutline, newTitle, stillStage)
+        await retitleOutline(newOutline, newTitle, stillStage, subtitle)
         await stripPublishedFields(newOutline, stillStage)
         // The writer yielded and another process may have acted: the copy already read stands, the place it lands is judged again.
         stillStage()
@@ -474,10 +476,10 @@ export function registerVaultIpc(host: VaultIpcHost): void {
   // published handout_url is kept — renaming a talk does not unpublish it. Refuses (returns
   // null) if the target folder name is already taken, rather than guessing a suffix: unlike a
   // clone, a rename must land exactly where the author pointed it.
-  ipcMain.handle('vault:rename-talk', async (event, outlinePath: string, newTitle: string) => {
+  ipcMain.handle('vault:rename-talk', async (event, outlinePath: string, newTitle: string, subtitle?: string) => {
     if (galleryReservations.has(event.sender.id) || (movedEditorReceipts.has(event.sender.id) && !movedEditorReceipts.get(event.sender.id)!.settled)) return null
     if (mutationBlocks(outlinePath)) return null
-    let movedIdentity: {path:string;dev:number;ino:number} | null = null
+    let movedIdentity: {path:string;dev:number;ino:number;oldOutline:string;transferEditor?: (destination: string) => void} | null = null
     try {
       const title = String(newTitle || '').trim()
       if (!title) return null
@@ -511,28 +513,35 @@ export function registerVaultIpc(host: VaultIpcHost): void {
         if (existsSync(target)) return { error: 'target-exists' }
         releaseMutation = reserveManagementMutation(event.sender.id, [srcDir, target])
         if (!releaseMutation) return null
-        await retitleOutline(outlinePath, title, stillThisTalk)
+        await retitleOutline(outlinePath, title, stillThisTalk, subtitle)
         // The writer yielded and another process may have acted: nothing moves until the folder and its destination are judged again.
         const stillSource = talkFolderOfOutline(vaultRoot, outlinePath)
         const stillTarget = siblingTalkFolder(vaultRoot, srcDir, newSlug)
         if (!stillSource.ok || stillSource.path !== srcDir || !stillTarget.ok || stillTarget.path !== target || existsSync(target) || talkPlace(srcDir) !== place) throw new Error('Talk folder changed during rename')
         const oldReal = canonicalOutlinePath(outlinePath)
+        const transferEditor = transferMovedEditor(event.sender.id, oldReal)
         outlineDiskGuard.forget(srcDir) // the app's own move or delete: never reported as a removal on disk
         const sourceIdentity = lstatSync(srcDir)
         renameSync(srcDir, target)
-        movedIdentity = {path:target,dev:sourceIdentity.dev,ino:sourceIdentity.ino}
+        movedIdentity = {path:target,dev:sourceIdentity.dev,ino:sourceIdentity.ino,oldOutline:oldReal,transferEditor}
         renameSlugFiles(target, oldSlug, newSlug)
         dir = target
         const movedOutline = findOutlineIn(target)
         if (!movedOutline) throw new Error("Moved outline missing")
-        transferMovedEditor(event.sender.id, outlinePath, movedOutline)
+        transferEditor?.(movedOutline)
         // The talk's recovery copy (if any) moves with it, so its next open still offers it.
-        const moved = findOutlineIn(target)
-        if (moved) await outlineRecovery.rekey(oldReal, canonicalOutlinePath(moved)).catch((e) => console.error('[outline-recovery] rekey', e))
+        await outlineRecovery.rekey(oldReal, canonicalOutlinePath(movedOutline)).catch((e) => console.error('[outline-recovery] rekey', e))
       }
       if (!releaseMutation) { releaseMutation = reserveManagementMutation(event.sender.id, [dir]); if (!releaseMutation) return null }
       const newOutline = findOutlineIn(dir)
-      if (newOutline && newSlug === oldSlug) { await retitleOutline(newOutline, title, stillThisTalk); transferMovedEditor(event.sender.id, outlinePath, newOutline) }
+      if (newOutline && newSlug === oldSlug) {
+        await retitleOutline(newOutline, title, stillThisTalk, subtitle)
+        // An identical retitle may finish without a disk write. Recheck before adopting the path.
+        stillThisTalk()
+        if (editorWindows.get(event.sender.id)?.outlinePath === outlinePath) {
+          transferMovedEditor(event.sender.id, canonicalOutlinePath(outlinePath))?.(newOutline)
+        }
+      }
       invalidateVaultCaches(outlinePath)
       return talkInfoFor(dir)
       } finally { releaseMutation?.() }
@@ -542,7 +551,12 @@ export function registerVaultIpc(host: VaultIpcHost): void {
         const current = lstatSync(movedIdentity.path)
         if (current.dev === movedIdentity.dev && current.ino === movedIdentity.ino && !current.isSymbolicLink()) {
           const actual = talkInfoFor(movedIdentity.path)
-          if (actual) { transferMovedEditor(event.sender.id, outlinePath, actual.outlinePath); return actual }
+          if (actual) {
+            movedIdentity.transferEditor?.(actual.outlinePath)
+            await outlineRecovery.rekey(movedIdentity.oldOutline, canonicalOutlinePath(actual.outlinePath))
+              .catch(error => console.error('[outline-recovery] rekey', error))
+            return actual
+          }
         }
       }
       return null
@@ -590,9 +604,10 @@ export function registerVaultIpc(host: VaultIpcHost): void {
       if (!releaseMutation) return null
       try {
       const oldReal = canonicalOutlinePath(src)
+      const transferEditor = transferMovedEditor(event.sender.id, oldReal)
       outlineDiskGuard.forget(src) // the app's own move or delete: never reported as a removal on disk
       renameSync(src, dest)
-      transferMovedEditor(event.sender.id, src, dest)
+      transferEditor?.(dest)
       try { await outlineRecovery.rekey(oldReal, canonicalOutlinePath(dest), { under: true }).catch((e) => console.error('[outline-recovery] rekey', e)) } catch (error) { console.error('[move recovery refresh]',error) }
       try { invalidateVaultCaches(vaultRoot) } catch (error) { console.error('[move refresh]', error) }
       return vaultRel(dest)
@@ -624,9 +639,10 @@ export function registerVaultIpc(host: VaultIpcHost): void {
       try {
       mkdirInVault(vaultRoot, destParent)
       const oldReal = canonicalOutlinePath(srcDir)
+      const transferEditor = transferMovedEditor(event.sender.id, oldReal)
       outlineDiskGuard.forget(srcDir) // the app's own move or delete: never reported as a removal on disk
       renameSync(srcDir, dest)
-      transferMovedEditor(event.sender.id, srcDir, dest)
+      transferEditor?.(dest)
       try { await outlineRecovery.rekey(oldReal, canonicalOutlinePath(dest), { under: true }).catch((e) => console.error('[outline-recovery] rekey', e)) } catch (error) { console.error('[move recovery refresh]',error) }
       try { invalidateVaultCaches(vaultRoot) } catch (error) { console.error('[move refresh]', error) }
       return talkInfoFor(dest)

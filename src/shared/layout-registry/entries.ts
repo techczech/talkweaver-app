@@ -1196,6 +1196,9 @@ The registry is the product contract.`,
     trigger: '{quote}',
     aliases: [],
     triggerWords: ['quote'],
+    dynamicPatterns: [{ source: '^quote-from-text$', resolution: [
+      { key: 'layout', value: 'quote' }, { key: 'quoteFromText', value: 'yes' }
+    ] }],
     kind: 'layout',
     titleRegime: 'hidden',
     status: 'stable',

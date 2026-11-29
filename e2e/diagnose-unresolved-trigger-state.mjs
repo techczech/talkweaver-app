@@ -5,7 +5,7 @@
 // the join and every main handler; this file exercises the rendered strip, Grid, Inspector and
 // block modal when the driver next runs Electron.
 import { createAppScratch, launchApp } from './lib/launch-app.mjs'
-import { openTalkByTitle } from './lib/talklist.mjs'
+import { showSlidesSidebar, openTalkByTitle } from './lib/talklist.mjs'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
@@ -59,7 +59,7 @@ try {
   await page.waitForLoadState('domcontentloaded')
   await openTalkByTitle(page, 'Unresolved probe')
   await page.waitForSelector('.workspace')
-  await page.getByRole('tab', { name: 'Slides', exact: true }).click()
+  await showSlidesSidebar(page)
   await page.getByRole('button', { name: 'Show slides as previews' }).click()
 
   const stripCards = page.locator('.tw-slide-card')

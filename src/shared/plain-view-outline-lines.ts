@@ -40,6 +40,7 @@ import { headingLine, type HeadingLine } from './plain-view-heading-line.ts'
 import { headingBraceGroups } from './plain-view-icon-tokens.ts'
 import { outlineCompilerBody } from './slide-source-text.ts'
 import { memoByText } from './memo-by-text.ts'
+import { readNodeHeading } from '../../compiler/scripts/lib/outline-regions.mjs'
 
 /**
  * `outline`: the compiler reads the line as outline structure or slide content.
@@ -69,7 +70,6 @@ export interface OutlineLines {
 }
 
 const TITLE_RE = /^#\s+(.+)/
-const NODE_RE = /^(#{2,6})\s+(.+)/
 
 /** The trailing groups of a heading line with a comment in it are the ones the compiler reads, character for character. */
 function tailReadAsWritten(written: string, read: string): boolean {
@@ -120,7 +120,7 @@ export function readOutlineLines(text: string): OutlineLines {
       tailAsWritten[i] = touched && tailReadAsWritten(raw[i].replace(/\r$/, ''), line)
       continue
     }
-    if (NODE_RE.test(line)) {
+    if (readNodeHeading(line, read, i, inNotes)) {
       inNotes = false
       kinds[i] = 'outline'; compilerHeading[i] = true; partial[i] = touched
       tailAsWritten[i] = touched && tailReadAsWritten(raw[i].replace(/\r$/, ''), line)
@@ -170,7 +170,10 @@ export function isOutlineLine(read: OutlineLines, index: number): boolean {
 export function outlineHeading(read: OutlineLines, index: number, text: string): HeadingLine | null {
   if (read.kinds[index] !== 'outline') return null
   if (read.partial[index] && !read.compilerHeading[index]) return null
-  return headingLine(text)
+  const draft = headingLine(text)
+  if (draft) return draft
+  const empty = read.compilerHeading[index] && /^(#{2,4})[ \t]*$/.exec(text)
+  return empty ? { level: empty[1].length, textFrom: text.length, empty: true } : null
 }
 
 /** `readOutlineLines` of a text, computed once per text (memo-by-text.ts). The answer is shared: no reader changes it. */

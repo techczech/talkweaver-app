@@ -28,7 +28,7 @@ import { STRANDED_TITLE_ICON_MESSAGE, strandedTitleIcons } from './title-icon-re
 export type DoctorFindingKind =
   | 'unknown-word' | 'unregistered-key' | 'unregistered-value'
   | 'trigger-conflict' | 'duplicate-layout' | 'competing-layouts' | 'duplicate-slide-id'
-  | 'stranded-title-icon'
+  | 'stranded-title-icon' | 'list-without-points'
 
 export interface LayoutDoctorFinding {
   kind: DoctorFindingKind

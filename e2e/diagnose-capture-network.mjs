@@ -29,10 +29,11 @@ try {
  await new Promise(r=>http.listen(0,'127.0.0.1',r))
  const port=http.address().port,url=`http://127.0.0.1:${port}/`,entry=join(scratch,'probe.cjs')
  await build({stdin:{resolveDir:process.cwd(),contents:`
- import {app,BrowserWindow,session,webContents} from 'electron';
- import {capturePreviewPage} from ${JSON.stringify(resolve('src/main/embed-preview-artwork.ts'))};
+ import {app,BrowserWindow,protocol,session,webContents} from 'electron';
+ import {artwork} from ${JSON.stringify(resolve('src/main/embed-preview-artwork.ts'))};
  import {renderThumbnails} from ${JSON.stringify(resolve('src/main/thumbnails.ts'))};
  import {containCaptureSession} from ${JSON.stringify(resolve('src/main/capture-network.ts'))};
+ protocol.registerSchemesAsPrivileged([{scheme:'twpresent',privileges:{standard:true,secure:true,supportFetchAPI:true,stream:true}}]);
  app.on('window-all-closed',()=>{});app.whenReady().then(()=>{globalThis.probe=async(kind,arg)=>{
  if(kind==='control'||kind==='proxy-only'){
   const isolated=session.fromPartition('probe:'+Math.random());let close;
@@ -42,9 +43,9 @@ try {
  }
  if(kind==='preview'){
   let read;const listener=(_e,wc)=>wc.on('did-finish-load',()=>{if(wc.getURL()===arg)read=wc.executeJavaScript('new Promise(r=>setTimeout(()=>r({locked:globalThis.__twCaptureNetworkLocked,peer:typeof RTCPeerConnection,reports:globalThis.__reports}),500))')});
-  app.on('web-contents-created',listener);try{const image=await capturePreviewPage(arg,new AbortController().signal);return{image:!!image,read:await read}}finally{app.removeListener('web-contents-created',listener)}
+  app.on('web-contents-created',listener);try{const image=await artwork(arg,new AbortController().signal);return{image:!!image,read:await read}}finally{app.removeListener('web-contents-created',listener)}
  }
- const pictures=await renderThumbnails(arg);const w=webContents.getAllWebContents().find(w=>w.getURL().startsWith('file:'));
+ const pictures=await renderThumbnails(arg);const w=webContents.getAllWebContents().find(w=>w.getURL().startsWith('twpresent://thumbnail/'));
  const texts=[];if(w)for(const f of w.mainFrame.frames){try{texts.push(await f.executeJavaScript('document.querySelector("#content")?.textContent'))}catch{}}
  return {pictures,texts,policy:w?.getWebRTCIPHandlingPolicy()}
  }});

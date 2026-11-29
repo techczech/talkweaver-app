@@ -31,6 +31,34 @@ const AUTHORING_STEP_BRIDGE = STEP_BRIDGE.replace(
   'window.dispatchEvent(new KeyboardEvent',
   'if(!document.dispatchEvent(new CustomEvent("tw-preview-step",{cancelable:true,detail:d.key==="ArrowRight"?1:-1})))return;window.dispatchEvent(new KeyboardEvent'
 )
+const PAINT_READY_BRIDGE = `<script data-tw-paint-ready>
+async function reportPreviewReady() {
+  if (window.parent === window) return;
+  const url = location.href;
+  const active = () => {
+    const slide = document.querySelector('.slide.active');
+    return slide && (!location.hash || location.hash === '#' + encodeURIComponent(slide.dataset.id)) ? slide : null;
+  };
+  const slide = active() || await new Promise(resolve => {
+    const inspect = () => { if (active()) done(active()); };
+    const watch = new MutationObserver(inspect);
+    const done = element => { clearTimeout(timeout); watch.disconnect(); resolve(element); };
+    const timeout = setTimeout(() => done(active()), 1000);
+    watch.observe(document.getElementById('stage') || document.body, { subtree: true, attributes: true, attributeFilter: ['class'] });
+  });
+  if (!slide) return;
+  await Promise.allSettled([document.fonts.ready, ...Array.from(slide.querySelectorAll('img'), image => {
+    if (image.loading === 'lazy') image.loading = 'eager';
+    return image.decode();
+  })]);
+  if (location.href !== url || active() !== slide) return;
+  // The staging iframe is hidden and Chromium can pause its animation callbacks.
+  // Flush layout here so it can report that its fonts, images and slide are ready.
+  if (slide.getBoundingClientRect().width) window.parent.postMessage({ type: 'tw-preview-ready', url, slideId: slide.dataset.id }, '*');
+}
+window.addEventListener('DOMContentLoaded', reportPreviewReady, { once: true });
+window.addEventListener('hashchange', reportPreviewReady);
+</script>`
 
 
 /** A preview document: the HTML text, or the file the compile's process wrote it to (preview-variant.ts),
@@ -190,7 +218,7 @@ export function markSlidePreviewHtml(rawHtml: string, options: { localPages?: bo
   if (withStyle.includes('data-tw-step-bridge')) return withStyle
   const authoring = options.authoring !== false
   const document = authoring ? installAuthoringRevealRuntime(withStyle) : withStyle
-  const bridge = authoring ? AUTHORING_STEP_BRIDGE + AUTHORING_MARKER_BRIDGE : STEP_BRIDGE
+  const bridge = authoring ? AUTHORING_STEP_BRIDGE + AUTHORING_MARKER_BRIDGE + PAINT_READY_BRIDGE : STEP_BRIDGE
   const at = document.lastIndexOf('</body>')
   return at < 0
     ? document + bridge
@@ -200,4 +228,5 @@ export const SLIDE_PREVIEW_SURFACES = ['workspace', 'detail', 'intro-example', '
 export type SlidePreviewSurface = typeof SLIDE_PREVIEW_SURFACES[number]
 
 /** The editor's selected slide, with a current heading for a derived id that changed on edit. */
-export type AuthoringSlideTarget = { slideId: string; headingLine?: number }
+export type AuthoringSlideTarget = { slideId: string; headingLine?: number; fallbackToDeck?: boolean }
+export type SingleSlideCompileTarget = Omit<AuthoringSlideTarget, 'fallbackToDeck'> & { thumbnail?: boolean; contextual?: boolean; illustration?: boolean }

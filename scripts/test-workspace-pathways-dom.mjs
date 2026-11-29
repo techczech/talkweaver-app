@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -10,6 +10,7 @@ import { macWindowChromeFallback } from '../src/shared/window-chrome.ts'
 const scratch = mkdtempSync(join(tmpdir(), 'tw-workspace-pathways-'))
 const look = process.argv.includes('--look')
 const searchShot = process.env.TW_SIDEBAR_SEARCH_SHOT
+const navigationShots = process.env.TW_EDITOR_NAV_SHOTS
 let browser
 try {
   await build({
@@ -40,20 +41,28 @@ window.tw.app.onRunCommand = callback => {
 window.runMenuCommand = id => menuListeners.forEach(listener => listener(id))
 window.twMacInset = true
 const root = '/mock/vault'
+const gridCommandsFixture = new URLSearchParams(location.search).has('vault-grid-commands')
+const navigationFixture = gridCommandsFixture || new URLSearchParams(location.search).has('editor-navigation')
+const folder = navigationFixture ? '/Projects/Field notes' : ''
 const title = 'Field notes from the garden: a very long talk title about documenting experiments for next spring'
-const talks = [title, 'No pathways yet'].map((name, i) => ({
-  name, title: name, slug: 'garden-' + i, vaultId: 'mock-vault', path: root,
-  outlinePath: root + '/garden-' + i + '-outline.md'
+const talks = [title, 'Seed catalogue'].map((name, i) => ({
+  name, title: name, slug: 'garden-' + i, vaultId: 'mock-vault', path: root + folder + '/garden-' + i,
+  outlinePath: root + folder + '/garden-' + i + '/garden-' + i + '-outline.md'
 }))
 const titles = ['Preparing the beds', 'Planting the seedlings', 'Counting the harvest']
+const ids = ['beds', 'seedlings', 'harvest']
+if (gridCommandsFixture) {
+  titles.push('Sorting seed packets', 'Labelling the seed boxes')
+  ids.push('packets', 'boxes')
+}
 const slides = titles.map((title, i) => ({
-  title, nav_title: title, slide_id: ['beds','seedlings','harvest'][i],
+  title, nav_title: title, slide_id: ids[i],
   role: 'content', source_line: 9 + i * 4, render_hash: title, content_hash: title,
-  source_markdown: '### ' + title
+  source_markdown: '### ' + title + ' {id=' + ids[i] + '}'
 }))
 const fixture = new URLSearchParams(location.search)
 const searchFixture = fixture.has('sidebar-search')
-const entryFixture = fixture.has('entry-slide')
+const entryFixture = fixture.has('entry-slide') || navigationFixture
 if (entryFixture) slides.unshift(
   { title, nav_title: title, slide_id: 'deck-title', role: 'title', render_hash: 'title' },
   { title: 'Welcome', nav_title: 'Welcome', slide_id: 'welcome', role: 'section-title', source_line: 8, render_hash: 'welcome' }
@@ -76,23 +85,54 @@ const snapshot = paths => ({
 })
 const noop = () => () => {}
 Object.assign(window.tw.vault, {
-  list: async () => [{ id: 'mock-vault', root, open: true, order: 0, name: 'Garden talks', initial: 'G' }],
+  list: async () => [{ id: 'mock-vault', root, open: true, order: 0, name: 'Garden talks', baseName: 'Garden talks', initial: 'G', service: 'Local', color: '#0f766e' }],
   listTalks: async () => talks,
-  listFolders: async () => []
+  listFolders: async () => navigationFixture ? ['Projects', 'Projects/Field notes'] : [],
+  galleryCatalogue: async () => ({ rootGeneration: 1 }),
+  galleryTalk: async (_vaultId, relative) => talks.find(talk => talk.outlinePath === root + '/' + relative) ?? null,
+  galleryClaim: async () => ({ ok: true }),
+  gallerySettle: async () => ({ ok: true })
 })
 window.tw.windows = {
   ...window.tw.windows,
-  takeOpenRequest: async () => ({ kind: 'talk', outlinePath: talks[0].outlinePath }),
+  takeOpenRequest: async () => navigationFixture ? null : ({ kind: 'talk', outlinePath: talks[0].outlinePath }),
+  onOpenSlide: callback => {
+    window.openSlideInCurrentWindow = index => callback({ outlinePath: talks[0].outlinePath, slide: { index } })
+    return () => { delete window.openSlideInCurrentWindow }
+  },
   claimTalk: async () => ({ ok: true })
 }
+const outlineOf = path => {
+  const indexedTitle = navigationFixture && talks.find(talk => talk.outlinePath === path)?.title
+  return indexedTitle ? source.replace('title: Garden notes', 'title: ' + JSON.stringify(indexedTitle)) : source
+}
 Object.assign(window.tw.talk, {
-  readOutline: async () => source,
-  outlineDiskVersion: async () => ({ text: source, hash: 'fixture' }),
+  readOutline: async path => outlineOf(path),
+  outlineDiskVersion: async path => ({ text: outlineOf(path), hash: 'fixture' }),
   compile: async () => slides,
-  thumbnails: async () => null,
+  thumbnails: async () => navigationFixture ? Object.fromEntries(slides.map(row => [row.render_hash,
+    'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 180"><rect width="320" height="180" fill="#f1f8f6"/><circle cx="298" cy="118" r="62" fill="#0f766e"/><text x="20" y="60" fill="#113e3a" font-size="13" font-family="sans-serif">' + row.title.slice(0, 30) + '</text></svg>')
+  ])) : null,
   present: async (...args) => { window.presented = args; return { success: true } }
 })
-window.tw.slide.renderPreview = async (_path, _source, id) => 'about:blank#' + id
+if (gridCommandsFixture) {
+  Object.defineProperty(navigator, 'clipboard', { value: {
+    writeText: async text => { window.copiedSlide = text }
+  } })
+  window.tw.scratchpad.setAside = async inputs => { window.setAsideSlides = inputs; return { ok: true } }
+  window.tw.talk.writeOutline = async (_path, text) => {
+    window.savedOutline = text
+    return { ok: true, content: text }
+  }
+  window.tw.talk.compile = async (_path, text) => slides.filter(row =>
+    row.slide_id === 'deck-title' || text.includes('{id=' + row.slide_id + '}'))
+}
+const previewDocument = '<style>body{margin:0;background:#f1f8f6;color:#113e3a;font:600 5.8vw system-ui}article{display:none;margin:10%;max-width:80%}article:target,body:not(:has(:target)) article:first-of-type{display:block}</style>'
+  + slides.map(row => '<article id="' + row.slide_id + '">' + row.title + '</article>').join('')
+window.tw.slide.renderPreview = async (_path, _source, _surface, target) => {
+  const document = navigationFixture ? 'data:text/html,' + encodeURIComponent(previewDocument) : 'about:blank'
+  return target?.slideId ? document + '#' + encodeURIComponent(target.slideId) : document
+}
 window.tw.pathways = {
   read: async path => snapshot(path === talks[0].outlinePath ? sets : []),
   onChanged: noop,
@@ -109,6 +149,33 @@ createRoot(document.getElementById('root')).render(<WindowChrome><App /></Window
   const html = join(scratch, 'fixture.html')
   writeFileSync(html, '<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="fixture.css"><div id="root"></div><script src="fixture.js"></script>')
   browser = await chromium.launch({ headless: true })
+  const variants = navigationShots
+    ? [[820, 600, 'light'], [820, 600, 'dark'], [1000, 631, 'light'], [1000, 631, 'dark'], [1440, 900, 'light'], [1440, 900, 'dark']]
+    : [[1000, 631, 'light'], [1440, 900, 'light']]
+  if (navigationShots) mkdirSync(navigationShots, { recursive: true })
+  for (const [width, height, theme] of variants) {
+    const navigationPage = await browser.newPage({ viewport: { width, height }, reducedMotion: 'reduce', colorScheme: theme })
+    navigationPage.setDefaultTimeout(12000)
+    await navigationPage.route(/^https?:/, route => route.abort())
+    await navigationPage.goto(pathToFileURL(html).href + '?editor-navigation')
+    await checkEditorNavigation(navigationPage, `${width}x${height}-${theme}`)
+    await navigationPage.close()
+  }
+
+  const gridCommands = await browser.newPage({ viewport: { width: 1440, height: 900 }, reducedMotion: 'reduce' })
+  gridCommands.setDefaultTimeout(12000)
+  await gridCommands.route(/^https?:/, route => route.abort())
+  await gridCommands.goto(pathToFileURL(html).href + '?vault-grid-commands')
+  await checkVaultGridCommands(gridCommands)
+  await gridCommands.close()
+
+  if (!process.argv.includes('--navigation-look')) await checkWorkspacePathways(browser, html)
+} finally {
+  await browser?.close()
+  rmSync(scratch, { recursive: true, force: true })
+}
+
+async function checkWorkspacePathways(browser, html) {
   const entryPage = await browser.newPage({ viewport: { width: 1400, height: 900 }, reducedMotion: 'reduce' })
   await entryPage.route(/^https?:/, route => route.abort())
   await entryPage.goto(pathToFileURL(html).href + '?entry-slide')
@@ -132,8 +199,9 @@ createRoot(document.getElementById('root')).render(<WindowChrome><App /></Window
   const titleMenu = titleBar.getByTitle('Talk menu', { exact: true })
   const switcher = titleBar.locator('.workspace-pathway-switch > div > button')
   const dock = page.locator('[data-pathway-dock]')
-  const tab = name => page.locator('.sidebar-modebar').getByRole('tab', { name, exact: true })
-  const view = name => titleBar.getByRole('button', { name, exact: true })
+  const vault = titleBar.getByRole('button', { name: 'Vault', exact: true })
+  const pathways = titleBar.getByRole('button', { name: 'Pathways', exact: true })
+  const view = name => page.getByRole('group', { name: 'View', exact: true }).getByRole('button', { name, exact: true })
   const selectPath = async name => {
     await switcher.click()
     await page.getByRole('menuitemradio', { name, exact: true }).click()
@@ -150,7 +218,6 @@ createRoot(document.getElementById('root')).render(<WindowChrome><App /></Window
 
   await switcher.getByText('Full talk').waitFor()
   await activateSidebar()
-  await tab('Slides').click()
   await view('Outline').click()
   await page.evaluate(() => { document.documentElement.dataset.theme = 'dark' })
   const tableCell = page.locator('[data-view="outline"] .tw-obj-table tbody td').first()
@@ -178,10 +245,9 @@ createRoot(document.getElementById('root')).render(<WindowChrome><App /></Window
   assert.ok(contrast >= 4.5, 'dark Outline table body text meets 4.5:1')
   assert.deepEqual(insertSize, { font: '11px', height: '14px', labelHeight: 11 })
   await page.evaluate(() => { document.documentElement.dataset.theme = 'light' })
-  assert.deepEqual(await page.locator('.sidebar-modes [role=tab]').evaluateAll(tabs => tabs.map(tab => tab.getAttribute('aria-label'))), ['Slides', 'Talks', 'Pathways'])
-  await tab('Pathways').click()
+  await pathways.click()
   await page.locator('[data-sidebar] [data-pathway-dock]').waitFor()
-  assert.equal(await tab('Pathways').getAttribute('aria-selected'), 'true')
+  assert.equal(await pathways.getAttribute('aria-pressed'), 'true')
   assert.equal(await dock.getByRole('combobox', { name: 'Pathway' }).inputValue(), '')
   await dock.getByRole('combobox', { name: 'Pathway' }).selectOption('volunteers')
   await switcher.getByText('For volunteers').waitFor()
@@ -206,9 +272,10 @@ createRoot(document.getElementById('root')).render(<WindowChrome><App /></Window
   await page.waitForFunction(() => window.dockPresented?.[2] === 'short')
   console.log('PASS Pathways tab and title-bar switch agree in both directions, including dock presentation')
 
-  await tab('Talks').click()
+  await vault.click()
   await dock.waitFor({ state: 'detached' })
   await waitForGrid([2, 0])
+  await page.getByRole('button', { name: 'Slides', exact: true }).click()
   await view('Slide').click()
   await slideCrumb.getByText('Slide 2 of 2', { exact: true }).waitFor()
   await page.getByRole('button', { name: 'Previous pathway slide' }).click()
@@ -236,7 +303,7 @@ createRoot(document.getElementById('root')).render(<WindowChrome><App /></Window
   ])), launchItems.map(([name, chord]) => [name, chord]))
   await page.keyboard.press('Escape')
   await menuItems.first().waitFor({ state: 'hidden' })
-  await expectPresent(() => view('Present').click(), 'presenter', 'harvest')
+  await expectPresent(() => titleBar.getByRole('button', { name: 'Present', exact: true }).click(), 'presenter', 'harvest')
   for (const [name, , mode, start] of launchItems.slice(0, 4)) {
     await expectPresent(async () => {
       await otherWays.click()
@@ -280,7 +347,7 @@ createRoot(document.getElementById('root')).render(<WindowChrome><App /></Window
   assert.equal(await page.getByRole('menuitemradio', { name: 'Full talk', exact: true }).getAttribute('aria-checked'), 'true')
   await page.getByRole('menuitem', { name: 'Manage pathways…', exact: true }).click()
   await dock.waitFor()
-  assert.equal(await tab('Pathways').getAttribute('aria-selected'), 'true')
+  assert.equal(await pathways.getAttribute('aria-pressed'), 'true')
   console.log('PASS Talk menu, keyboard shortcut and Manage pathways all open the same tab')
 
   const longPathway = 'For new members who have not seen the plots yet'
@@ -288,7 +355,7 @@ createRoot(document.getElementById('root')).render(<WindowChrome><App /></Window
   assert.equal(await switcher.getAttribute('title'), longPathway)
   const titleGeometry = await titleBar.evaluate(bar => {
     const box = node => node.getBoundingClientRect()
-    const title = bar.querySelector(':scope > div:first-child > button')
+    const title = bar.querySelector('.editor-location-talk button')
     const label = bar.querySelector('.workspace-pathway-switch .toolbar-btn-content > span')
     const presentMenu = bar.querySelector('.toolbar-split > button:last-child')
     return {
@@ -312,7 +379,7 @@ createRoot(document.getElementById('root')).render(<WindowChrome><App /></Window
           const box = el => { const rect = el.getBoundingClientRect(); return { left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom } }
           const bar = document.querySelector('.workspace-view-titlebar')
           const tools = document.querySelector('.workspace-centre .tw-action-bar')
-          const title = bar.querySelector(':scope > div:first-child .toolbar-btn-content > span')
+          const title = bar.querySelector('.editor-location-talk .toolbar-btn-content > span')
           const pathway = bar.querySelector('.workspace-pathway-switch .toolbar-btn-content > span')
           return {
             bar: box(bar), tools: box(tools), children: [...bar.children].map(box),
@@ -342,21 +409,22 @@ createRoot(document.getElementById('root')).render(<WindowChrome><App /></Window
   }
 
   await page.evaluate(() => window.openEmptyTalk())
-  const add = titleBar.getByRole('button', { name: 'Add a pathway', exact: true })
+  await titleMenu.getByText('Seed catalogue', { exact: true }).waitFor()
+  const add = dock.getByRole('button', { name: 'New', exact: true })
   await add.waitFor()
-  assert.equal(await switcher.count(), 0)
+  await switcher.waitFor({ state: 'detached' })
   await add.click()
   await page.getByRole('dialog', { name: 'New pathway', exact: true }).waitFor()
   assert.deepEqual(errors, [])
   console.log('PASS a talk without pathways has the direct creation control and inherits no selection')
-} finally {
-  await browser?.close()
-  rmSync(scratch, { recursive: true, force: true })
 }
 
 async function checkEntrySlide(page) {
   const slide = page.locator('[data-view="slide"]')
   const crumb = slide.locator('.workspace-slide-crumb strong')
+  const opening = page.getByRole('group', { name: 'View', exact: true })
+  await page.locator('[data-view="grid"]').waitFor()
+  await opening.getByRole('button', { name: 'Slide', exact: true }).click()
   await crumb.waitFor()
   assert.equal(await crumb.textContent(), 'Slide 1 of 5', 'a talk with a generated title followed by a section opens on slide 1')
   const title = slide.getByTitle('Slide preview', { exact: true })
@@ -364,20 +432,22 @@ async function checkEntrySlide(page) {
   await slide.locator('iframe[title="Slide preview"][src="about:blank#deck-title"]').waitFor()
   console.log('PASS opening a talk shows the generated title at index zero')
 
-  const tab = name => page.getByRole('tab', { name, exact: true }).and(page.locator('.sidebar-mode-btn'))
-  const toolbar = page.locator('.workspace-view-titlebar')
+  const vault = page.getByRole('navigation', { name: 'Talk location' }).getByRole('button', { name: 'Vault', exact: true })
+  const toolbar = page.getByRole('group', { name: 'View', exact: true })
   const grid = page.locator('[data-view="grid"]')
-  await tab('Talks').click()
+  await vault.click()
   const row = page.locator('.tl-tree [data-talk-slug="garden-0"]')
-  await row.click()
   await grid.locator('[data-slide-index="0"][data-active="true"]').waitFor()
+  await row.click()
+  await crumb.filter({ hasText: 'Slide 1 of 5' }).waitFor()
+  await toolbar.getByRole('button', { name: 'Grid', exact: true }).click()
   const section = grid.locator('.grid-cell[data-slide-index="1"]')
   await section.click()
   await grid.press('Enter')
   await crumb.filter({ hasText: 'Slide 2 of 5' }).waitFor()
   await page.locator('[data-sidebar][data-slides-mode="previews"]').waitFor()
-  await tab('Talks').click()
-  assert.equal(await tab('Talks').getAttribute('aria-selected'), 'true')
+  await vault.click()
+  assert.equal(await vault.getAttribute('aria-expanded'), 'true')
 
   await toolbar.getByRole('button', { name: 'Grid', exact: true }).click()
   await page.getByRole('button', { name: 'Hide sidebar', exact: true }).click()
@@ -386,21 +456,22 @@ async function checkEntrySlide(page) {
   const showSidebar = page.getByRole('button', { name: 'Show sidebar', exact: true })
   await showSidebar.waitFor()
   await showSidebar.click()
-  await tab('Slides').and(page.locator('[aria-selected="true"]')).waitFor()
-  console.log('PASS reopening goes to Grid, Enter opens the selected slide with previews, and a collapsed sidebar stays collapsed')
+  await page.getByRole('complementary', { name: 'Vault browser' }).waitFor()
+  await page.getByRole('button', { name: 'Slides', exact: true }).click()
+  await page.locator('[data-sidebar][data-slides-mode="previews"]').waitFor()
+  console.log('PASS browsing temporarily shows Grid, Enter opens the selected slide with previews, and a collapsed sidebar stays collapsed')
 }
 
 async function checkSidebarSearch(page) {
   await page.locator('.workspace-pathway-switch').getByText('Full talk').waitFor()
   const expand = page.getByRole('button', { name: 'Show sidebar', exact: true })
   if (await expand.isVisible()) await expand.click()
-  await page.getByRole('tab', { name: 'Slides', exact: true }).click()
   const sidebar = page.locator('[data-sidebar]')
   const search = sidebar.getByRole('searchbox', { name: 'Search the slide outline' })
   const previewButton = sidebar.getByRole('button', { name: 'Show slides as previews' })
   assert.equal(await previewButton.getAttribute('aria-pressed'), 'true')
   await search.waitFor({ timeout: 5000 })
-  await page.getByRole('tab', { name: 'Talks', exact: true }).click()
+  await page.getByRole('navigation', { name: 'Talk location' }).getByRole('button', { name: 'Vault', exact: true }).click()
   await page.keyboard.press('ControlOrMeta+Shift+O')
   await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === 'Search the slide outline')
   for (const [query, expected] of [
@@ -422,8 +493,271 @@ async function checkSidebarSearch(page) {
   await sidebar.locator('.tw-slide-card').first().waitFor()
   await page.setViewportSize({ width: 1440, height: 900 })
   await sidebar.evaluate(el => { el.style.width = '252px' })
-  assert.deepEqual(await sidebar.locator('[role=tab] span').evaluateAll(labels => labels.map(label => getComputedStyle(label).display)),
-    ['none', 'none', 'none'], 'the three narrow tabs display complete icons')
+  assert.equal(await previewButton.innerText(), 'Previews')
+  assert.equal(await sidebar.getByRole('button', { name: 'Show slides as an outline' }).innerText(), 'Outline')
   if (searchShot) await sidebar.screenshot({ path: searchShot, animations: 'disabled' })
   console.log('PASS Slides Previews search focuses with the shortcut and filters by title, body and picture filename')
+}
+
+
+async function checkEditorNavigation(page, label) {
+  const errors = []
+  page.on('pageerror', error => errors.push(error.message))
+  const start = page.getByRole('region', { name: 'Vault Explorer', exact: true })
+  const recent = start.getByRole('group', { name: 'Recent talks', exact: true })
+  const titlebar = page.locator('.workspace-view-titlebar')
+  const location = titlebar.getByRole('navigation', { name: 'Talk location' })
+  const views = page.getByRole('group', { name: 'View', exact: true })
+  const browser = page.getByRole('complementary', { name: 'Vault browser' })
+  const previews = page.locator('[data-sidebar][data-slides-mode="previews"]')
+  const inspectorToggle = titlebar.getByTestId('sidebar-toggle')
+  const inspector = page.locator('[data-right-column]')
+  const vaultButton = location.getByRole('button', { name: 'Vault', exact: true })
+  const openTalkFolder = () => page.viewportSize().width > 1100
+    ? location.getByRole('button', { name: 'Field notes', exact: true }).click()
+    : vaultButton.click()
+  const activeSlide = () => page.locator('.workspace-slide-crumb strong')
+  const measureBars = details => {
+    const bars = [...document.querySelectorAll('.workspace-view-titlebar, .workspace-centre > .tw-action-bar')]
+    const geometry = bars.map(bar => {
+      const box = bar.getBoundingClientRect()
+      const toolbarGroups = '.tw-action-bar-fit, .tw-action-bar-end, .workspace-view-controls, .workspace-view-switch'
+      const flatten = child => child.matches(toolbarGroups) ? [...child.children].flatMap(flatten) : [child]
+      const children = [...bar.children].flatMap(flatten)
+        .filter(child => child.getClientRects().length && !child.matches('.tw-action-bar-measure-clip, [role=tooltip], [role=menu]'))
+      let previousRight = box.left
+      const outside = children.flatMap(child => {
+        const bounds = child.getBoundingClientRect()
+        const fits = bounds.left >= previousRight - 1 && bounds.right <= box.right + 1 &&
+          bounds.top >= box.top && bounds.bottom <= box.bottom
+        previousRight = bounds.right
+        const clipped = [...child.querySelectorAll('.pane-btn-label')].some(label =>
+          label.getClientRects().length && label.scrollWidth > label.clientWidth + 1)
+        return fits && !clipped ? [] : [{ control: child.className, bounds: bounds.toJSON() }]
+      })
+      return { top: box.top, bottom: box.bottom, width: box.width, outside,
+        ...(details ? { controls: children.map(child => [child.className, child.getBoundingClientRect().toJSON()]) } : {}) }
+    })
+    return details ? geometry : geometry.length === 2 &&
+      geometry[0].bottom === geometry[1].top && geometry.every(bar => bar.outside.length === 0)
+  }
+  const snapshot = async name => {
+    // Sidebars resize the toolbar, whose overflow is recalculated by a ResizeObserver.
+    try {
+      await page.waitForFunction(measureBars, false)
+    } catch (error) {
+      const geometry = await page.evaluate(measureBars, true)
+      throw new Error(`${label} ${name}: ${JSON.stringify(geometry)}`, { cause: error })
+    }
+    if (navigationShots) {
+      const slideSurface = page.locator('.workspace-slide-view')
+      if (await slideSurface.isVisible()) await slideSurface.evaluate(element => { element.scrollTop = 0 })
+      await page.screenshot({ path: join(navigationShots, `${label}-${name}.png`), animations: 'disabled' })
+    }
+  }
+
+  await recent.locator('button.vx-talk-open').filter({ hasText: 'Field notes from the garden' }).click()
+  await start.waitFor({ state: 'hidden' })
+  const grid = page.locator('[data-view="grid"]')
+  await grid.locator('.grid-cell[data-slide-index="0"][data-active="true"]').waitFor()
+  await previews.waitFor()
+  await grid.locator('.grid-cell[data-slide-index="0"]').dblclick()
+  await activeSlide().filter({ hasText: 'Slide 1 of 5' }).waitFor()
+
+  await location.getByRole('button', { name: 'Vault', exact: true }).click()
+  const folder = browser.locator('[data-folder-path="Projects/Field notes"]')
+  await folder.waitFor()
+  assert.equal(await folder.getAttribute('aria-expanded'), 'true')
+  assert.equal(await folder.getAttribute('aria-current'), 'location')
+  await browser.locator('[data-talk-slug="garden-0"]').getByText('Open', { exact: true }).waitFor()
+  await grid.locator('.grid-cell[data-slide-index="0"][data-active="true"]').waitFor()
+  assert.equal(await previews.count(), 0)
+  await snapshot('vault-before-pick')
+  await grid.locator('.grid-cell[data-slide-index="1"]').click()
+  await grid.locator('.grid-cell[data-slide-index="1"][data-active="true"]').waitFor()
+  await page.getByRole('button', { name: 'Slides', exact: true }).click()
+  await previews.waitFor()
+  await activeSlide().filter({ hasText: 'Slide 1 of 5' }).waitFor()
+
+  await openTalkFolder()
+  await browser.locator('[data-talk-slug="garden-1"]').click()
+  await location.getByTitle('Talk menu').getByText('Seed catalogue').waitFor()
+  await browser.waitFor({ state: 'hidden' })
+  await grid.locator('.grid-cell[data-slide-index="0"][data-active="true"]').waitFor()
+  await grid.locator('.grid-cell[data-slide-index="2"]').dblclick()
+  await activeSlide().filter({ hasText: 'Slide 3 of 5' }).waitFor()
+  await previews.waitFor()
+  if (page.viewportSize().width < 1200) {
+    await previews.locator('.tw-strip-number').filter({ hasText: /^03$/ }).waitFor()
+  }
+  await vaultButton.click()
+  await grid.locator('.grid-cell[data-slide-index="2"][data-active="true"]').waitFor()
+  await browser.locator('[data-talk-slug="garden-1"]').click()
+  await activeSlide().filter({ hasText: 'Slide 3 of 5' }).waitFor()
+  await previews.waitFor()
+
+  if (await inspectorToggle.getAttribute('aria-pressed') === 'true') await inspectorToggle.click()
+  await inspector.waitFor({ state: 'hidden' })
+  for (const view of ['Slide', 'Grid', 'Outline', 'Markdown']) {
+    const button = views.getByRole('button', { name: view, exact: true })
+    await button.click()
+    await page.locator(`[data-view="${view.toLowerCase()}"]`).waitFor()
+    assert.equal(await button.getAttribute('aria-pressed'), 'true')
+    assert.match(await button.getAttribute('title'), new RegExp(view + ' view'))
+    assert.equal(await button.locator('.pane-btn-label').isVisible(), page.viewportSize().width >= 1250)
+    await previews.waitFor()
+    await snapshot(view.toLowerCase())
+    await location.getByRole('button', { name: 'Vault', exact: true }).click()
+    await browser.waitFor()
+    await snapshot('vault-' + view.toLowerCase())
+    await page.getByRole('button', { name: 'Slides', exact: true }).click()
+  }
+
+  await inspectorToggle.click()
+  await inspector.waitFor()
+  await snapshot('with-inspector')
+  if (page.viewportSize().width === 1000) {
+    await page.setViewportSize({ width: 800, height: 600 })
+    await inspector.waitFor({ state: 'hidden' })
+    await location.getByTitle('Talk menu').getByText('Seed catalogue').waitFor()
+    await snapshot('minimum-window')
+    await page.setViewportSize({ width: 1000, height: 631 })
+    await inspector.waitFor()
+  }
+  await page.keyboard.press('ControlOrMeta+Alt+KeyG')
+  const find = page.locator('[data-right-column] [data-rc-tab="find"]')
+  await find.waitFor()
+  assert.equal(await page.locator('[data-right-column] [data-rc-tab]').last().getAttribute('data-rc-tab'), 'find')
+  await find.getByRole('button', { name: 'Close Find', exact: true }).click()
+  await find.waitFor({ state: 'detached' })
+  await inspectorToggle.click()
+  const pathways = titlebar.getByRole('button', { name: 'Pathways', exact: true })
+  await pathways.click()
+  const dock = page.locator('[data-pathway-dock]')
+  await dock.waitFor()
+  assert.equal(await pathways.getAttribute('aria-pressed'), 'true')
+  await pathways.click()
+  await dock.waitFor({ state: 'hidden' })
+  assert.equal(await pathways.getAttribute('aria-pressed'), 'false')
+  await pathways.click()
+  await dock.waitFor()
+  await snapshot('pathways')
+  await titlebar.getByRole('button', { name: 'Present', exact: true }).click()
+  await page.waitForFunction(() => window.presented?.[2] === 'presenter')
+  await page.keyboard.press('ControlOrMeta+Shift+T')
+  await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === 'Filter talks')
+  await dock.waitFor({ state: 'hidden' })
+  await openTalkFolder()
+  await browser.getByRole('button', { name: 'Open the full Vault Explorer' }).click()
+  const explorer = page.getByRole('dialog', { name: 'Vault Explorer', exact: true })
+  await explorer.getByRole('heading', { name: /Talks in Field notes/ }).waitFor()
+  await explorer.locator('.vx-talk-open').filter({ hasText: 'Field notes from the garden' }).click()
+  await grid.locator('.grid-cell').first().waitFor()
+  assert.equal(await views.getByRole('button', { name: 'Grid', exact: true }).getAttribute('aria-pressed'), 'true')
+  assert.deepEqual(errors, [])
+  console.log('PASS editor navigation journey', label, 'including Recent, four views, Pathways, Present and return to Explorer')
+}
+
+
+async function checkVaultGridCommands(page) {
+  const recent = page.getByRole('group', { name: 'Recent talks', exact: true })
+  const location = page.getByRole('navigation', { name: 'Talk location' })
+  const vault = location.getByRole('button', { name: 'Vault', exact: true })
+  const browser = page.getByRole('complementary', { name: 'Vault browser' })
+  const views = page.getByRole('group', { name: 'View', exact: true })
+  const grid = page.locator('[data-view="grid"]')
+  const card = number => grid.locator(`.grid-cell[data-slide-index="${number - 1}"]`)
+  const current = number => page.locator('.workspace-slide-crumb strong').filter({ hasText: `Slide ${number} of` })
+  const pickSeven = async () => {
+    await vault.click()
+    await card(7).click()
+    await card(7).and(page.locator('[data-active="true"]')).waitFor()
+  }
+
+  await recent.locator('button.vx-talk-open').filter({ hasText: 'Field notes from the garden' }).click()
+  await card(3).dblclick()
+  await current(3).waitFor()
+
+  await vault.click()
+  await browser.getByRole('button', { name: 'Open the full Vault Explorer' }).click()
+  const explorer = page.getByRole('dialog', { name: 'Vault Explorer', exact: true })
+  await explorer.waitFor()
+  await page.evaluate(() => window.openSlideInCurrentWindow(1))
+  await explorer.waitFor({ state: 'hidden' })
+  await browser.waitFor({ state: 'hidden', timeout: 3000 })
+  await page.locator('[data-view="slide"]').getByText(/^Slide 2 of /).waitFor()
+  console.log('PASS opening a slide hit in the current talk returns from the Vault browser to the matching slide')
+  await views.getByRole('button', { name: 'Grid', exact: true }).click()
+  await card(3).dblclick()
+  await current(3).waitFor()
+
+  await pickSeven()
+  await page.keyboard.press('ControlOrMeta+KeyK')
+  const actions = page.getByRole('dialog', { name: 'Actions here' })
+  await actions.getByRole('textbox', { name: 'Filter actions' }).fill('Copy slide')
+  await actions.locator('[data-actions-here-row="slide-copy"]').click()
+  await page.waitForFunction(() => window.copiedSlide?.includes('### Labelling the seed boxes'))
+  assert.doesNotMatch(await page.evaluate(() => window.copiedSlide), /Preparing the beds/)
+  await views.getByRole('button', { name: 'Slide', exact: true }).click()
+  await browser.waitFor({ state: 'hidden' })
+  await current(3).waitFor()
+
+  await pickSeven()
+  await views.getByRole('button', { name: 'Grid', exact: true }).click()
+  await browser.getByRole('button', { name: 'Open the full Vault Explorer' }).waitFor()
+  await browser.locator('[data-talk-slug="garden-0"]').click()
+  await card(7).and(page.locator('[data-active="true"]')).waitFor()
+  await card(3).dblclick()
+
+  await current(3).waitFor()
+  await pickSeven()
+  await grid.press('Enter')
+  await browser.waitFor({ state: 'hidden' })
+  await current(7).waitFor()
+  await page.locator('[data-view="slide"] .cm-content').press('Escape')
+  await current(7).waitFor()
+  await views.getByRole('button', { name: 'Grid', exact: true }).click()
+  await card(3).dblclick()
+
+  await current(3).waitFor()
+  await pickSeven()
+  await page.evaluate(() => window.runMenuCommand('set-aside-slides'))
+  await page.waitForFunction(() => window.setAsideSlides?.[0]?.slideId === 'boxes' &&
+    window.savedOutline && !window.savedOutline.includes('{id=boxes}'))
+  const effect = await page.evaluate(() => ({ copies: window.setAsideSlides, outline: window.savedOutline }))
+  assert.deepEqual(effect.copies.map(row => row.title), ['Labelling the seed boxes'])
+  assert.match(effect.outline, /### Preparing the beds/)
+  console.log('PASS temporary Grid targets card 7 from Actions here and the native Set aside command while Slide was on 3')
+
+  await page.getByRole('button', { name: 'Slides', exact: true }).click()
+  await page.evaluate(() => window.runMenuCommand('deck-design'))
+  const talkTab = page.locator('[data-talk-tab]')
+  await talkTab.locator('#deck-defaults').fill('\n  image: left')
+  await talkTab.locator('[data-talk-draft-bar]').waitFor()
+  await page.clock.install()
+  await vault.click()
+  await browser.locator('[data-talk-slug="garden-1"]').click()
+  const draft = page.getByRole('dialog', { name: 'You have unsaved changes to Frame defaults.' })
+  await draft.waitFor()
+  await page.clock.fastForward(61_000)
+  assert.equal(await draft.isVisible(), true)
+  assert.equal(await page.getByText('Couldn’t open that talk. Try again from Vault.', { exact: true }).count(), 0)
+  await draft.getByRole('button', { name: 'Discard', exact: true }).click()
+  await location.getByTitle('Talk menu').getByText('Seed catalogue').waitFor()
+  await card(1).and(page.locator('[data-active="true"]')).waitFor()
+  console.log('PASS the Vault switch waits for the draft decision after the non-interactive timeout window')
+
+  await page.evaluate(() => window.runMenuCommand('metadata'))
+  const title = talkTab.getByRole('textbox', { name: 'Title', exact: true })
+  const saveChanges = talkTab.getByRole('button', { name: 'Save changes', exact: true })
+  const breadcrumb = location.getByTitle('Talk menu')
+  await title.fill('Garden catalogue: revised notes')
+  await saveChanges.waitFor()
+  assert.equal(await breadcrumb.getAttribute('aria-label'), 'Seed catalogue')
+  await saveChanges.click()
+  await breadcrumb.getByText('Garden catalogue: revised notes', { exact: true }).waitFor()
+  await talkTab.getByRole('button', { name: 'Split into title and subtitle', exact: true }).click()
+  await breadcrumb.getByText('Garden catalogue', { exact: true }).waitFor()
+  await page.waitForFunction(() => window.savedOutline?.includes('subtitle: revised notes'))
+  console.log('PASS the breadcrumb follows the saved title after editing it and splitting the subtitle')
 }

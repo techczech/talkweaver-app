@@ -6,6 +6,16 @@ For setup, settings and agent, exit 0 means done, 1 means the action stopped or 
 
 The complete verb list with arguments is generated: [commands](commands.md). This page says when to use each verb.
 
+## talk status
+
+- `talkweaver talk status <outline>` prints `open on <machine> since <time>` and exits 3 for a talk open in an editor on this computer. It prints `closed` and exits 0 otherwise. Exit 1 means the check failed, and exit 2 means the arguments were invalid. Add `--json` for structured output.
+- Before editing an outline, follow the [file-only workflow](../SKILL.md#file-only-workflow). Check recent Git history for edits from other computers.
+
+## talk metadata
+
+- `talkweaver talk metadata <outline path> [--title <title>] [--subtitle <subtitle>] [--json]`. With no title or subtitle flags, reads the saved values. Pass `--subtitle` to set the subtitle field. An empty value clears it.
+- Use the outline in an open, registered vault. Before writing, follow the [file-only workflow](../SKILL.md#file-only-workflow), then save pending edits and close TalkWeaver.
+
 ## publish
 
 - Publish only when the owner asks. Use the requested Talk and check that its configured Pages site is the intended destination. The command uses TalkWeaver's stored credentials. It accepts a talk path or id and the documented switches.

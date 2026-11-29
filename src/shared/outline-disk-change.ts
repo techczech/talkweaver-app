@@ -28,6 +28,8 @@ export interface OutlineDiskChange {
   saveError?: string
   /** Renderer-only leave warning: keeping the unsaved text failed. */
   recoveryFailed?: boolean
+  /** The recovery offer permits replacing the buffer only while its original disk base is current. */
+  copyOnly?: boolean
 }
 
 /** A save refused because the file changed on disk since the app last read or wrote it. */
@@ -45,6 +47,12 @@ export type OutlineDiskAccept = { ok: true } | { ok: false; change: OutlineDiskC
 export interface OutlineRecoveryCopy {
   text: string
   savedAt: number
+}
+
+export interface OutlineRecoveryOffer extends OutlineRecoveryCopy {
+  id: string
+  canRestore: boolean
+  baseDiskHash?: string
 }
 
 export const CHANGED_ON_DISK_MESSAGE =

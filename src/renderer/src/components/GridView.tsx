@@ -485,7 +485,7 @@ const GridCell = React.memo(function GridCell({
       {/* Carousel sub-slides: each stepped full-bleed sub-slide as its own cell. */}
       {subUrls.map((u, i) => (
         <div
-          key={`sub-${globalIndex}-${i}`}
+          key={i}
           className="grid-subcell"
           data-subslide
           title={`${title} — step ${i + 1}`}

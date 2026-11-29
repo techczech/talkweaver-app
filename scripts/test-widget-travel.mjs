@@ -91,6 +91,23 @@ try {
 
   put(repair, sourceBlock)
   const talks = [{ slug: 'source', title: 'Source talk', outlinePath: source }]
+  const emptyTitle = join(root, 'untitled', 'untitled-outline.md')
+  const emptyTitleSource = join(root, 'untitled-source', 'untitled-source-outline.md')
+  const adjacentSource = join(root, 'adjacent-source', 'adjacent-source-outline.md')
+  const emptyTitleOutline = '### A {id=a}\n\nA body\n\n### \n{id=x}\n\n[Simulation: widgets/example.html]\n'
+  put(emptyTitle, emptyTitleOutline)
+  put(emptyTitleSource, emptyTitleOutline)
+  put(adjacentSource, '### A {id=a}\n')
+  put(join(dirname(emptyTitleSource), widgetRef), '<title>Widget for x</title>')
+  put(join(dirname(adjacentSource), widgetRef), '<title>Widget for a</title>')
+  const emptyTitleTalks = [
+    { slug: 'adjacent-source', title: 'Source for A', outlinePath: adjacentSource },
+    { slug: 'untitled-source', title: 'Source for X', outlinePath: emptyTitleSource }
+  ]
+  assert.equal(widgetRepairMatch(root, emptyTitle, emptyTitleOutline, widgetRef, emptyTitleTalks)?.source?.title, 'Source for X')
+  assert.equal(repairSlideWidget(root, emptyTitle, emptyTitleOutline, widgetRef, emptyTitleTalks, 'Source for X'), true)
+  assert.equal(readFileSync(join(dirname(emptyTitle), widgetRef), 'utf8'), '<title>Widget for x</title>')
+  assert.equal(readFileSync(emptyTitle, 'utf8'), emptyTitleOutline)
   assert.equal(copyPastedSlideFiles(root, repair, sourceBlock, talks), sourceBlock)
   assert.ok(existsSync(join(dirname(repair), 'widgets/script.js')))
   const broken = join(root, 'broken', 'broken-outline.md')

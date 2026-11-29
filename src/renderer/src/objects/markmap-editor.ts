@@ -1,15 +1,20 @@
+import { mindmapOutline, mindmapRenderOptions } from '../../../../compiler/scripts/lib/mindmap-renderer.mjs'
+import type { SlideObjectPaint } from '../../../../compiler/scripts/lib/slide-paint.mjs'
+import { previewList } from './preview-list.ts'
 import type { MountedEditor } from './shell.ts'
 import type { Transformer } from 'markmap-lib'
 
 type MarkmapRoot = ReturnType<Transformer['transform']>['root']
 
-export async function transformEditorMindmap(source: string): Promise<MarkmapRoot> {
+export async function transformEditorMindmap(source: string, title?: string): Promise<MarkmapRoot> {
   const { Transformer } = await import('markmap-lib')
   const transformer = new Transformer()
   // markmap-view injects transformed node content as HTML. Authored/imported HTML is disabled at
   // the markdown-it boundary before any node reaches that renderer.
   transformer.md.set({ html: false })
-  return transformer.transform(source.trimEnd()).root
+  const list = previewList(source)
+  const diagram = list && mindmapOutline(list.items.map((text, i) => ({ text, children: list.children[i] })), title)
+  return transformer.transform(diagram?.outline ?? '').root
 }
 
 function whenSized(element: HTMLElement, render: () => void): () => void {
@@ -121,11 +126,12 @@ export function moveNode(text: string, index: number, delta: -1 | 1): string {
   return items.join('\n')
 }
 
-export function mountMarkmapEditor(source: string): MountedEditor {
+export function mountMarkmapEditor(source: string, title?: string, paint?: SlideObjectPaint): MountedEditor {
   let value = source
   let active = 0
   let generation = 0
   let stopSizing: (() => void) | null = null
+  let disposeMap: (() => void) | null = null
   const root = document.createElement('div')
   root.className = 'oe-outline'
   const tree = document.createElement('div')
@@ -138,27 +144,43 @@ export function mountMarkmapEditor(source: string): MountedEditor {
     const requested = ++generation
     stopSizing?.()
     stopSizing = null
-    void Promise.all([transformEditorMindmap(value), import('markmap-view')])
-      .then(([markmapRoot, { Markmap }]) => {
+    void Promise.all([transformEditorMindmap(value, title), import('markmap-view')])
+      .then(([markmapRoot, { Markmap, deriveOptions }]) => {
         if (requested !== generation) return
         stopSizing = whenSized(preview, () => {
           if (requested !== generation) return
           const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
           svg.setAttribute('width', '100%')
           svg.setAttribute('height', '260')
+          disposeMap?.()
           preview.replaceChildren(svg)
           // d3-zoom would otherwise swallow double-clicks before the block editor can own them.
-          const map = Markmap.create(svg, { zoom: false, pan: false }, markmapRoot)
-          void map.fit()
+          const accent = paint?.style.match(/--sec-accent: ([^;]+)/)?.[1]
+          const map = new Markmap(svg, {
+            ...deriveOptions(mindmapRenderOptions(accent)), zoom: false, pan: false, duration: 0, maxInitialScale: 6
+          })
+          const { width, height } = svg.getBoundingClientRect()
+          map.zoom.extent([[0, 0], [width, height]])
+          disposeMap = () => map.destroy()
+          return map.setData(markmapRoot).then(() => {
+            if (requested === generation && svg.isConnected) return map.fit()
+            return undefined
+          }).catch((error) => {
+            if (requested === generation) showError(error)
+          })
         })
       })
       .catch((reason) => {
-        if (requested !== generation) return
-        const error = document.createElement('div')
-        error.className = 'tw-obj-error'
-        error.textContent = reason instanceof Error ? reason.message : String(reason)
-        preview.replaceChildren(error)
+        if (requested === generation) showError(reason)
       })
+  }
+  const showError = (reason: unknown): void => {
+    disposeMap?.()
+    disposeMap = null
+    const error = document.createElement('div')
+    error.className = 'tw-obj-error'
+    error.textContent = reason instanceof Error ? reason.message : String(reason)
+    preview.replaceChildren(error)
   }
   const focus = (): void => {
     tree.querySelector<HTMLInputElement>(`input[data-node="${active}"]`)?.focus()
@@ -234,6 +256,7 @@ export function mountMarkmapEditor(source: string): MountedEditor {
     destroy: () => {
       generation += 1
       stopSizing?.()
+      disposeMap?.()
     },
   }
 }

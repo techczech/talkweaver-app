@@ -75,6 +75,7 @@ export type ObjectBlock = {
   triggerToken?: string
   tableStyle?: { header: boolean; firstColumnAccent: boolean }
   mindmapTitle?: string
+  mindmapSourceTitle?: string
   /** A fence card: its info string as written (language for code). */
   info?: string
   /** A chat or terminal session fence: the slide's simulation design. */
@@ -92,7 +93,7 @@ export type ObjectBlock = {
   embed?: EmbedFacts
   /** A media reference written with image syntax. */
   video?: AuthoredVideo
-  media?: { kind: 'picture' | 'video' | 'audio'; alt: string; src: string }
+  media?: { kind: 'picture' | 'video' | 'audio'; alt: string; src: string; caption?: string }
 }
 
 export type EmbedFacts = {
@@ -130,6 +131,7 @@ export type OutlineObjects = {
   blocks: ObjectBlock[]
   inline: InlineComment[]
   warnings: RegionWarning[]
+  ownerByLine: readonly number[]
 }
 
 export function objectBlockEditableSource(block: ObjectBlock): string {
@@ -257,7 +259,7 @@ export function detectOutlineObjects(doc: string, includePictures = false): Outl
   const ownerByLine: number[] = []
   let owner = -1
   for (let index = 0; index < lines.length; index += 1) {
-    if (!fenced[index] && /^(#{2,6})\s+/.test(lines[index].text)) owner = index
+    if (regions.headingLevels[index] >= 2) owner = index
     ownerByLine[index] = owner
   }
   const chartKinds = new Set<ObjectBlockKind>([
@@ -285,7 +287,7 @@ export function detectOutlineObjects(doc: string, includePictures = false): Outl
     return { header: !isOff('table-header'), firstColumnAccent: !isOff('table-first-column') }
   }
   for (let index = 0; index < lines.length; index += 1) {
-    if (fenced[index] || !/^(#{2,6})\s+/.test(lines[index].text)) continue
+    if (regions.headingLevels[index] < 2) continue
     const triggerBlock = logicalTriggerBlockAfterHeading(rawLines, index)
     // The compiler folds only the first non-blank Trigger-only line into the heading.
     // Any later Trigger-only line remains body content and may therefore own an adjacent list.
@@ -398,6 +400,9 @@ export function detectOutlineObjects(doc: string, includePictures = false): Outl
         }
         const from = lines[start].from
         const to = lines[lastListLine].to
+        const mindmapSourceTitle = trigger.kind === 'mindmap'
+          ? parseHeadingAttrs((lines[ownerByLine[index]]?.text ?? '').replace(/^#{2,6}(?:\s+|$)/, '')).title
+          : undefined
         blocks.push({
           kind: trigger.kind,
           from,
@@ -406,9 +411,10 @@ export function detectOutlineObjects(doc: string, includePictures = false): Outl
           triggerLine: index + 1,
           triggerToken: trigger.triggerToken,
           ...(trigger.kind === 'trigger-table' ? { tableStyle: tableStyleFor(index) } : {}),
-          ...(trigger.kind === 'mindmap' ? {
-            mindmapTitle: plainInlineText(parseHeadingAttrs((lines[ownerByLine[index]]?.text ?? '').replace(/^#{2,6}\s+/, '')).title)
-          } : {})
+          ...(mindmapSourceTitle === undefined ? {} : {
+            mindmapSourceTitle,
+            mindmapTitle: plainInlineText(mindmapSourceTitle)
+          })
         })
         index = cursor
         continue
@@ -455,10 +461,10 @@ export function detectOutlineObjects(doc: string, includePictures = false): Outl
       if (!match) continue
       while (occupied < all.length && all[occupied].to <= line.from) occupied += 1
       if (occupied < all.length && all[occupied].from < line.to) continue
-      const [, alt, src] = match
+      const [, alt, src, caption] = match
       const kind = imageSyntaxIsAudio(src) ? 'audio' : imageSyntaxIsVideo(src) || /^vid-[a-f0-9]{7}$/.test(src) ? 'video' : 'picture'
       const to = lines[video?.markers.at(-1)?.line ?? index].to
-      pictures.push({ kind: 'picture', from: line.from, to, source: doc.slice(line.from, to), media: { kind, alt, src }, video })
+      pictures.push({ kind: 'picture', from: line.from, to, source: doc.slice(line.from, to), media: { kind, alt, src, ...(caption ? { caption } : {}) }, video })
     }
     all.push(...pictures)
   }
@@ -472,7 +478,7 @@ export function detectOutlineObjects(doc: string, includePictures = false): Outl
     const line = lines[index]
     warnings.push({ kind: 'orphan-video-marker', from: line.from, to: line.from + line.text.replace(/\r$/, '').length })
   }
-  return { blocks: all, inline, warnings }
+  return { blocks: all, inline, warnings, ownerByLine }
 }
 
 function lineIndexAt(lines: SourceLine[], pos: number): number {

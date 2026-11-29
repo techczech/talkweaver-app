@@ -1,4 +1,5 @@
 @import "./app-theme.css";
+@import "./chart-preview.generated.css" layer(tw-slide-object);
 @import "./chart-widget.css" layer(tw-object-chart);
 
 *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
@@ -89,6 +90,7 @@ html, body, #root {
   padding: 0 14px; background: var(--bg-1); border-bottom: 1px solid var(--border);
   -webkit-app-region: no-drag; /* the shelf never moves the window */
 }
+.tw-action-bar-fit { display: flex; align-items: center; flex: 1 1 0; min-width: 0; gap: 2px; }
 .tw-action-bar-section { display: flex; align-items: center; gap: 2px; min-width: 0; }
 .tw-action-bar-btn {
   display: grid; place-items: center; width: var(--toolbar-button); height: var(--toolbar-button); padding: 0; border: none;
@@ -378,7 +380,7 @@ html, body, #root {
 .tl-cpl-o.is-on { background: var(--accent-soft); }
 .tl-cpl-o.is-on i { color: var(--muted); }
 .tl-cpl-f { border-top: 1px solid var(--hairline); padding: 5px 9px; font-size: 10px; color: var(--faint); }
-.tl-panel--completing .tl-tree, .tl-panel--completing .tl-recent,
+.tl-panel--completing .tl-tree,
 .tl-panel--completing .tl-res-head, .tl-panel--completing .tl-res-note { opacity: .45; }
 .tl-row-warn { flex: 0 0 auto; font-family: var(--font-mono); font-size: 9.5px; font-weight: 700; color: var(--crimson); margin-right: 6px; }
 .tl-row-pathways {
@@ -759,7 +761,6 @@ html, body, #root {
 .tw-inspector-pos { font: 11px var(--font-mono); color: var(--muted); white-space: nowrap; }
 .tw-inspector-title { min-width: 0; flex: 1; font-size: 12px; font-weight: 650; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .tw-inspector-stage { position: relative; width: 100%; aspect-ratio: 16 / 9; overflow: hidden; border: 1px solid var(--line); border-radius: 6px; background: var(--surface-2); box-shadow: var(--slide-shadow); transition: opacity .15s; }
-.tw-inspector-stage.is-compiling { opacity: .72; }
 .tw-inspector-preview-head .tw-inspector-stage { max-width: calc(50cqh * 16 / 9); margin-inline: auto; }
 .tw-reveal-badge {
   position: absolute;
@@ -942,7 +943,12 @@ button.tw-reveal-badge:focus-visible { outline: 2px solid var(--focus); outline-
    pane slot and the Focus md-pane slot without a remount, so both must let it fill their height. */
 .editor-portal-slot { flex: 1; min-height: 0; height: 100%; display: flex; flex-direction: column; }
 .editor-portal-host { flex: 1; min-height: 0; height: 100%; display: flex; flex-direction: column; }
-.editor-container { flex: 1; height: 100%; overflow: hidden; background: var(--bg-0); }
+.editor-with-save-warning { display: flex; flex-direction: column; flex: 1; height: 100%; min-height: 0; overflow: hidden; }
+.editor-container { flex: 1; height: 100%; min-height: 0; overflow: hidden; background: var(--bg-0); }
+.editor-save-warning { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; padding: 8px 12px; border-bottom: 1px solid var(--crimson); background: color-mix(in srgb, var(--crimson) 9%, var(--bg-0)); font-size: 13px; }
+.editor-save-warning-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.editor-save-warning-actions button { padding: 3px 8px; }
+[data-status-saved][data-save-stalled] { color: var(--crimson); font-weight: 600; }
 .editor-container .cm-editor { height: 100%; background: var(--bg-0); }
 .editor-container .cm-scroller { overflow: auto; }
 
@@ -1567,10 +1573,6 @@ button.tw-reveal-badge:focus-visible { outline: 2px solid var(--focus); outline-
 .actions-here-all { border-top: 1px solid var(--line); flex-shrink: 0; }
 
 /* ── Left sidebar: mode bar, collapse rail, presentation nav ──────────────────── */
-.sidebar-rail {
-  width: 34px; flex-shrink: 0; background: var(--panel); border-right: 1px solid var(--line);
-  display: flex; flex-direction: column; align-items: center; padding-top: var(--tw-native-block, 0px);
-}
 .sidebar-modebar {
   display: flex; align-items: center; gap: 6px; padding: var(--tw-native-block, 0px) 8px 6px;
   border-bottom: 1px solid var(--line); flex-shrink: 0;
@@ -2060,9 +2062,34 @@ button.tw-reveal-badge:focus-visible { outline: 2px solid var(--focus); outline-
 }
 .oe-markmap-preview svg { display: block; max-width: 100%; height: auto; }
 .oe-chart-preview {
+  container-type: inline-size;
   min-width: 0; min-height: 220px; overflow: auto;
   border: 1px solid var(--line); border-radius: 5px; padding: 8px; background: var(--panel);
   color: var(--faint); font: 10px var(--font-mono);
+}
+/* Size the chart on a slide-scale box before shrinking it into the docked editor. */
+.oe-chart-canvas {
+  width: 1100px;
+  height: 520px;
+  zoom: calc(100cqw / 1100px);
+  container-type: size;
+  display: grid;
+  align-items: center;
+  background: white;
+  font: 32px/1.3 var(--sans);
+  --sans: "Trebuchet MS", system-ui, sans-serif;
+  --mono: ui-monospace, monospace;
+  --accent: #1273c4;
+  --ink: #101418;
+  --muted: #5c6570;
+  --line: #e3e2dc;
+  --hairline: var(--line);
+  --tint: #e8eefc;
+}
+.oe-chart-canvas > .slide { padding: 0 24px; }
+.oe-chart-canvas .chart-legend { list-style: none; }
+.oe-chart-preview:has(.tw-obj-error) .oe-chart-canvas {
+  width: auto; height: auto; zoom: 1; font: inherit; background: transparent;
 }
 .oe-mermaid, .oe-svg { display: grid; grid-template-columns: minmax(0, .85fr) minmax(0, 1.15fr); gap: 10px; }
 .oe-mermaid-controls { grid-column: 1; }
@@ -2098,29 +2125,6 @@ button.tw-reveal-badge:focus-visible { outline: 2px solid var(--focus); outline-
 /* Recent talks section (2026-07-20): a collapsible, always-at-top list of the 5 most-recently-edited
    talks across the whole vault, so a deeply-nested working talk is one click away. Matches the
    Ledger density; sits between the header and the tree. */
-.tl-recent { flex: 0 0 auto; border-bottom: 1px solid var(--hairline); }
-.tl-recent-head {
-  display: flex; align-items: center; gap: 6px; width: 100%;
-  height: 24px; padding: 0 10px 0 6px; appearance: none; border: 0; background: transparent;
-  cursor: pointer; font: inherit; color: var(--muted); text-align: left;
-}
-.tl-recent-head:hover { background: var(--hover); }
-.tl-recent-twist { display: inline-flex; width: 12px; justify-content: center; transition: transform 120ms ease; color: var(--faint); font-size: 9px; }
-.tl-recent-twist.is-open { transform: rotate(90deg); }
-.tl-recent-label { flex: 1; font-size: 10px; font-weight: 700; letter-spacing: .07em; text-transform: uppercase; }
-.tl-recent .tl-recent-count { flex: 0 0 auto; font-family: var(--font-mono); font-size: 10px; color: var(--faint); }
-.tl-recent-rows { display: flex; flex-direction: column; padding-bottom: 3px; }
-.tl-recent-row {
-  display: flex; align-items: center; gap: 5px; width: 100%;
-  height: 24px; padding: 0 10px 0 20px; appearance: none; border: 0; background: transparent;
-  cursor: default; font: inherit; text-align: left; color: var(--ink);
-}
-.tl-recent-row:hover { background: var(--hover); }
-.tl-recent-row.is-active { background: var(--active); }
-.tl-recent-row.is-active .tl-recent-name { font-weight: 600; }
-.tl-recent-ficon { flex: 0 0 14px; display: inline-flex; align-items: center; justify-content: center; color: var(--faint); }
-.tl-recent-name { flex: 1; min-width: 0; font-size: 12px; line-height: 1.3; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.tl-recent-row .tl-recent-count { color: var(--muted); }
 
 
 .layout-option-control { min-width: 0; }
@@ -2442,7 +2446,6 @@ button.tw-reveal-badge:focus-visible { outline: 2px solid var(--focus); outline-
 
 /* The Vault Gallery entry is a button in the sidebar's mode bar and rail, not a pill floating over the sidebar's foot (R17). */
 .vault-gallery-entry { flex: none; }
-.sidebar-rail .vault-gallery-entry { margin-top: 6px; }
 
 /* R13: help on demand. An info mark with a popover instead of resident explainer text. */
 .tw-infotip { position: relative; display: inline-flex; }

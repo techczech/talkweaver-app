@@ -1,3 +1,4 @@
+import type { SlideObjectPaint } from '../../../../../compiler/scripts/lib/slide-paint.mjs'
 import { formatMarkerTime } from '../../../../../compiler/scripts/lib/video-markers.mjs'
 import { markerCountLabel, ORPHAN_VIDEO_MARKER, videoFileName } from '../../../../shared/video-marker-edits.ts'
 import { isolateHistory } from '@codemirror/commands'
@@ -65,6 +66,7 @@ export type ObjectBlocksOptions = {
   onZoom?: (block: ObjectBlock) => void
   cheatSheet?: ShellCheatSheet
   mountSource?: MountSourceEditor
+  objectPaintAt?: (headingLine: number) => SlideObjectPaint | undefined
 }
 
 // Parsing depends on the immutable document, not the cursor or object UI state. Share one
@@ -434,7 +436,15 @@ export class ObjectEditorWidget extends WidgetType {
 
   toDOM(view: EditorView): HTMLElement {
     this.view = view
-    return mountObjectEditor(this.block, this.editorApi(view), this.options.cheatSheet, this.options.mountSource)
+    const kind = this.block.kind
+    const painted = kind === 'mindmap' || kind === 'chart' || kind === 'barchart' || kind === 'piechart' || kind === 'linechart'
+    let paint: SlideObjectPaint | undefined
+    if (painted && this.options.objectPaintAt) {
+      const line = view.state.doc.lineAt(this.block.from).number
+      const owner = view.state.field(objectIndex).ownerByLine[line - 1]
+      if (owner >= 0) paint = this.options.objectPaintAt(owner + 1)
+    }
+    return mountObjectEditor(this.block, this.editorApi(view), this.options.cheatSheet, this.options.mountSource, paint)
   }
 
   updateDOM(dom: HTMLElement, view: EditorView, from: this): boolean {

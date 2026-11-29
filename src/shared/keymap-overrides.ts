@@ -69,6 +69,12 @@ export function isEditorKeyString(s: unknown): s is string {
 /** An override value that may be kept: a key, or '' (removed on purpose). */
 const keepableKey = (s: unknown): s is string => s === '' || isEditorKeyString(s)
 
+export function migrateVaultShortcut(overrides: Overrides): Overrides {
+  const { 'sidebar.talks': previous, ...rest } = overrides
+  if (previous !== undefined && rest['sidebar.vault'] === undefined) rest['sidebar.vault'] = previous
+  return rest
+}
+
 /** The app layer's setting value, read tolerantly: anything that is not { string: key } counts as none; a value that is not a key is dropped. */
 export function parseAppKeys(text: unknown): Overrides {
   if (typeof text !== 'string' || !text.trim()) return {}
@@ -77,7 +83,7 @@ export function parseAppKeys(text: unknown): Overrides {
     if (!v || typeof v !== 'object' || Array.isArray(v)) return {}
     const out: Overrides = {}
     for (const [k, s] of Object.entries(v as Record<string, unknown>)) if (keepableKey(s)) out[k] = s
-    return out
+    return migrateVaultShortcut(out)
   } catch { return {} }
 }
 

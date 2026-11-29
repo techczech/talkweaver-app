@@ -1,4 +1,8 @@
 import { useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from 'react'
+import { ExternalLink, Plus } from 'lucide-react'
+import ExplorerSidebarMode, { type ExplorerSidebarView } from '../vault-gallery/ExplorerSidebarMode'
+import type { ExplorerPlace } from '../vault-gallery/explorerModel'
+import { ancestorsOf } from '../../../../shared/vault-gallery-browse'
 import { createPortal } from 'react-dom'
 import type { KeyboardEvent as ReactKeyboardEvent } from 'react'
 import type { TalkInfo, VaultView } from '../../../../preload/index'
@@ -38,11 +42,12 @@ import ActionsHerePanel from '../ActionsHerePanel'
 import { talkTitleText } from '../../../../shared/talk-title-text.ts'
 import { actionRowsAt, paletteChordText, type ActionRow, type VaultState } from '../../../../shared/actions-here.ts'
 import { liveShortcutLabel } from '../../keymap/store'
+import { surfaceKey } from '../../keymap/surfaceKeys'
 import { VaultBadge } from './VaultRows'
 import ShowFilter from './ShowFilter'
 import { SHOW_STORE_KEY, effectiveShow, showFilterVisible, talksInShow } from './vaultFilter'
 import {
-  type VaultFocus, decodeFocus, drilledRows, encodeFocus, rowVaultId, sectionRows, talksByVault, vaultIdOfTalk
+  type VaultFocus, drilledRows, rowVaultId, sectionRows, talksByVault, vaultIdOfTalk
 } from './vaultSections'
 import { notify } from '../../lib/notify'
 import { announcePlaceRow } from '../../lib/usePlace'
@@ -62,7 +67,6 @@ interface Props {
   onSelectTalk: (talk: TalkInfo, movedFrom?: string) => void | Promise<boolean>
   onDeletedTalk?: (outlinePath: string) => void
   onRefresh: () => void
-  onChangeVault: () => void
   /** Open the New Talk dialog, optionally pre-selecting a vault and a subfolder in it (vault-rel path). */
   onNewTalk?: (topic?: string, vaultId?: string) => void
   /** Pick a folder and add it as a vault. */
@@ -77,12 +81,11 @@ interface Props {
   flushActive?: () => Promise<void>
   /** The external-change guard's leave check for the active talk (see talklist/actions.ts). */
   leaveActive?: () => Promise<boolean>
-  /** Drill-in folder to restore on mount — the panel unmounts on sidebar-tab switch (perf),
-   *  so App holds this so switching to Slide outline and back doesn't dump you to the vault root. */
-  initialFocusPath?: string
-  onFocusPathChange?: (path: string) => void
-  /** Scope the list to this folder (a window opened for it by "Open in new window"). Applied when `nonce` changes. */
-  focusRequest?: { path: string; vaultId?: string; nonce: number } | null
+  revealRequest: { place: ExplorerPlace; drilledIn: boolean; sequence: number } | null
+  onPlaceChange: (place: ExplorerPlace | null, drilledIn: boolean) => void
+  sideView: ExplorerSidebarView
+  onSideViewChange: (view: ExplorerSidebarView) => void
+  onOpenExplorer: () => void
   /** The Guide button at the foot (onboarding ticket 07); null or absent = the Settings switch removed it. */
   guideButton?: GuideButtonState | null
 }
@@ -106,10 +109,20 @@ const CLICK_FOCUS_GRACE_MS = 200
 
 const NO_FOLDERS: string[] = []
 
+export function readVaultSidebarView(): ExplorerSidebarView {
+  try { return localStorage.getItem('tw-recent-shown') === '1' ? 'Recent' : 'Folders' }
+  catch { return 'Folders' }
+}
+
+export function rememberVaultSidebarView(view: ExplorerSidebarView): void {
+  try { localStorage.setItem('tw-recent-shown', view === 'Recent' ? '1' : '0') }
+  catch { /* The view can still change in this window. */ }
+}
+
 export default function TalkList({
   talks, foldersByVault, vaults, activeTalk,
-  onSelectTalk, onDeletedTalk, onRefresh, onChangeVault, onNewTalk, onAddVault, onSetVaultOpen, onEditVault, onOpenMetadata, flushActive, leaveActive,
-  initialFocusPath, onFocusPathChange, focusRequest, guideButton
+  onSelectTalk, onDeletedTalk, onRefresh, onNewTalk, onAddVault, onSetVaultOpen, onEditVault, onOpenMetadata, flushActive, leaveActive,
+  revealRequest, onPlaceChange, sideView, onSideViewChange, onOpenExplorer, guideButton
 }: Props) {
   // Vaults whose talks the panel lists: open, and their folder is there (ticket 07).
   const openVaults = useMemo(() => vaults.filter((v) => v.open && !v.unavailable), [vaults])
@@ -140,14 +153,19 @@ export default function TalkList({
     if (vaultId === primary?.id) choosePrimaryFolders(changes)
     else setOtherFolderOpen((all) => ({ ...all, [vaultId]: { ...all[vaultId], ...changes } }))
   }
-  const [focus, setFocus] = useState<VaultFocus | null>(() => decodeFocus(initialFocusPath)) // drill-in (null = every vault)
+  const [focus, setFocus] = useState<VaultFocus | null>(() => revealRequest?.drilledIn
+    ? { vaultId: revealRequest.place.vaultId, path: revealRequest.place.folder }
+    : null)
   const focusPath = focus?.path ?? ''
   const setFocusPath = (path: string, vaultId?: string): void => {
     const id = vaultId ?? focus?.vaultId ?? primary?.id
     setFocus(path && id ? { vaultId: id, path } : null)
+    setSelectedFolder('')
   }
   const [sectionCollapsed, setSectionCollapsed] = useState<Set<string>>(() => new Set())
-  const [selectedFolder, setSelectedFolder] = useState('')
+  const [selectedFolder, setSelectedFolder] = useState(() => revealRequest
+    ? `${revealRequest.place.vaultId}\u001f${revealRequest.place.folder}`
+    : '')
   const [focusKey, setFocusKey] = useState<string | null>(null) // keyboard focus row
   const { meta: talkMeta, lastDelivered, handouts, reload } = useTalkFacts()
   const [card, dispatchCard] = useReducer(cardStep, undefined, initialCardState) // preview-card intent (T29)
@@ -190,16 +208,9 @@ export default function TalkList({
   const pendingScrollTopRef = useRef(0)
   const rowRefs = useRef(new Map<string, HTMLDivElement>())
 
-  // Recent talks (collapsible, top of the panel): the 5 most-recently-edited talks across the WHOLE
-  // vault, so a talk buried deep in a folder hierarchy is one click away and never needs browsing to
-  // (Dominik 2026-07-20). Ordered by editedMs desc; hidden while searching (the search IS the filter).
-  // Recent repeats talks the tree shows right below it, so it starts collapsed (house rule R8) and stays as the person leaves it.
-  // A new key: the old one was written as "open" on every first run, so it cannot tell a choice from the old default.
-  const [recentOpen, setRecentOpen] = useState<boolean>(() => localStorage.getItem('tw-recent-shown') === '1')
-  useEffect(() => { localStorage.setItem('tw-recent-shown', recentOpen ? '1' : '0') }, [recentOpen])
   const recentTalks = useMemo(() => {
     return talksInShow(talks, showVaultId, primary?.id ?? null)
-      .filter((t) => !isIgnoredPath(topicOf(t, rootOfTalk(t))) && (talkMeta[t.slug]?.editedMs ?? 0) > 0)
+      .filter(t => !isIgnoredPath(topicOf(t, rootOfTalk(t))))
       .slice()
       .sort((a, b) => (talkMeta[b.slug]?.editedMs ?? 0) - (talkMeta[a.slug]?.editedMs ?? 0))
       .slice(0, 5)
@@ -346,21 +357,40 @@ export default function TalkList({
   useEffect(() => { try { window.localStorage.setItem(SORT_STORAGE_KEY, sortKey) } catch { /* ignore */ } }, [sortKey])
   useEffect(() => { try { window.localStorage.setItem(NAMING_STORAGE_KEY, naming) } catch { /* ignore */ } }, [naming])
 
-  // "Open in new window" for a folder: this window's list is scoped to it (drill-in) and the folder selected.
-  // Applied once: it waits for the vault (open and available) it names, then is not applied again.
+  // Breadcrumb navigation reveals a folder in the tree, with the other vaults still visible.
   const appliedRequestRef = useRef<number | null>(null)
   useEffect(() => {
-    if (!focusRequest || appliedRequestRef.current === focusRequest.nonce) return
-    const id = focusRequest.vaultId ?? primary?.id
-    if (!id || !openVaults.some((v) => v.id === id)) return // not loaded yet: runs again when the vaults arrive
-    appliedRequestRef.current = focusRequest.nonce
-    setFocus({ vaultId: id, path: focusRequest.path })
-    setSelectedFolder(`${id}\u001f${focusRequest.path}`)
-  }, [focusRequest, primary?.id, openVaults])
+    if (!revealRequest || appliedRequestRef.current === revealRequest.sequence) return
+    const { folder, vaultId } = revealRequest.place
+    if (!openVaults.some(vault => vault.id === vaultId)) return
+    appliedRequestRef.current = revealRequest.sequence
+    if (showVaultId && showVaultId !== vaultId) setShow(null)
+    setFocus(revealRequest.drilledIn && folder ? { vaultId, path: folder } : null)
+    setQuery('')
+    setSectionCollapsed(previous => new Set([...previous].filter(id => id !== vaultId)))
+    setSelectedFolder(`${vaultId}\u001f${folder}`)
+    if (folder && !revealRequest.drilledIn) {
+      chooseFoldersIn(vaultId, Object.fromEntries([...ancestorsOf(folder), folder].map(path => [path, true])))
+      setFocusKey(folderKey(folder, vaultId))
+    }
+  }, [revealRequest, openVaults, showVaultId])
+
+  const showingRecent = !searching && sideView === 'Recent'
+  const focusedRecent = () => {
+    const button = document.activeElement?.closest<HTMLButtonElement>('[data-vault-recent-talk]')
+    const talk = button && recentTalks.find(candidate => candidate.outlinePath === button.dataset.vaultRecentTalk)
+    return talk ? { talk, button } : null
+  }
 
   // The palette command (open-in-new-window): the focused row in the list, a talk or a folder.
   const openNewWindowRef = useRef<() => void>(() => undefined)
   openNewWindowRef.current = () => {
+    if (showingRecent) {
+      const recent = focusedRecent()
+      if (recent) actions.openInNewWindow({ kind: 'talk', outlinePath: recent.talk.outlinePath })
+      else notify('Select a recent talk first.', 'info')
+      return
+    }
     if (focusedRow?.kind === 'talk') actions.openInNewWindow({ kind: 'talk', outlinePath: focusedRow.talk.outlinePath })
     else if (focusedRow?.kind === 'folder') actions.openInNewWindow({ kind: 'folder', topic: focusedRow.path, vaultId: focusedRow.vaultId })
     else notify('Select a talk or folder in the file list first.', 'info')
@@ -371,8 +401,12 @@ export default function TalkList({
     return () => window.removeEventListener('tw-open-in-new-window-run', run)
   }, [])
 
-  // Report the drill-in outward so App can restore it after this panel unmounts on a tab switch.
-  useEffect(() => { onFocusPathChange?.(encodeFocus(focus)) }, [focus, onFocusPathChange])
+  // The full Explorer opens at the folder the person was browsing.
+  useEffect(() => {
+    const [vaultId, folder] = selectedFolder.split('\u001f')
+    onPlaceChange(focus ? { vaultId: focus.vaultId, folder: focus.path }
+      : vaultId ? { vaultId, folder } : null, focus !== null)
+  }, [focus, selectedFolder, onPlaceChange])
 
   // If the drilled-into / selected folder disappears (deleted or renamed, or its vault closed), pop back out.
   useEffect(() => {
@@ -514,8 +548,16 @@ export default function TalkList({
   useEffect(() => {
     const onContextKey = (): void => {
       const panel = panelRef.current
-      if (!panel || !focusedRow) return
-      if (document.activeElement !== panel && !panel.contains(document.activeElement)) return
+      if (!panel || !panel.contains(document.activeElement)) return
+      if (showingRecent) {
+        const recent = focusedRecent()
+        if (recent?.button) {
+          const rect = recent.button.getBoundingClientRect()
+          setMenu({ kind: 'talk', talk: recent.talk, x: rect.left, y: rect.bottom, viaKeyboard: true })
+        }
+        return
+      }
+      if (!focusedRow) return
       const at = focusedRowRect()
       if (focusedRow.kind === 'talk') setMenu({ kind: 'talk', talk: focusedRow.talk, x: at.x, y: at.y, viaKeyboard: true })
       else if (focusedRow.kind === 'folder') setMenu({ kind: 'folder', topic: focusedRow.path, vaultId: focusedRow.vaultId, x: at.x, y: at.y, viaKeyboard: true })
@@ -716,6 +758,7 @@ export default function TalkList({
   })
   // Escape hides the preview card whatever else the key does (clear search, blur the panel).
   function handlePanelKeyDown(e: ReactKeyboardEvent<HTMLElement>): void {
+    if (showingRecent) return
     if (e.key === 'Escape') dispatchCard({ type: 'escape', at: Date.now() })
     handlePanelKey(e)
   }
@@ -761,8 +804,10 @@ export default function TalkList({
   function toggleSortPop(): void {
     setSortPop((open) => {
       if (open) return null
-      const r = sortBtnRef.current?.getBoundingClientRect()
-      return r ? { x: r.right - 180, y: r.bottom + 4 } : { x: 80, y: 80 }
+      const button = sortBtnRef.current
+      const anchor = button?.getClientRects().length ? button : panelRef.current?.querySelector('.tl-vault-tools summary')
+      const rect = anchor?.getBoundingClientRect()
+      return rect ? { x: Math.max(4, rect.right - 180), y: rect.bottom + 4 } : { x: 80, y: 80 }
     })
   }
 
@@ -823,7 +868,7 @@ export default function TalkList({
       className={`talk-list tl-panel${assist.completion ? ' tl-panel--completing' : ''}`}
       ref={panelRef}
       tabIndex={0}
-      aria-label="Talks browser"
+      aria-label="Vault browser"
       onKeyDown={handlePanelKeyDown}
       onMouseDownCapture={(e) => {
         // ANY panel click dismisses the card — a click must never show one, nor leave one
@@ -850,6 +895,7 @@ export default function TalkList({
       }}
     >
       <PanelHeader
+        modeSwitch={<ExplorerSidebarMode view={sideView} onChange={onSideViewChange} />}
         viewMode={viewMode}
         onSetViewMode={setViewMode}
         onNewTalk={() => onNewTalk?.(targetFolder, targetVaultId)}
@@ -859,7 +905,6 @@ export default function TalkList({
         sortBtnRef={sortBtnRef}
         onCollapseAll={collapseAll}
         onRefresh={onRefresh}
-        onChangeVault={onChangeVault}
         query={query}
         onQueryChange={assist.onChange}
         searchRef={searchRef}
@@ -880,40 +925,39 @@ export default function TalkList({
         rootLabel={focus && openVaults.length > 1 ? vaultById.get(focus.vaultId)?.name ?? 'Vault' : 'Vault'}
       />
 
-      {!searching && recentTalks.length > 0 && (
-        <div className="tl-recent">
-          <button
-            type="button"
-            className="tl-recent-head"
-            aria-expanded={recentOpen}
-            onClick={() => setRecentOpen((v) => !v)}
-          >
-            <span className={`tl-recent-twist ${recentOpen ? 'is-open' : ''}`}>▸</span>
-            <span className="tl-recent-label">Recent</span>
-            <span className="tl-recent-count">{recentTalks.length}</span>
-          </button>
-          {recentOpen && (
-            <div className="tl-recent-rows" role="list">
-              {recentTalks.map((t) => (
-                <button
-                  type="button"
-                  key={t.slug}
-                  role="listitem"
-                  className={`tl-recent-row ${activeTalk?.outlinePath === t.outlinePath ? 'is-active' : ''}`}
-                  title={topicOf(t, rootOfTalk(t)) || 'vault root'}
-                  onClick={() => { onSelectTalk(t); panelRef.current?.focus({ preventScroll: true }) }}
-                >
-                  {vaultById.get(vaultIdOfTalk(t, vaults) ?? '')
-                    ? <span className="tl-recent-ficon"><VaultBadge vault={vaultById.get(vaultIdOfTalk(t, vaults) ?? '')!} size={14} /></span>
-                    : <span className="tl-recent-ficon"><IcFile size={11.5} /></span>}
-                  <span className="tl-recent-name">{talkTitleText(t.title)}</span>
-                  <span className="tl-recent-count">{talkMeta[t.slug]?.slideCount ?? '—'}</span>
-                </button>
-              ))}
-            </div>
-          )}
-        </div>
-      )}
+      {showingRecent && <div className="vx-sidebar-body">
+        {recentTalks.length === 0 && <p className="tl-empty">No recent talks.</p>}
+        {recentTalks.map(talk => {
+          const vault = vaultById.get(vaultIdOfTalk(talk, vaults) ?? '')
+          const isOpen = activeTalk?.outlinePath === talk.outlinePath
+          return <div className="vx-side-recent" key={talk.outlinePath}>
+            <button type="button" className="vx-tree-row" aria-current={isOpen ? 'page' : undefined}
+              data-vault-recent-talk={talk.outlinePath}
+              onContextMenu={event => {
+                event.preventDefault()
+                event.stopPropagation()
+                setMenu({ kind: 'talk', talk, x: event.clientX, y: event.clientY })
+              }}
+              onKeyDown={event => {
+                // SCAN_IGNORE: modified activation of a focused recent talk.
+                if (!surfaceKey(event.nativeEvent, 'vault-explorer.open-window')) return
+                event.preventDefault()
+                event.stopPropagation()
+                actions.openInNewWindow({ kind: 'talk', outlinePath: talk.outlinePath })
+              }}
+              onClick={event => {
+                if (event.metaKey || event.ctrlKey) actions.openInNewWindow({ kind: 'talk', outlinePath: talk.outlinePath })
+                else void onSelectTalk(talk)
+              }}>
+              {vault ? <VaultBadge vault={vault} size={14} /> : <IcFile size={12} />}
+              <span className="tl-vault-recent-title">{talkTitleText(talk.title)}</span>
+              {isOpen && <span className="tl-open-mark">Open</span>}
+            </button>
+            <button className="vx-button vx-side-open" type="button" aria-label={`Open ${talkTitleText(talk.title)} in new window`}
+              title="Open in new window" onClick={() => actions.openInNewWindow({ kind: 'talk', outlinePath: talk.outlinePath })}><ExternalLink size={14} /></button>
+          </div>
+        })}
+      </div>}
 
       {searching && searchResult && (
         <SearchHead
@@ -923,45 +967,52 @@ export default function TalkList({
         />
       )}
 
-      <Tree
-        searching={searching}
-        query={query}
-        searchSettled={searchSettled}
-        focusPath={focusPath}
-        everywhereCount={searchResult?.within ? searchResult.everywhereCount : null}
-        onSearchEverywhere={() => setFocusPath('')}
-        suggestions={suggestions}
-        onSuggest={assist.replaceQuery}
-        rows={rows}
-        trees={trees}
-        vaults={vaults}
-        sectionCollapsed={sectionCollapsed}
-        isEmptyVault={vaults.length === 0}
-        viewMode={viewMode}
-        naming={naming}
-        collapsed={collapsed}
-        focusKey={focusKey}
-        activeTalkPath={activeTalk?.outlinePath ?? null}
-        menuTalkPath={menu?.kind === 'talk' ? menu.talk.outlinePath : null}
-        dragTopic={dragTopic}
-        talkMeta={talkMeta}
-        lastDelivered={lastDelivered}
-        pubFor={pubFor}
-        sharedFor={sharedFor}
-        feedbackCountFor={feedbackCountFor}
-        layout={layout}
-        mounted={mounted}
-        containerRef={treeRef}
-        onScroll={handleTreeScroll}
-        cb={treeCallbacks}
-      />
+      <div className="tl-vault-tree" hidden={showingRecent}>
+        <Tree
+          searching={searching}
+          query={query}
+          searchSettled={searchSettled}
+          focusPath={focusPath}
+          everywhereCount={searchResult?.within ? searchResult.everywhereCount : null}
+          onSearchEverywhere={() => setFocusPath('')}
+          suggestions={suggestions}
+          onSuggest={assist.replaceQuery}
+          rows={rows}
+          trees={trees}
+          vaults={vaults}
+          sectionCollapsed={sectionCollapsed}
+          selectedFolder={selectedFolder}
+          isEmptyVault={vaults.length === 0}
+          viewMode={viewMode}
+          naming={naming}
+          collapsed={collapsed}
+          focusKey={focusKey}
+          activeTalkPath={activeTalk?.outlinePath ?? null}
+          menuTalkPath={menu?.kind === 'talk' ? menu.talk.outlinePath : null}
+          dragTopic={dragTopic}
+          talkMeta={talkMeta}
+          lastDelivered={lastDelivered}
+          pubFor={pubFor}
+          sharedFor={sharedFor}
+          feedbackCountFor={feedbackCountFor}
+          layout={layout}
+          mounted={mounted}
+          containerRef={treeRef}
+          onScroll={handleTreeScroll}
+          cb={treeCallbacks}
+        />
+      </div>
+      <div className="tl-vault-footer">
+        <button className="vx-button" type="button" onClick={onOpenExplorer}><ExternalLink size={15} aria-hidden />Open the full Vault Explorer</button>
+        {onAddVault && <button className="vx-button" type="button" onClick={onAddVault}><Plus size={15} aria-hidden />Add vault…</button>}
+      </div>
 
-      <SidebarFoot onAddVault={() => onAddVault?.()} guide={guideButton ?? null} />
+      {guideButton && <SidebarFoot guide={guideButton} />}
 
 
       {/* Keyboard previews stay Ledger-only and panel-focus-bound (unchanged); hover previews
           work in both view modes and need no focus. */}
-      {cardTalk && cardTarget && !modalOpen && (cardHover || (viewMode === 'ledger' && panelFocused)) && (
+      {!showingRecent && cardTalk && cardTarget && !modalOpen && (cardHover || (viewMode === 'ledger' && panelFocused)) && (
         <Flyout
           talk={cardTalk}
           meta={talkMeta[cardTalk.slug]}
@@ -1012,9 +1063,9 @@ export default function TalkList({
       )}
       {prompt && (
         <PromptModal
-          label={prompt.label} kind={prompt.kind} mode={prompt.mode} initial={prompt.initial} cta={prompt.cta}
+          label={prompt.label} kind={prompt.kind} mode={prompt.mode} initial={prompt.initial} cta={prompt.cta} splitTitle={prompt.splitTitle}
           onCancel={() => setPrompt(null)}
-          onSubmit={(v) => { const fn = prompt.onSubmit; setPrompt(null); if (v.trim()) fn(v.trim()) }}
+          onSubmit={(v, subtitle) => { const fn = prompt.onSubmit; setPrompt(null); if (v.trim()) fn(v.trim(), subtitle) }}
         />
       )}
       {confirm && (

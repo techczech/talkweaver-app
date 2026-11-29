@@ -3,13 +3,14 @@
 // independent edits merged automatically, overlapping slides reviewed before any write.
 // Low-level Reload / Keep mine remain explicit resolver operations; the changed-file UI offers
 // Review merge. Every acceptance names an observed disk version and uses the outline save queue.
-import type { OutlineDiskAccept, OutlineDiskChange, OutlineRecoveryCopy } from '../../../shared/outline-disk-change.ts'
+import type { OutlineDiskAccept, OutlineDiskChange, OutlineRecoveryOffer } from '../../../shared/outline-disk-change.ts'
 
 export type { OutlineDiskChange }
 
 export interface OutlineDiskChangeStore {
   /** The unresolved difference for `outlinePath`, or null. */
   get(outlinePath: string): OutlineDiskChange | null
+  recovery(outlinePath: string): OutlineDiskChange | null
   /** Records a difference (a newer version replaces an older one; a disk difference replaces a
    *  recovery offer, never the other way round). */
   report(change: OutlineDiskChange): void
@@ -26,30 +27,37 @@ export interface OutlineDiskChangeStore {
 
 export function createOutlineDiskChangeStore(): OutlineDiskChangeStore {
   const changes = new Map<string, OutlineDiskChange>()
+  const offers = new Map<string, OutlineDiskChange>()
   const discarded = new Set<string>()
   const listeners = new Set<() => void>()
   const emit = (): void => { for (const listener of [...listeners]) { try { listener() } catch { /* a listener never breaks the store */ } } }
   return {
-    get: (outlinePath) => changes.get(outlinePath) ?? null,
+    get: (outlinePath) => changes.get(outlinePath) ?? offers.get(outlinePath) ?? null,
+    recovery: (outlinePath) => offers.get(outlinePath) ?? null,
     report(change) {
-      const previous = changes.get(change.outlinePath)
-      if (previous && previous.hash === change.hash && previous.changedAt === change.changedAt && previous.saveError === change.saveError) return
-      if (change.kind === 'recovery' && previous && previous.kind !== 'recovery') return
-      changes.set(change.outlinePath, change)
+      const target = change.kind === 'recovery' ? offers : changes
+      const previous = target.get(change.outlinePath)
+      if (previous && previous.hash === change.hash && previous.changedAt === change.changedAt &&
+          previous.saveError === change.saveError && previous.copyOnly === change.copyOnly) return
+      target.set(change.outlinePath, change)
       emit()
     },
     clear(outlinePath, hash) {
-      const previous = changes.get(outlinePath)
-      if (!previous || (hash !== undefined && previous.hash !== hash)) return
-      changes.delete(outlinePath)
-      emit()
+      for (const target of [changes, offers]) {
+        const previous = target.get(outlinePath)
+        if (!previous || (hash !== undefined && previous.hash !== hash)) continue
+        target.delete(outlinePath)
+        emit()
+        return
+      }
     },
-    discard(outlinePath) { discarded.add(outlinePath); changes.delete(outlinePath); emit() },
+    discard(outlinePath) { discarded.add(outlinePath); changes.delete(outlinePath); offers.delete(outlinePath); emit() },
     isDiscarded: (outlinePath) => discarded.has(outlinePath),
     loaded(outlinePath) {
       const hadChange = changes.delete(outlinePath)
+      const hadOffer = offers.delete(outlinePath)
       const hadDiscard = discarded.delete(outlinePath)
-      if (hadChange || hadDiscard) emit()
+      if (hadChange || hadOffer || hadDiscard) emit()
     },
     subscribe(listener) {
       listeners.add(listener)
@@ -71,6 +79,13 @@ export function noteOutlineSaveReply(reply: SaveReplyLike, store: OutlineDiskCha
   return true
 }
 
+export type DiskBufferOptions = {
+  fromDisk?: boolean
+  diskBase?: string
+  diskHash?: string
+  diskAcceptance?: 'pending' | 'accepted'
+}
+
 export interface OutlineDiskResolverDeps {
   store: OutlineDiskChangeStore
   /** Resolves once every save queued so far for the file has finished (lib/saveQueue outlineWritesSettled). */
@@ -87,12 +102,15 @@ export interface OutlineDiskResolverDeps {
   /** The editor's live text for the talk, or null when the editor does not hold it. */
   readBuffer(outlinePath: string): string | null
   /** Ordinary replacements are undoable. `fromDisk` maps history and adopts a baseline without autosave. False when not ready. */
-  replaceBuffer(outlinePath: string, text: string, opts?: { fromDisk?: boolean; diskBase?: string; diskHash?: string }): boolean
+  replaceBuffer(outlinePath: string, text: string, opts?: DiskBufferOptions): boolean
+  /** Reports acceptance without applying another edit or disturbing typing since adoption. */
+  confirmDiskBuffer?(outlinePath: string, diskHash: string): void
   /** Saves the editor's buffer as it stands through the file's queue (the D1 seam, forced). */
-  saveBuffer(outlinePath: string): Promise<boolean>
+  saveBuffer(outlinePath: string, expectedDiskHash?: string): Promise<boolean>
   /** The recovery copy for the talk (window.tw.talk.outlineRecovery), and dropping it. */
-  recovery?(outlinePath: string): Promise<OutlineRecoveryCopy | null>
-  discardRecovery?(outlinePath: string): Promise<boolean>
+  recovery?(outlinePath: string, offerId?: string): Promise<OutlineRecoveryOffer | null>
+  discardRecovery?(outlinePath: string, offerId?: string): Promise<boolean>
+  saveRecoveryCopy?(outlinePath: string, text: string): Promise<{ ok: boolean } | null>
   /** The person discarded a talk removed on disk (window.tw.talk.discardRemovedOutline). */
   discardRemoved?(outlinePath: string): Promise<boolean>
 }
@@ -116,21 +134,31 @@ async function acceptInQueue(outlinePath: string, hash: string, deps: OutlineDis
 const refused = (reply: OutlineDiskAccept): ResolveResult =>
   ({ ok: false, error: errorOf(reply), ...(!reply.ok && reply.change ? { change: reply.change } : {}) })
 
-/** Explicit Reload: adopt the disk text without its own undo step, then accept
- *  its observed version. `replacedEdits` identifies a deliberate discard of other buffer text. */
+/** Explicit Reload: accept the observed disk version before adopting it. Both operations occupy
+ *  one queue turn so an autosave prepared against the old editor baseline cannot run between them. */
 export async function reloadFromDisk(outlinePath: string, deps: OutlineDiskResolverDeps): Promise<ResolveResult> {
+  const before = deps.readBuffer(outlinePath)
+  if (before === null) return { ok: false, error: NOT_READY }
+  const revision = deps.revision?.()
+  const unchanged = () => deps.readBuffer(outlinePath) === before && deps.revision?.() === revision
+  const edited = { ok: false as const, error: 'The editor changed during Reload. Your edits were kept; choose again.' }
   await deps.settled(outlinePath)
   const disk = await deps.diskVersion(outlinePath)
   if (!disk) return { ok: false, error: GONE }
-  const before = deps.readBuffer(outlinePath)
-  if (before === null) return { ok: false, error: NOT_READY }
-  if (!deps.replaceBuffer(outlinePath, disk.text, { fromDisk: true, diskHash: disk.hash })) return { ok: false, error: NOT_READY }
-  const revision = deps.revision?.()
-  const accepted = await acceptInQueue(outlinePath, disk.hash, deps, false, revision)
-  if (!accepted.ok) return refused(accepted)
-  // The person chose the disk's version: text kept from a refused save is dropped with it.
-  await deps.discardRecovery?.(outlinePath).catch(() => false)
-  return { ok: true, replacedEdits: before !== disk.text }
+  return deps.queue(outlinePath, async () => {
+    if (!unchanged()) return edited
+    const accepted = await deps.accept(outlinePath, disk.hash, revision === undefined ? undefined : { revision })
+    if (!accepted.ok) {
+      if (accepted.change) deps.store.report({ ...accepted.change, outlinePath })
+      return refused(accepted)
+    }
+    if (!unchanged()) return edited
+    if (!deps.replaceBuffer(outlinePath, disk.text, { fromDisk: true, diskHash: disk.hash })) return { ok: false, error: NOT_READY }
+    deps.store.clear(outlinePath, disk.hash)
+    // The person chose the disk version. Only a completed adoption retires the mutable copy.
+    await deps.discardRecovery?.(outlinePath).catch(() => false)
+    return { ok: true, replacedEdits: before !== disk.text }
+  })
 }
 
 /** Keep mine / Save it again / Save again: accepts the version the person saw (`change.hash`), then
@@ -141,7 +169,7 @@ export async function keepMine(outlinePath: string, change: OutlineDiskChange, d
   if (deps.readBuffer(outlinePath) === null) return { ok: false, error: NOT_READY }
   const accepted = await acceptInQueue(outlinePath, change.hash, deps, true)
   if (!accepted.ok) return refused(accepted)
-  if (await deps.saveBuffer(outlinePath)) { deps.store.clear(outlinePath); return { ok: true } }
+  if (await deps.saveBuffer(outlinePath)) { deps.store.clear(outlinePath, change.hash); return { ok: true } }
   const now = deps.store.get(outlinePath)
   const why = now?.saveError ? ` (${now.saveError})` : ''
   return { ok: false, error: `Your text could not be saved to the file on disk${why}. It is kept as unsaved text; try again.`, ...(now ? { change: now } : {}) }
@@ -162,41 +190,55 @@ export async function discardRemoved(outlinePath: string, deps: OutlineDiskResol
   return { ok: true }
 }
 
-/** After a load: offers the recovery copy an earlier session kept when it differs from `loaded` (a copy
- *  equal to the file is dropped silently). */
-export async function lookForRecovery(outlinePath: string, loaded: string, deps: Pick<OutlineDiskResolverDeps, 'store' | 'recovery' | 'discardRecovery'>): Promise<void> {
+/** After a load or a successful save, display the first outstanding offer and its current options. */
+export async function lookForRecovery(outlinePath: string, deps: Pick<OutlineDiskResolverDeps, 'store' | 'recovery'>): Promise<void> {
   const copy = await deps.recovery?.(outlinePath).catch(() => null)
-  if (!copy) return
-  if (copy.text === loaded) { await deps.discardRecovery?.(outlinePath).catch(() => false); return }
-  deps.store.report({ outlinePath, kind: 'recovery', hash: 'recovery', changedAt: copy.savedAt })
+  if (copy) deps.store.report({
+    outlinePath, kind: 'recovery', hash: copy.id, changedAt: copy.savedAt, copyOnly: !copy.canRestore,
+  })
 }
 
-/** Restore my unsaved text: the recovery copy goes into the editor as one undoable change and is saved
- *  (main drops the copy once that save lands). */
-export async function restoreRecovery(outlinePath: string, deps: OutlineDiskResolverDeps): Promise<ResolveResult> {
-  const copy = await deps.recovery?.(outlinePath).catch(() => null)
-  if (!copy) { deps.store.clear(outlinePath, 'recovery'); return { ok: false, error: NO_RECOVERY } }
-  if (deps.readBuffer(outlinePath) === null || !deps.replaceBuffer(outlinePath, copy.text)) return { ok: false, error: NOT_READY }
-  deps.store.clear(outlinePath, 'recovery')
-  if (await deps.saveBuffer(outlinePath)) return { ok: true, replacedEdits: true }
+async function settleRecovery(outlinePath: string, id: string, deps: OutlineDiskResolverDeps): Promise<ResolveResult> {
+  if (!await deps.discardRecovery?.(outlinePath, id).catch(() => false)) {
+    return { ok: false, error: 'The recovery offer could not be cleared. Try again.' }
+  }
+  deps.store.clear(outlinePath, id)
+  await lookForRecovery(outlinePath, deps)
+  return { ok: true }
+}
+
+async function resolveRecovery(outlinePath: string, change: OutlineDiskChange, choice: OutlineDiskChoice, deps: OutlineDiskResolverDeps): Promise<ResolveResult> {
+  if (choice === 'discard') return settleRecovery(outlinePath, change.hash, deps)
+  const copy = await deps.recovery?.(outlinePath, change.hash).catch(() => null)
+  if (!copy) return { ok: false, error: NO_RECOVERY }
+  if (choice === 'copy') {
+    const written = await deps.saveRecoveryCopy?.(outlinePath, copy.text).catch(() => ({ ok: false }))
+    if (written === null) return { ok: true }
+    if (!written?.ok) return { ok: false, error: 'The recovery copy could not be saved. Choose a new file name and try again.' }
+    return settleRecovery(outlinePath, copy.id, deps)
+  }
+  if (choice !== 'restore' || !copy.canRestore || !copy.baseDiskHash ||
+      (await deps.diskVersion(outlinePath).catch(() => null))?.hash !== copy.baseDiskHash) {
+    deps.store.report({ ...change, copyOnly: true })
+    return { ok: false, error: 'The talk’s file has changed. You can save the recovered text as a copy.' }
+  }
+  if (deps.store.get(outlinePath)?.hash !== copy.id ||
+      deps.readBuffer(outlinePath) === null || !deps.replaceBuffer(outlinePath, copy.text)) return { ok: false, error: NOT_READY }
+  if (await deps.saveBuffer(outlinePath, copy.baseDiskHash)) {
+    const settled = await settleRecovery(outlinePath, copy.id, deps)
+    return settled.ok ? { ok: true, replacedEdits: true } : settled
+  }
   const now = deps.store.get(outlinePath)
   return { ok: false, error: 'The restored text is in the editor, but it could not be saved yet.', ...(now ? { change: now } : {}) }
 }
 
-/** Discard on the recovery offer: the copy is dropped. */
-export async function discardRecovery(outlinePath: string, deps: OutlineDiskResolverDeps): Promise<ResolveResult> {
-  deps.store.clear(outlinePath, 'recovery')
-  await deps.discardRecovery?.(outlinePath)
-  return { ok: true }
-}
-
 /** The person's answer on the bar or the sheet. */
-export type OutlineDiskChoice = 'reload' | 'keep' | 'discard' | 'restore' | 'merge' | 'stay'
+export type OutlineDiskChoice = 'reload' | 'keep' | 'discard' | 'restore' | 'copy' | 'merge' | 'stay'
 
 /** Carries out a choice for the talk's current difference `change`. */
 export function resolveChoice(outlinePath: string, change: OutlineDiskChange, choice: Exclude<OutlineDiskChoice, 'stay'>, deps: OutlineDiskResolverDeps): Promise<ResolveResult> {
   if (choice === 'merge') return Promise.resolve({ ok: false, error: 'Review the conflicting slides in the editor before leaving.' })
-  if (change.kind === 'recovery') return choice === 'restore' ? restoreRecovery(outlinePath, deps) : discardRecovery(outlinePath, deps)
+  if (change.kind === 'recovery') return resolveRecovery(outlinePath, change, choice, deps)
   if (choice === 'reload' && change.kind === 'changed') return reloadFromDisk(outlinePath, deps)
   if (choice === 'discard' && change.kind === 'removed') return discardRemoved(outlinePath, deps)
   return keepMine(outlinePath, change, deps)
@@ -278,10 +320,11 @@ function describeKind(change: OutlineDiskChange): ReturnType<typeof describeDisk
       }
     case 'recovery':
       return {
-        text: `Unsaved text from ${changedAtLabel(change.changedAt)} was kept when this talk could not be saved`,
+        text: `Unsaved text from ${changedAtLabel(change.changedAt)} was kept when this talk could not be saved.${change.copyOnly ? ' The talk’s file has changed or its earlier version could not be verified.' : ''}`,
         sheetTitle: 'Unsaved text was kept for this talk',
         actions: [
-          { choice: 'restore', label: 'Restore my unsaved text', title: 'Put the kept text in the editor (one undo brings this version back) and save it.' },
+          ...(!change.copyOnly ? [{ choice: 'restore' as const, label: 'Restore my unsaved text', title: 'Put the kept text in the editor (one undo brings this version back) and save it.' }] : []),
+          { choice: 'copy', label: 'Save my text as a copy', title: 'Save the kept text in a new Markdown file.' },
           { choice: 'discard', label: 'Discard', title: 'Drop the kept text.' },
         ],
       }

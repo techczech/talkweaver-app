@@ -73,9 +73,12 @@ try {
   assert.equal(workSaved(71),false)
   let accepted=true
   const loadSession={}
-  const handler=callback('talk:outline-accept-disk',{outlineDiskGuard:{owns:()=>true,session:()=>loadSession,accept:async()=>({ok:accepted,change:null})},editorRevisions,lastSaveFailed,lastUnsavedText,canonicalOutlinePath:p=>p})
+  const source={baseDiskHash:'old'}
+  const handler=callback('talk:outline-accept-disk',{outlineDiskGuard:{owns:()=>true,session:()=>loadSession,accept:async()=>({ok:accepted,change:null})},editorRevisions,lastSaveFailed,lastUnsavedText,canonicalOutlinePath:p=>p,journalSource:()=>source})
   const event={sender:{id:71}}
-  assert.equal((await handler(event,'/outline','hash',{keepPending:false,revision:1})).ok,true)
+  const hash=hashOutlineText('new disk')
+  assert.equal((await handler(event,'/outline',hash,{keepPending:false,revision:1})).ok,true)
+  assert.equal(source.baseDiskHash,hash,'the local journal records the accepted disk version')
   assert.equal(lastSaveFailed.has(71),false);assert.equal(lastUnsavedText.has('/outline'),false);assert.equal(workSaved(71),true)
   assert.equal(editorRevisions.verdict(71,1,'restart'),'saved');assert.equal(editorRevisions.verdict(71,1,'close'),'saved')
   assert.equal(editorRevisions.verdict(71,2,'restart'),'resave','typing after adoption is not acknowledged by an older revision')

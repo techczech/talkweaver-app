@@ -1406,9 +1406,12 @@ const webLong = 'Sample long quotation from a blog post. It runs to four sentenc
     ['promoted, two lines, tail on the second', `“Words on one line\nand on the next.” — ${N}`],
     ['promoted, two lines, tail on its own line inside the paragraph', `“Words on one line\nand on the next.”\n— ${N}`],
     ['promoted, no source (title-derived citation)', '“Words.”'],
-    ['prose before the quotation (one paragraph, the whole of it a source)', `Intro\n“Words.” — ${N}`, { linkOnly: true }],
-    ['a quotation inside a sentence (a paragraph, not a quote)', `She said “words” and left.`, { linkOnly: true }],
-    ['a quotation with trailing prose (a paragraph, not a quote)', `“Words” and more.`, { linkOnly: true }],
+    ['legacy prose before the quotation remains a source', `Intro\n“Words.” — ${N}`, { linkOnly: true }],
+    ['legacy quotation inside a sentence remains prose', `She said “words” and left.`, { linkOnly: true }],
+    ['legacy quotation with trailing prose remains prose', `“Words” and more.`, { linkOnly: true }],
+    ['Quote chosen on prose before the quotation', `Intro\n“Words.” — ${N}`, { trigger: '{quote-from-text}' }],
+    ['Quote chosen on a quotation inside a sentence', `She said “words” and left.`, { trigger: '{quote-from-text}' }],
+    ['Quote chosen on a quotation with trailing prose', `“Words” and more.`, { trigger: '{quote-from-text}' }],
     ['an unterminated quotation (a paragraph, the whole of it a source)', `“Words. — ${N}`, { linkOnly: true }],
     // several quotations
     ['two > quotes', `> One.\n\n- ${N}\n\n> Two.\n\n- Other`],
@@ -1491,7 +1494,8 @@ const webLong = 'Sample long quotation from a blog post. It runs to four sentenc
     const quotes = (slide.blocks || []).filter((block) => block.type === 'quote' && !block.practice)
     const first = quotes[0]
     const lines = body.split('\n')
-    const read = readQuoteSlideLines(lines)
+    const fromText = options.trigger === '{quote-from-text}'
+    const read = readQuoteSlideLines(lines, '', fromText)
     const outline = doc(slideOf(index, body, options.trigger ?? '{quote}'))
     const reason = (what) => `${label}: ${what}`
     if (options.known) { verdicts.push(`${label}: KNOWN DIFFERENCE, ${options.known}`); continue }
@@ -1505,7 +1509,7 @@ const webLong = 'Sample long quotation from a blog post. It runs to four sentenc
     const description = describeQuoteSource(outline, id, slide.layout)
     // (a) how many quotations
     const synthesised = options.linkOnly && quotes.length ? 1 : 0
-    assert.equal(countQuoteBlocks(lines), quotes.length - synthesised, reason(`quotation count (compiler ${quotes.length})`))
+    assert.equal(countQuoteBlocks(lines, fromText), quotes.length - synthesised, reason(`quotation count (compiler ${quotes.length})`))
     assert.equal(description.several, quotes.length > 1, reason('"several" matches the compiler'))
     // (b) the words and (c) the citation of the first quotation
     const compiledWords = first ? first.paragraphs.join(' ') : ''

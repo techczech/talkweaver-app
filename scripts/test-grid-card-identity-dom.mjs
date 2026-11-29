@@ -39,6 +39,9 @@ try {
     const result=await page.evaluate(()=>{const current=new Map([...document.querySelectorAll('.grid-cell')].map(c=>[window.rows[Number(c.dataset.slideIndex)].slide_id,c]));return [...window.before].map(([id,b])=>({id,same:current.get(id)===b.node,img:current.get(id)?.querySelector('img')===b.img,src:current.get(id)?.querySelector('img')?.src===b.src}))})
     assert.deepEqual(result.filter(r=>!r.same).map(r=>r.id),lost)
     for(const r of result.filter(r=>!lost.includes(r.id))){assert.ok(r.img,r.id+' keeps its image node');assert.ok(r.src,r.id+' keeps its own image')}
+    assert.deepEqual(await page.locator('.grid-cell').evaluateAll(cells => cells.map(cell => cell.lastElementChild.firstElementChild.textContent)),
+      await page.locator('.grid-cell').evaluateAll(cells => cells.map(cell => String(Number(cell.dataset.slideIndex) + 1).padStart(2, '0'))),
+      'surviving cards display the ordinal of their current position')
   }
   // A completed request must not cancel/restart decoding of the same replacement image.
   await capture()
@@ -59,6 +62,9 @@ try {
   await page.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))))
   assert.equal(await page.evaluate(()=>window.decodeCalls),2,'request completion cannot restart unchanged image decoding')
   await verify()
+  await capture()
+  await page.evaluate(()=>window.paint(window.rows.filter(row=>row.slide_id!=='s11')))
+  await verify(['s11'])
   await page.evaluate(()=>{for(const release of window.releaseDecodes)release()})
   await page.waitForFunction(()=>[...document.querySelectorAll('.grid-cell img')].filter(i=>i.src===window.replacement).length===2)
   await page.evaluate(()=>{HTMLImageElement.prototype.decode=window.originalDecode})

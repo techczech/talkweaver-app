@@ -25,7 +25,7 @@ import './src/renderer/src/guide.css'
 
 installMock()
 window.twMacInset = true
-window.setSearchBinding = keys => setOverride('sidebar.talks', keys)
+window.setSearchBinding = keys => setOverride('sidebar.vault', keys)
 const year = new Date().getFullYear()
 const root = '/fixture-home/example-user/Documents/TalkWeaver'
 const otherRoot = '/mock/other'

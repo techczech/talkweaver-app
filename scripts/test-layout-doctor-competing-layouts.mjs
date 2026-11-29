@@ -90,6 +90,34 @@ test('the confirmed edit compiles identically and one Undo restores the exact so
   assert.equal(undoDepth(doc.state), 1)
 })
 
+test('a web page’s stray list tag is removed after checking every other slide', async () => {
+  const source = [
+    '---', 'outline_version: 2', 'title: Fixture', 'auto_title_slide: false', 'auto_thanks_slide: false', '---', '',
+    '### Web page', '{id=web}{list}', '', '[Embed: https://example.org/page]', '',
+    '### Ordinary list', '{id=ordinary}{list}', '', '- Point', ''
+  ].join('\n')
+  const [finding, ...rest] = competingLayoutFindings(source)
+  assert.deepEqual(rest, [])
+  assert.equal(finding.kind, 'list-without-points')
+  const plan = planCompetingLayoutRepair(source, finding.headingLine, finding.kind)
+  assert.equal(plan.ok, true)
+  const expected = source.replace('{id=web}{list}', '{id=web}')
+  assert.equal(plan.text, expected)
+  const doc = editor(source)
+  const exceptTarget = { index: 0, id: 'web' }
+  assert.equal(await applyCompetingLayoutRepair(doc.apply, 'fixture', source, plan, async (base, next) => {
+    const [original, fixed] = await Promise.all([compile(base), compile(next)])
+    assert.deepEqual(original.slides.map(slide => slide.layout), ['list', 'list'])
+    assert.deepEqual(fixed.slides.map(slide => slide.layout), ['media', 'list'])
+    return signature(original, exceptTarget) === signature(fixed, exceptTarget)
+  }), null)
+  assert.deepEqual(doc.writes, [expected])
+  assert.equal(doc.repairSaves[0].kind, 'list-without-points')
+  assert.equal(doc.undo(), true)
+  assert.equal(doc.state.doc.toString(), source)
+  assert.equal(planCompetingLayoutRepair(source, 13, 'list-without-points').ok, false)
+})
+
 test('a different compiled section or a changed preview base prevents a write', async () => {
   const plan = planCompetingLayoutRepair(before, 3)
   assert.equal(plan.ok, true)

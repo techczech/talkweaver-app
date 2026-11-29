@@ -1,3 +1,4 @@
+import { sectionKindNote, setSlideTextKind, SLIDE_TEXT_KINDS, type SlideTextKind } from '../../../shared/slide-text-kind.ts'
 import { editVideoMarker, scanOutlineVideos, type AuthoredVideo, type VideoMarkerEdit } from '../../../shared/video-marker-edits'
 import type { VideoMarkerPanel } from './VideoMarkerPage'
 import { useMarkerPreview } from './useMarkerPreview'
@@ -6,9 +7,11 @@ import { withOutlineEditReplay } from '../extensions/savedTextAdoption'
 import { requestSlideThumbnails } from '../lib/slideThumbnails'
 import { createLiveCompile } from '../lib/liveCompile'
 import { plainTalkTitle } from '../../../shared/plain-title'
+import { talkHeading } from '../../../shared/title-subtitle'
 import { editInlinePicture, pooledImageOnLine, replaceEditedImageUse } from '../../../shared/image-edit'
 import { selectOfflinePage, offlinePageReplacement, type OfflinePageSelection } from '../lib/offlinePage'
 import { outlineDiskChanges } from '../lib/outlineDiskChange'
+import type { RunTalkOpenStep } from '../lib/talkSelection'
 import { isWorkspaceCovered } from '../lib/workspaceCover'
 import { isSlideMergeReviewOpen } from '../lib/slideMergeTransaction'
 import { clipboardHasText, htmlClipboardText } from '../lib/clipboardText'
@@ -164,11 +167,13 @@ import { isTypingKey, surfaceKey } from '../keymap/surfaceKeys'
 import type { PickerCommandOutcome, SlidePickerCommands } from './slidePickerCommands'
 import ActionBar from './actionBar/ActionBar'
 import EditorTabs from './EditorTabs'
+import EditorLocation, { type EditorPlace } from './EditorLocation'
+import type { ExplorerPlace } from './vault-gallery/explorerModel'
 import WorkspaceSlideView from './WorkspaceSlideView'
 import { VIEW_COMMANDS, WORKSPACE_VIEWS, type SlideTabView, type SlidesPanelView, type StartingView, type WorkspaceView } from '../../../shared/workspace-view'
 import { completeBlankSlide, isEmptyAuthoringSlide, placeBlankSlide, placePictures, splitPictureRow } from '../../../shared/redesign-window-source'
 import { notesGet, notesInsert, notesRemove, notesReplace } from '../../../shared/objects/object-verbs'
-import { ChevronDown, ChevronRight, Image, Plus, SmilePlus, Table2 } from 'lucide-react'
+import { ChevronDown, ChevronRight, Image, PanelLeft, Plus, Route, SmilePlus, Table2 } from 'lucide-react'
 import { copyBlock, pasteSlides } from '../../../shared/slide-handling/slide-block-ops'
 import '../workspace-views.css'
 import { PLAIN_LOOK_DEFAULT, type PlainLook } from '../../../shared/plain-view-look'
@@ -296,8 +301,11 @@ interface Props {
   /** Switch the active Talk (App owns activeTalk). Slide Focus uses it to open a DIFFERENT talk's
    *  slide picked in the Browser before scoping onto it. */
   onSelectTalk?: (talk: TalkInfo) => void
-  /** Switch the Talks sidebar when the workspace enters Slide, Outline or Markdown. */
-  onEnterEditingView?: (path: string) => void
+  onEditGridSlide?: () => void
+  talkLocation?: EditorPlace
+  vaultSidebarShown?: boolean
+  onRevealVault?: (place?: ExplorerPlace) => void
+  onToggleLeftSidebar?: () => void
   /** Hand App a "flush the current editor's pending edit" fn. App calls it BEFORE a genuine talk
    *  switch so a sub-1.5s edit made just before switching is persisted to the OUTGOING talk's file
    *  (data-loss guard, 2026-07-05). No-op when nothing is pending. */
@@ -307,7 +315,7 @@ interface Props {
   /** Hand App the outline external-change guard's leave check: App awaits it before a talk switch
    *  (it flushes pending typing, and holds the switch behind the sheet while the talk's file differs
    *  from the editor). Resolves false when the person chose Stay here. */
-  registerLeaveGuard?: (fn: () => Promise<boolean>) => void
+  registerLeaveGuard?: (fn: (runStep?: RunTalkOpenStep) => Promise<boolean>) => void
   /** The person discarded the open talk (removed on disk): App lets it go. */
   onDiscardTalk?: () => void
   /** The source line of the slide the editor cursor is now in, so App's Slide-outline sidebar can
@@ -333,11 +341,11 @@ const OUTLINE_PREVIEW_COLLAPSED_KEY = 'tw-outline-preview-collapsed'
 const RIGHT_SIDEBAR_DEFAULT_PX = 346
 // The toolbar's widths (px) at which it gives way: view names go, then the menu buttons' words, then Present's.
 const TOOLBAR_FULL_FROM_PX = 1240
-const TOOLBAR_LABELS_FROM_PX = 1040
+const TOOLBAR_LABELS_FROM_PX = 900
 const TOOLBAR_ICONS_FROM_PX = 640
 // Below this Present is an icon too, and the Grid's column choice moves into a popover (a Grid with Talks open at 1000 px).
 const TOOLBAR_PRESENT_LABEL_FROM_PX = 900
-const TOOLBAR_COLS_INLINE_FROM_PX = 1100
+const TOOLBAR_COLS_INLINE_FROM_PX = 1650
 
 function isTypingTarget(t: EventTarget | null): boolean {
   if (!(t instanceof HTMLElement)) return false
@@ -371,7 +379,7 @@ function readGridColumns(): number {
   }
 }
 
-export default function WorkspaceLayout({ researchJump, onResearchJump, activeTalk, vaultRoot, onOpenSettings, onSelectTalk, onEnterEditingView, registerFlushSave, onMetadataSaved, registerLeaveGuard, onDiscardTalk, guide, leftSidebarShown = false, onNeedRoom, startView, onSketchStarted, defaultView = 'slide', talkOpening, welcome, leftPreviewsHost, leftPathwaysHost, onOpenPathways, onClosePathways, slidesPanelView = 'previews', onChooseSlidesPanelView, slideTabView = 'pages', onChooseSlideTabView }: Props) {
+export default function WorkspaceLayout({ researchJump, onResearchJump, activeTalk, vaultRoot, onOpenSettings, onSelectTalk, onEditGridSlide, talkLocation, vaultSidebarShown = false, onRevealVault, onToggleLeftSidebar, registerFlushSave, onMetadataSaved, registerLeaveGuard, onDiscardTalk, guide, leftSidebarShown = false, onNeedRoom, startView, onSketchStarted, defaultView = 'slide', talkOpening, welcome, leftPreviewsHost, leftPathwaysHost, onOpenPathways, onClosePathways, slidesPanelView = 'previews', onChooseSlidesPanelView, slideTabView = 'pages', onChooseSlideTabView }: Props) {
   const commandHandlersRef = useRef<Record<PaletteCommandHandlerId, () => void> | null>(null)
   const [, setKeymapRevision] = useState(0)
   useEffect(
@@ -491,37 +499,36 @@ export default function WorkspaceLayout({ researchJump, onResearchJump, activeTa
     return () => observer.disconnect()
   }, [toolbarEl])
   const [colsOpen, setColsOpen] = useState(false)
-  const colsInline = toolbarWidth === null || toolbarWidth >= TOOLBAR_COLS_INLINE_FROM_PX
+  const colsInline = toolbarWidth !== null && toolbarWidth >= TOOLBAR_COLS_INLINE_FROM_PX
   const toolbarDensity = toolbarWidth === null || toolbarWidth >= TOOLBAR_FULL_FROM_PX ? 'full'
     : toolbarWidth >= TOOLBAR_LABELS_FROM_PX ? 'compact' : toolbarWidth >= TOOLBAR_ICONS_FROM_PX ? 'icons' : 'tight'
   // Grid and Pathways use the current slide shared with the Inspector.
   const pathwaysMode = !!leftPathwaysHost
   const [hasPathwayGridSelection, setHasPathwayGridSelection] = useState(false)
-  const [gridMode, setGridMode] = useState<boolean>(false)
+  const [gridSelected, setGridMode] = useState(false)
+  // Browsing from Slide shows Grid while keeping Slide as the chosen view.
+  const browsingInGrid = !gridSelected && vaultSidebarShown && textView === 'slide' && paneState !== 'strip'
+  const gridMode = gridSelected || browsingInGrid
   const onNeedRoomRef = useRef(onNeedRoom)
   onNeedRoomRef.current = onNeedRoom
-  // R17: in a narrow window the two sidebars are not open together; the one opened last stays.
+  // At minimum editor width, the sidebars compete with the editing toolbar for space.
+  // The sidebar opened last wins, without changing the saved Inspector preference when we resize.
+  const narrowPanes = (toolbarWidth ?? window.innerWidth) < (activeTalk ? 900 : NARROW_WINDOW_PX)
   const rightSidebarShown = paneState === 'both'
   const wasRightShownRef = useRef(rightSidebarShown)
   const wasLeftShownRef = useRef(leftSidebarShown)
   useEffect(() => {
-    const narrow = window.innerWidth < NARROW_WINDOW_PX
     const rightOpened = rightSidebarShown && !wasRightShownRef.current
     const leftOpened = leftSidebarShown && !wasLeftShownRef.current
     wasRightShownRef.current = rightSidebarShown
     wasLeftShownRef.current = leftSidebarShown
-    if (activeTalkRef.current || !narrow || !rightSidebarShown || !leftSidebarShown) return
-    // The one that just opened wins; at the start (neither "just opened") the Talks list the person chose stays.
+    if (!narrowPanes || !rightSidebarShown || !leftSidebarShown) return
     if (rightOpened && !leftOpened) onNeedRoomRef.current?.()
     else setAutoCollapsed(true)
-  }, [rightSidebarShown, leftSidebarShown])
-  // Wider again (or the Talks sidebar closed): the sidebar comes back as the person had it.
+  }, [narrowPanes, rightSidebarShown, leftSidebarShown])
   useEffect(() => {
-    const restore = (): void => { if (window.innerWidth >= NARROW_WINDOW_PX) setAutoCollapsed(false) }
-    window.addEventListener('resize', restore)
-    return () => window.removeEventListener('resize', restore)
-  }, [])
-  useEffect(() => { if (!leftSidebarShown) setAutoCollapsed(false) }, [leftSidebarShown])
+    if (!narrowPanes || !leftSidebarShown) setAutoCollapsed(false)
+  }, [narrowPanes, leftSidebarShown])
   useEffect(() => {
     const show = (event: Event): void => {
       if ((event as CustomEvent).detail === activeTalk?.outlinePath) openPathways()
@@ -561,6 +568,13 @@ export default function WorkspaceLayout({ researchJump, onResearchJump, activeTa
   const [panelApplied, setPanelApplied] = useState<{ text: string; path: string; index: number; label: string } | null>(null)
   // The first render after a talk switch can still hold the previous talk's text.
   const [outlineOwner, setOutlineOwner] = useState<string | null>(null)
+  const [savedTalkTitle, setSavedTalkTitle] = useState<{ path: string; title: string } | null>(null)
+  const recordSavedTalkTitle = useCallback((path: string, text: string) => {
+    if (activeTalkRef.current?.outlinePath !== path) return
+    const title = parseFrontmatterPairs(text).find(pair => pair.key === 'title')?.value.trim()
+      || talkHeading(text)?.title || ''
+    setSavedTalkTitle(current => current?.path === path && current.title === title ? current : { path, title })
+  }, [])
   const [compiledSlides, setCompiledSlides] = useState<ProjectionRow[] | null>(null)
   const pathwaySourceReady = !!activeTalk && outlineOwner === activeTalk.outlinePath
   const pathways = usePathways(activeTalk?.outlinePath, pathwaySourceReady ? outlineContent : null, pathwaySourceReady ? compiledSlides : null, pathwaysMode)
@@ -580,6 +594,9 @@ export default function WorkspaceLayout({ researchJump, onResearchJump, activeTa
   const selection = useSlideSelection(selectionKeys)
   const [selectingSeveral, setSelectingSeveral] = useState(false)
   const [selectedSubslide, setSelectedSubslide] = useState<{ path: string; id: string; line: number } | null>(null)
+  const vaultGridReturn = useRef<{
+    path: string; index: number; slideId: string | null; subslide: typeof selectedSubslide
+  } | null>(null)
   const clearSelection = selection.clear
   useEffect(() => { clearSelection(); setSelectingSeveral(false) }, [activeTalk?.outlinePath, talkOpening, selectedPathway?.id, clearSelection])
   const [failedCompilePath, setFailedCompilePath] = useState<string | null>(null)
@@ -857,6 +874,7 @@ export default function WorkspaceLayout({ researchJump, onResearchJump, activeTa
   // Unsaved-edit indicator: set by the Editor on real user edits, cleared only by a REAL save —
   // a refused or failed write leaves it standing, so save health is visible at a glance.
   const [dirty, setDirty] = useState(false)
+  const [saveStalled, setSaveStalled] = useState(false)
   const [compiling, setCompiling] = useState<boolean>(false)
   // ADR-0032: ⌘L turns the Inspector column into the layout picker for one slide. `slide` is the outline's
   // own address of it ({id=…}, or its heading line before the save stamps one); `query` seeds the search box.
@@ -896,7 +914,7 @@ export default function WorkspaceLayout({ researchJump, onResearchJump, activeTa
   // inside .cm-content. startAtFirst mirrors the Talks-panel convention (⌘K highlights the first
   // row, right-click starts blank); withText adds the cut/copy/paste group on right-click only.
   // The Plain margin's menus (spec T8, T9): which menu, for which heading line, drawn under which label.
-  const [marginMenu, setMarginMenu] = useState<{ kind: 'level' | 'layout'; line: number; anchor: { left: number; bottom: number } } | null>(null)
+  const [marginMenu, setMarginMenu] = useState<{ kind: 'level' | 'layout' | 'slide-kind'; line: number; anchor: { left: number; bottom: number } } | null>(null)
   const headingToolsRef = useRef<HeadingTools | null>(null)
   // Command-I. In the Plain and the Markdown tab it opens the small picker under the caret's line,
   // which puts an icon on a title, a paragraph or a list item (usePlainIconPicker.tsx; in Markdown
@@ -1042,8 +1060,9 @@ export default function WorkspaceLayout({ researchJump, onResearchJump, activeTa
     deleteSlide: () => void
     flushSave: () => Promise<void>
     settleSave: (signal?: AbortSignal) => Promise<void>
-    forceSave: (signal?: AbortSignal) => Promise<boolean>
+    forceSave: (signal?: AbortSignal, expectedDiskHash?: string) => Promise<boolean>
     cancelDebouncedSave: (outlinePath: string) => void
+    noteSaveFailure: (outlinePath: string) => void
     commitSlideMerge: CommitSlideMerge
     scrollCursorIntoView: () => void
     cursorCoords: () => { x: number; y: number } | null
@@ -1167,7 +1186,7 @@ export default function WorkspaceLayout({ researchJump, onResearchJump, activeTa
   const cursorLineRef = useRef<number | null>(null)
   const editedCaret = useRef<{ path: string | undefined; text: string; line: number } | null>(null)
   const [activeOutlineLine, setActiveOutlineLine] = useState<number | null>(null)
-  const onActiveLineChange = leftPreviewsHost || markdownView ? setActiveOutlineLine : undefined
+  const onActiveLineChange = !!leftPreviewsHost || markdownView ? setActiveOutlineLine : undefined
   const outlineLineListener = useRef(onActiveLineChange)
   outlineLineListener.current = onActiveLineChange
   const [activeLineReporter] = useState(() => createActiveLineReporter(() => outlineLineListener.current))
@@ -1207,6 +1226,11 @@ export default function WorkspaceLayout({ researchJump, onResearchJump, activeTa
   const compiledLayoutAtLine = useCallback((line: number): string | undefined => {
     const index = slideLinesRef.current.indexOf(line)
     return index < 0 ? undefined : compiledSlidesRef.current?.[index]?.layout
+  }, [])
+
+  const objectPaintAtLine = useCallback((line: number) => {
+    const index = slideLinesRef.current.indexOf(line)
+    return index < 0 ? undefined : compiledSlidesRef.current?.[index]?.object_paint
   }, [])
 
   // ── Whole slides: cut, copy, paste, Move … to… (the grid, the two commands; the outline gets the same ops through App) ──
@@ -1261,24 +1285,30 @@ export default function WorkspaceLayout({ researchJump, onResearchJump, activeTa
     const index = slideLines.indexOf(landing.line)
     if (index >= 0) selectSlideRef.current(index)
   }, [slideLines, compiledSlides])
+  function selectedCardBounds(): DOMRect | undefined {
+    const surface = gridModeRef.current ? '[data-view="grid"]' : '[data-place-region="strip"]'
+    return document.querySelector(`${surface} [data-slide-index="${activeSlideRef.current}"]`)?.getBoundingClientRect()
+  }
+
   // Move slide to… / Move section to…: the destination list for the slide or section at the caret, or
   // selected in the panel that had the keyboard (the Slides outline, the strip, the grid).
   // The line a whole-slide command acts on: the slide selected in the panel that had the keyboard
   // (the Slides outline, the strip, the grid), else the line of the caret. `anchor` is where a list
   // for it opens.
-  function commandSlideLine(doc: { text: string; caret: number }): { line: number; anchor: { x: number; y: number } | null } {
-    const region = gridModeRef.current ? 'slides' : focusRegionRef.current
+  function commandSlideLine(doc: { text: string; caret: number }): { line: number | null; anchor: { x: number; y: number } | null } {
+    const inGrid = gridModeRef.current && focusSlideRef.current == null
+    const region = inGrid ? 'slides' : focusRegionRef.current
     let line: number | null = null
     let box: DOMRect | undefined
     if (region === 'slides') {
       line = lineOfSlideIndex(activeSlideRef.current)
-      box = document.querySelector(`[data-place-region="strip"] [data-slide-index="${activeSlideRef.current}"]`)?.getBoundingClientRect()
+      box = selectedCardBounds()
     } else if (region === 'outline' && getOutlineSelection() != null) {
       line = getOutlineSelection()
       box = document.querySelector(`[data-slides-organizer] [data-line="${line}"]`)?.getBoundingClientRect()
     }
     let anchor = box ? { x: box.left + 24, y: box.top + 24 } : null
-    if (line == null) {
+    if (line == null && !inGrid) {
       line = doc.text.slice(0, doc.caret).split('\n').length
       anchor = editorCmdsRef.current?.cursorCoords() ?? null
     }
@@ -1295,7 +1325,8 @@ export default function WorkspaceLayout({ researchJump, onResearchJump, activeTa
     if (action !== 'paste' && !gridOutlineActionAllowed()) return
     const doc = editorReadRef.current?.()
     if (!doc || !activeTalkRef.current || !slideOps) return
-    const subject = moveSubject(slideRows(doc.text), commandSlideLine(doc).line, 'slide')
+    const at = commandSlideLine(doc).line
+    const subject = at == null ? null : moveSubject(slideRows(doc.text), at, 'slide')
     if (!subject) { notify('Put the cursor on a slide first.', 'info', 'slide-clipboard'); return }
     if (action === 'paste') {
       navigator.clipboard.readText()
@@ -1317,7 +1348,7 @@ export default function WorkspaceLayout({ researchJump, onResearchJump, activeTa
     const at = commandSlideLine(doc)
     const line = at.line
     let anchor = at.anchor
-    const subject = moveSubject(slideRows(doc.text), line, want)
+    const subject = line == null ? null : moveSubject(slideRows(doc.text), line, want)
     if (!subject) {
       notify(want === 'section' ? 'Put the cursor in a section first: this slide is not in one.' : 'Put the cursor on a slide first.', 'info', 'slide-clipboard')
       return
@@ -1575,6 +1606,12 @@ export default function WorkspaceLayout({ researchJump, onResearchJump, activeTa
     const selected = slideSelectionControls()
     // A refused grid selection must never fall through to deleting the editor's active slide.
     if (selected && selected.count() > 0) { selected.remove(); return }
+    if (gridModeRef.current && focusSlideRef.current == null) {
+      const ref = slideRefOf(activeSlideRef.current)
+      if (ref) void handleCutSlides([ref], 'delete')
+      else notify('Select a slide to delete first.', 'info', 'slide-selection')
+      return
+    }
     editorCmdsRef.current?.deleteSlide()
     if (focusSlideRef.current != null) exitFocus()
   }, [exitFocus])
@@ -1656,8 +1693,7 @@ export default function WorkspaceLayout({ researchJump, onResearchJump, activeTa
       : editorPlaceRef.current
     let anchor = opts.at ?? null
     if (!anchor && opts.region === 'strip') {
-      const card = document.querySelector<HTMLElement>(`[data-place-region="strip"] [data-slide-index="${activeSlideRef.current}"]`)
-      const box = card?.getBoundingClientRect()
+      const box = selectedCardBounds()
       if (box) anchor = { x: box.left + 24, y: box.top + 24 }
     }
     if (!anchor && opts.region === 'editor') anchor = editorCmdsRef.current?.cursorCoords() ?? null
@@ -1756,12 +1792,23 @@ export default function WorkspaceLayout({ researchJump, onResearchJump, activeTa
       if (!currentBaseline()) return false
       const doc = editorReadRef.current?.()
       const identity = before?.path === outlinePath ? before.saveIdentity : undefined
-      const reply = await window.tw.talk.writeOutline(outlinePath, text, {
-        expectedDiskHash: doc?.path === outlinePath ? doc.diskHash : undefined,
-        identity: identity?.options(), ...(layoutRepair ? { layoutRepair } : {})
-      })
-      if (reply && reply.ok && currentBaseline()) identity?.acknowledge(reply.content ?? text)
-      return reply
+      try {
+        const reply = await window.tw.talk.writeOutline(outlinePath, text, {
+          expectedDiskHash: doc?.path === outlinePath ? doc.diskHash : undefined,
+          identity: identity?.options(), ...(layoutRepair ? { layoutRepair } : {})
+        })
+        if (currentBaseline()) {
+          if (reply && reply.ok) {
+            const saved = reply.content ?? text
+            identity?.acknowledge(saved)
+            recordSavedTalkTitle(outlinePath, saved)
+          } else editorCmdsRef.current?.noteSaveFailure(outlinePath)
+        }
+        return reply
+      } catch (error) {
+        if (currentBaseline()) editorCmdsRef.current?.noteSaveFailure(outlinePath)
+        throw error
+      }
     })
   }
 
@@ -1933,7 +1980,7 @@ export default function WorkspaceLayout({ researchJump, onResearchJump, activeTa
     activeOutlinePath: activeTalk?.outlinePath ?? null,
     readDoc: () => editorReadRef.current?.({ authoredOnly: true }) ?? null,
     replaceDoc: (text, opts) => editorReplaceRef.current?.(text, { ...opts, ownUndoStep: true }) ?? null,
-    saveBuffer: async () => (await editorCmdsRef.current?.forceSave()) ?? false,
+    saveBuffer: async (_outlinePath, expectedDiskHash) => (await editorCmdsRef.current?.forceSave(undefined, expectedDiskHash)) ?? false,
     flush: async () => { await editorCmdsRef.current?.flushSave() },
     settle: async (signal) => { await editorCmdsRef.current?.settleSave(signal) },
     forceSave: async (signal) => (await editorCmdsRef.current?.forceSave(signal)) ?? false,
@@ -1945,7 +1992,7 @@ export default function WorkspaceLayout({ researchJump, onResearchJump, activeTa
     onDiscardTalk: () => onDiscardTalk?.(),
   })
   useEffect(() => {
-    registerLeaveGuard?.(async () => await guardTalkMetadata() && diskGuard.guardLeave())
+    registerLeaveGuard?.(async runStep => await guardTalkMetadata(undefined, false, runStep) && diskGuard.guardLeave(runStep))
   }, [registerLeaveGuard, diskGuard.guardLeave, guardTalkMetadata])
   const reviewedSlide = useMemo(() => diskGuard.mergeReview ? singleSlideDiskReview(diskGuard.mergeReview) : null, [diskGuard.mergeReview])
   const diskChangeBar = diskGuard.change && (
@@ -2157,18 +2204,21 @@ export default function WorkspaceLayout({ researchJump, onResearchJump, activeTa
       if (paneStateRef.current === 'strip') setPaneState(slidesPaneRef.current)
       selectGrid()
     } else {
+      // From Grid (chosen, or browsing from Slide) with the Vault sidebar shown, Slide view can only show once the
+      // sidebar turns to the slides: otherwise leaving chosen Grid lands in browsing Grid and the click does nothing.
+      if (view === 'slide' && gridMode) onEditGridSlide?.()
       setTextView(view)
       selectPane(paneStateRef.current === 'strip' ? slidesPaneRef.current : paneStateRef.current, view !== 'slide')
     }
   }
 
   const workspaceView = gridMode ? 'grid' : paneState === 'strip' ? null : textView
-  const lastWorkspace = useRef<{ path?: string; opening?: typeof talkOpening; startView?: WorkspaceView; view: WorkspaceView | null }>({ view: null })
+  const lastWorkspace = useRef<{ path?: string; opening?: typeof talkOpening; startView?: WorkspaceView }>({})
   const openingTalk = lastWorkspace.current.path !== activeTalk?.outlinePath || lastWorkspace.current.opening !== talkOpening
   useEffect(() => {
     const path = activeTalk?.outlinePath
     const previous = lastWorkspace.current
-    lastWorkspace.current = { path, opening: talkOpening, startView, view: workspaceView }
+    lastWorkspace.current = { path, opening: talkOpening, startView }
     if (!path) return
     if (openingTalk || previous.startView !== startView) {
       const initialView = talkOpening?.view ?? startView ?? defaultView
@@ -2178,11 +2228,8 @@ export default function WorkspaceLayout({ researchJump, onResearchJump, activeTa
         if (outlineOwner === path && compiledSlides?.length) selectSlideRef.current(0)
       }
       showWorkspaceView(initialView)
-      if (initialView !== 'grid') onEnterEditingView?.(path)
-    } else if (workspaceView !== previous.view && workspaceView && workspaceView !== 'grid') {
-      onEnterEditingView?.(path)
     }
-  }, [activeTalk?.outlinePath, talkOpening, startView, workspaceView])
+  }, [activeTalk?.outlinePath, talkOpening, startView])
 
   function selectSlides(): void { selectWorkspaceView('slide') }
 
@@ -2190,7 +2237,6 @@ export default function WorkspaceLayout({ researchJump, onResearchJump, activeTa
 
   function selectGrid(): void {
     returnToGridRef.current = false
-    onClosePathways?.()
     setGridMode(true)
   }
 
@@ -2833,6 +2879,7 @@ export default function WorkspaceLayout({ researchJump, onResearchJump, activeTa
     // parseSlides(outlineContent) — the OLD talk's cards briefly rendered under the NEW talk's title.
     setOutlineContent('')
     setOutlineOwner(null)
+    setSavedTalkTitle(null)
     setPictureDropLines(null)
     setActiveSlide(0)
     panelRemap.current = null
@@ -3029,7 +3076,7 @@ export default function WorkspaceLayout({ researchJump, onResearchJump, activeTa
   // They act on the heading whose label was opened, not on the caret's. A choice is one undoable buffer
   // change through the same replace path as the picker's ↵; the caret then sits at the end of that
   // heading's visible text, which also points the preview and the Inspector at that slide.
-  function openMarginMenu(kind: 'level' | 'layout', line: number, anchor: { left: number; bottom: number }): void {
+  function openMarginMenu(kind: 'level' | 'layout' | 'slide-kind', line: number, anchor: { left: number; bottom: number }): void {
     setMarginMenu({ kind, line, anchor: { left: anchor.left, bottom: anchor.bottom } })
   }
   function openMarginMenuAtCaret(kind: 'level' | 'layout'): void {
@@ -3038,6 +3085,10 @@ export default function WorkspaceLayout({ researchJump, onResearchJump, activeTa
     if (!target || !doc) { notify('Put the cursor on a heading first.', 'info', 'margin-menu'); return }
     if (kind === 'layout' && marginLabels(compiledSlidesRef.current, doc.text).find((l) => l.line === target.line)?.layoutLabel === undefined) {
       notify('Put the cursor on a slide first: the layout belongs to a slide.', 'info', 'margin-menu')
+      return
+    }
+    if (kind === 'level' && scopeOnSlide) {
+      if (target.line === currentSlideLine) openMarginMenu('slide-kind', target.line, target.anchor)
       return
     }
     openMarginMenu(kind, target.line, target.anchor)
@@ -3099,6 +3150,49 @@ export default function WorkspaceLayout({ researchJump, onResearchJump, activeTa
     const doc = editorReadRef.current?.()
     if (!doc) return null
     const { kind, line, anchor } = marginMenu
+    if (kind === 'slide-kind') {
+      const index = activeSlideRef.current
+      const row = compiledSlidesRef.current?.[index]
+      if (lineOfSlideIndex(index) !== line || !row || row.slide_id === 'deck-title') return null
+      const current = row.role === 'section-title' ? 'section' : row.role === 'subsection-title' ? 'subsection' : 'slide'
+      const canNest = structure.nodes.some(node => node.line + 1 < line && node.level === 2)
+      const sectionPlan = current === 'section' ? null : setSlideTextKind(doc.text, line, 'section')
+      const rows = SLIDE_TEXT_KINDS.filter(item => item.kind !== 'subsection' || canNest).map(item => ({
+        key: item.kind, label: item.kind === current ? item.name : item.action,
+        note: item.kind === current ? undefined : item.kind === 'section' && sectionPlan ? sectionKindNote(sectionPlan, line, slideLinesRef.current) : item.note,
+        current: item.kind === current
+      }))
+      return <MarginMenu title="Slide kind" ariaLabel="Slide kind" rows={rows} anchor={anchor}
+        onChoose={async key => {
+          closeMarginMenu()
+          const path = doc.path
+          if (key === current || activeTalkRef.current?.outlinePath !== path) return
+          const next = setSlideTextKind(doc.text, line, key as SlideTextKind)
+          if (next === null) {
+            notify('This slide’s kind could not be changed without affecting its body.', 'warning', 'slide-kind')
+            return
+          }
+          const safe = await window.tw.talk.verifySlideKind?.(path, doc.text, next, row.slide_id).catch(() => null)
+          if (activeTalkRef.current?.outlinePath !== path) return
+          if (safe !== true) {
+            notify(safe === false ? 'Changing this slide would also change the kind or number of other slides.'
+              : 'Could not check this slide’s kind. Choose it again.', 'warning', 'slide-kind')
+            return
+          }
+          void applyOutlineMutation(path, text => {
+            if (text !== doc.text) throw new Error('The slide changed. Choose its kind again.')
+            return next
+          }, { base: doc.text, ownUndoStep: true }).then(result => {
+            if (!result.ok && !result.applied) notify(result.error, 'warning', 'slide-kind')
+            const selected = activeSlideRef.current
+            const currentLine = lineOfSlideIndex(selected)
+            if (activeTalkRef.current?.outlinePath === path && currentLine !== null &&
+                compiledSlidesRef.current?.[selected]?.slide_id === row.slide_id) {
+              headingToolsRef.current?.focusHeading(currentLine)
+            }
+          })
+        }} onClose={closeMarginMenu} onEscape={marginMenuEscape} />
+    }
     if (kind === 'level') {
       const rows = levelMenuFor(doc.text, line).map((item) => ({ key: item.kind, label: item.label, note: item.note, current: item.current }))
       if (!rows.length) return null
@@ -3720,7 +3814,7 @@ export default function WorkspaceLayout({ researchJump, onResearchJump, activeTa
     const region = gridModeRef.current ? 'slides' : focusRegionRef.current
     let line: number | null = null
     let fromCaret = false
-    if (region === 'slides') line = slideLinesRef.current[activeSlideRef.current] ?? null
+    if (region === 'slides') line = lineOfSlideIndex(activeSlideRef.current)
     else if (region === 'outline' && getOutlineSelection() != null) line = getOutlineSelection()
     else { line = cursorLineRef.current ?? slideLinesRef.current[activeSlideRef.current] ?? null; fromCaret = true }
     let found: { line: number; text: string } | null = null
@@ -3891,7 +3985,7 @@ export default function WorkspaceLayout({ researchJump, onResearchJump, activeTa
       return
     }
     const isSection = markdownView ? caretNode?.section : row?.role === 'section-title' || row?.role === 'subsection-title'
-    const separate = !source || !!isSection
+    const separate = !source || !!isSection && !scopeOnSlide
     const id = crypto.randomUUID().slice(0, 8)
     const resolveLine = (text: string): number | null | undefined => {
       if (text === doc.text) return source?.line ?? null
@@ -4395,7 +4489,7 @@ export default function WorkspaceLayout({ researchJump, onResearchJump, activeTa
 
   // Metadata commits are authored CodeMirror transactions. Saving the editor's current
   // revision through its normal queue also keeps undo, conflict handling and close in step.
-  function applyTalkMetadata(path: string, edits: FrontmatterEdit[], bases?: Parameters<CommitMetadata>[2]): boolean {
+  function applyTalkMetadata(path: string, edits: FrontmatterEdit[], bases?: Parameters<CommitMetadata>[2], editHeading?: Parameters<CommitMetadata>[3]): boolean {
     const doc = editorReadRef.current?.()
     if (!doc || doc.path !== path || activeTalkRef.current?.outlinePath !== path) return false
     if (bases) {
@@ -4405,7 +4499,7 @@ export default function WorkspaceLayout({ researchJump, onResearchJump, activeTa
         if (Boolean(pair) !== field.present || (pair?.value ?? '') !== field.value) return false
       }
     }
-    const next = editFrontmatterText(doc.text, edits)
+    const next = editFrontmatterText(editHeading?.(doc.text) ?? doc.text, edits)
     if (next === doc.text) return true
     inspectorCommitInProgressRef.current = true
     compileImmediatelyRef.current = true
@@ -4615,6 +4709,7 @@ export default function WorkspaceLayout({ researchJump, onResearchJump, activeTa
     'edit-speaker-notes': () => {
       const doc = editorReadRef.current?.()
       if (!selectedRow || !doc || notesLineOfCurrentSlide(doc.text) == null) return
+      if (browsingInGrid) vaultGridReturn.current = null
       selectWorkspaceView('slide')
       setNotesVisibility(current => ({ row: slideNoteKey, open: !scopeOnSlide || !(current?.row === slideNoteKey ? current.open : speakerNotes.length > 0) }))
     },
@@ -4642,10 +4737,11 @@ export default function WorkspaceLayout({ researchJump, onResearchJump, activeTa
     'search-next': () => { if (!searchSurface()?.step(1)) notify('Type a search in the outline or the grid first.', 'info', 'slide-search') },
     'search-previous': () => { if (!searchSurface()?.step(-1)) notify('Type a search in the outline or the grid first.', 'info', 'slide-search') },
     'set-aside-slides': () => {
-      if (gridModeRef.current) {
+      if (gridModeRef.current && focusSlideRef.current == null) {
         const selected = slideSelectionControls()
         if (selected && selected.count() > 0) { selected.setAside?.(); return }
-        if (selected?.setAside?.()) return
+        if (!selected?.setAside?.()) notify('Select a slide to set aside first.', 'info', 'slide-set-aside')
+        return
       }
       const editor = editorReadRef.current?.()
       const line = focusRegionRef.current === 'slides' ? slideLinesRef.current[activeSlideRef.current] : cursorLineRef.current
@@ -4728,7 +4824,11 @@ export default function WorkspaceLayout({ researchJump, onResearchJump, activeTa
 
   // onSaved is ALSO a dep of that registration effect — inline it and every save-path
   // re-render re-arms the same loop the stable registerEditorCommands exists to break.
-  const handleEditorSaved = useCallback(() => { setLastSaved(new Date()); setDirty(false) }, [])
+  const handleEditorSaved = useCallback((path: string, text: string) => {
+    setLastSaved(new Date())
+    setDirty(false)
+    recordSavedTalkTitle(path, text)
+  }, [recordSavedTalkTitle])
 
   // The Editor's CodeMirror buffer is the one authoritative copy of the outline text in this window:
   // every save (autosave, flushSave, "Add to talk") writes it, and outlineContent only mirrors it
@@ -5028,10 +5128,40 @@ export default function WorkspaceLayout({ researchJump, onResearchJump, activeTa
     selectSlideRef.current(pathwayOrder[0])
   }, [pathwayOrder, pathwaysMode, gridMode, scopeOnSlide, focusSlide, activeSlide])
 
+  // Vault uses Grid’s real selection and caret. A return to the editor restores the
+  // bookmarked slide by id, since a Grid edit can change its index.
+  useLayoutEffect(() => {
+    const path = activeTalk?.outlinePath
+    const saved = vaultGridReturn.current
+    if (browsingInGrid && path) {
+      if (saved?.path !== path) {
+        const index = activeSlideRef.current
+        vaultGridReturn.current = { path, index, slideId: compiledSlidesRef.current?.[index]?.slide_id ?? null, subslide: selectedSubslide }
+      }
+      return
+    }
+    if (!saved) return
+    vaultGridReturn.current = null
+    if (saved.path !== path || gridSelected) return
+    const rows = compiledSlidesRef.current
+    const index = rows?.length ? resolveInspectedSlide(rows, saved.slideId, saved.index).index : saved.index
+    if (activeSlideRef.current !== index) selectSlide(index)
+    setSelectedSubslide(saved.subslide)
+  }, [browsingInGrid, activeTalk?.outlinePath, gridSelected])
+
+  const sidebarToggleLabel = leftSidebarShown ? 'Hide sidebar' : 'Show sidebar'
+  const sidebarToggle = onToggleLeftSidebar && <button type="button" className="pane-btn pane-btn--sidebar"
+    onClick={onToggleLeftSidebar} aria-expanded={leftSidebarShown}
+    aria-label={sidebarToggleLabel} title={`${sidebarToggleLabel} (${liveShortcutLabel('app.sidebar-toggle')})`}
+    data-sidebar-collapse={leftSidebarShown ? '' : undefined} data-sidebar-expand={leftSidebarShown ? undefined : ''}>
+    <PanelLeft size={17} aria-hidden />
+  </button>
+
   if (!activeTalk) {
     return (
       <div className="workspace">
         <div className="workspace-toolbar workspace-welcome-titlebar">
+          {sidebarToggle}
           <span className="workspace-title" style={{ color: 'var(--text-2)', fontWeight: 500 }}>TalkWeaver</span>
           <div className="toolbar-actions">
             <ToolbarMenu
@@ -5093,6 +5223,7 @@ export default function WorkspaceLayout({ researchJump, onResearchJump, activeTa
       onContentChange={handleOutlineContentChange}
       onSaved={handleEditorSaved}
       onDirty={setDirty}
+      onSaveStalled={setSaveStalled}
       vaultRoot={vaultRoot}
       focusRange={focusSlide != null ? focusRange : viewScope}
       slideTextPanel={focusSlide == null && viewScope != null}
@@ -5161,6 +5292,7 @@ export default function WorkspaceLayout({ researchJump, onResearchJump, activeTa
       }}
       registerInsertObject={(fn) => { editorInsertObjectRef.current = fn }}
       compiledLayoutAt={compiledLayoutAtLine}
+      objectPaintAt={objectPaintAtLine}
       onOpenObjectLayoutFamily={(kind) => openLayoutPicker(kind === 'diagram' ? 'smartart' : kind)}
       onInsertObjectMenu={(coords, consumeFence) => openSlideMenu({
         consumeFence,
@@ -5224,13 +5356,15 @@ export default function WorkspaceLayout({ researchJump, onResearchJump, activeTa
     actionBarCommands
   )
   const ownsOutline = outlineOwner === activeTalk.outlinePath
+  const breadcrumbTitle = (savedTalkTitle?.path === activeTalk.outlinePath && savedTalkTitle.title) || activeTalk.title
   const pathwayPosition = pathwayOrder?.indexOf(activeSlide) ?? -1
   const activeRow = ownsOutline && (!scopeOnSlide || !pathwayOrder || pathwayPosition >= 0) ? compiledSlides?.[activeSlide] : undefined
   const authoredNode = structure.nodes.find(node => node.line + 1 === currentSlideLine)
   const childrenOf = (node: typeof authoredNode) => node
     ? structure.nodes.filter(child => child.ancestors.includes(structure.nodes.indexOf(node))) : []
   const authoredChildren = childrenOf(authoredNode)
-  const sectionSlide = authoredNode?.section && (activeRow?.role === 'section-title' || activeRow?.role === 'subsection-title')
+  const sectionSlide = activeRow?.role === 'section-title' || activeRow?.role === 'subsection-title'
+  const activeKind = activeRow?.role === 'section-title' ? 'Section' : activeRow?.role === 'subsection-title' ? 'Subsection' : 'Slide'
   const choicesFor = (node: typeof authoredNode, row: ProjectionRow | undefined) => node?.container && row?.layout === 'carousel'
     ? childrenOf(node).filter(child => child.folded).map(child => ({
       title: child.title || 'New subslide', select: () => jumpToOutlineLine(child.line + 1)
@@ -5271,7 +5405,11 @@ export default function WorkspaceLayout({ researchJump, onResearchJump, activeTa
       onToggleNotes={() => runRegisteredCommand('edit-speaker-notes')} onNotesChange={editSlideNotes}
       attachEditor={attachEditorSlot} editable={ownsOutline && (!!activeRow && viewScope !== null || sourceRecovery)}
       sourceRecovery={sourceRecovery}
-      section={sectionSlide && authoredNode ? { label: authoredNode.level === 2 ? 'Section' : 'Subsection',
+      slideKind={currentSlideLine !== null && authoredNode && !authoredNode.folded && !authoredNode.container ? {
+        label: activeKind,
+        open: anchor => openMarginMenu('slide-kind', currentSlideLine, anchor)
+      } : undefined}
+      section={sectionSlide && authoredNode ? { label: activeRow?.role === 'section-title' ? 'Section' : 'Subsection',
         count: authoredChildren.filter(child => !child.section && !child.folded).length,
         addFirst: () => { void addWorkspaceSlide(currentSlideLine) } } : undefined}
       subslides={choicesFor(authoredNode, activeRow)}
@@ -5350,7 +5488,46 @@ export default function WorkspaceLayout({ researchJump, onResearchJump, activeTa
   const extraSections = actionBarVisible
     ? actionBarSections.map(section => ({ ...section, items: section.items.filter(item => !leadIds.has(item.commandId)) })).filter(section => section.items.length)
     : []
-  const workspaceEditBar = <ActionBar lead={toolbarLead} sections={[...editingSections, ...extraSections]} />
+  const viewSwitch = <EditorTabs mode={workspaceView}
+    onChange={view => runRegisteredCommand(VIEW_COMMANDS[view])}
+    shortcut={view => liveCommandShortcutLabel(COMMAND_REGISTRY.find(command => command.id === VIEW_COMMANDS[view])!)} />
+  const workspaceViewControls = <div className="workspace-view-controls">
+    {gridMode && colsInline && (
+      <div className="grid-col-selector" role="group" aria-label="Grid columns">
+        <span className="grid-col-label">Cols</span>
+        {[1, 2, 3, 4, 5, 6].map((n) => (
+          <button
+            key={n}
+            type="button"
+            className={`grid-col-btn ${gridColumns === n ? 'grid-col-btn--active' : ''}`}
+            data-columns={n}
+            aria-pressed={gridColumns === n}
+            onClick={() => setGridColumns(n)}
+            title={`${n} column${n === 1 ? '' : 's'}`}
+          >
+            {n}
+          </button>
+        ))}
+      </div>
+    )}
+    {gridMode && !colsInline && (
+      <div className="grid-col-pop" style={{ position: 'relative' }}>
+        <button type="button" className="pane-btn pane-btn--sidebar" aria-haspopup="true" aria-expanded={colsOpen} title="Grid columns" aria-label={`Grid columns: ${gridColumns}`} onClick={() => setColsOpen((v) => !v)}>
+          <span className="grid-col-label">Cols</span>&nbsp;{gridColumns}
+        </button>
+        {colsOpen && (
+          <div className="grid-col-selector" role="group" aria-label="Grid columns" style={{ position: 'absolute', top: 'calc(100% + 4px)', right: 0, zIndex: 40, boxShadow: '0 8px 24px #17202a33' }}>
+            {[1, 2, 3, 4, 5, 6].map((n) => (
+              <button key={n} type="button" className={`grid-col-btn ${gridColumns === n ? 'grid-col-btn--active' : ''}`} data-columns={n} aria-pressed={gridColumns === n} onClick={() => { setGridColumns(n); setColsOpen(false) }} title={`${n} column${n === 1 ? '' : 's'}`}>{n}</button>
+            ))}
+          </div>
+        )}
+      </div>
+    )}
+    <span className="workspace-view-label" aria-hidden>View</span>
+    {viewSwitch}
+  </div>
+  const workspaceEditBar = <ActionBar lead={toolbarLead} tail={workspaceViewControls} sections={[...editingSections, ...extraSections]} />
 
   function handleSelectSlide(i: number, outlineLine?: number): void {
     if (i !== activeSlideRef.current) afterTalkMetadata(() => selectSlide(i, outlineLine))
@@ -5391,8 +5568,10 @@ export default function WorkspaceLayout({ researchJump, onResearchJump, activeTa
     selectSlide(i)
     const target = lineOfSlideIndex(i)
     if (gridModeRef.current) {
+      vaultGridReturn.current = null
+      onEditGridSlide?.()
       setTextView('slide')
-      returnToGridRef.current = target != null
+      returnToGridRef.current = !browsingInGrid && target != null
       setGridMode(false)
       if (paneState === 'strip') setPaneState('both')
     } else if (paneState === 'strip') {
@@ -5437,6 +5616,7 @@ export default function WorkspaceLayout({ researchJump, onResearchJump, activeTa
   const inspectorPane = (
     <div className="pane pane--inspector">
       <Inspector
+        currentPicture={currentThumbKey ? thumbnails?.[currentThumbKey] : undefined}
         talk={activeTalk}
         compiledSlides={ownsOutline ? compiledSlides : null}
         outlineContent={ownsOutline ? outlineContent : ''}
@@ -5847,7 +6027,16 @@ export default function WorkspaceLayout({ researchJump, onResearchJump, activeTa
       {focusSlide == null ? (
       <>
       <div ref={setToolbarEl} data-density={toolbarDensity} data-present={toolbarWidth !== null && toolbarWidth < TOOLBAR_PRESENT_LABEL_FROM_PX ? 'icon' : undefined} className="workspace-toolbar workspace-view-titlebar">
-        <ToolbarMenu icon="design" label={plainTalkTitle(activeTalk.title)} title="Talk menu" items={toolbarItems('deck')} />
+        {sidebarToggle}
+        {!talkLocation && onRevealVault && <button type="button" className="vx-button" aria-expanded={vaultSidebarShown}
+          onClick={() => onRevealVault()}>Vault</button>}
+        <EditorLocation place={talkLocation} open={vaultSidebarShown} onReveal={onRevealVault}>
+          <ToolbarMenu icon="file" label={plainTalkTitle(breadcrumbTitle)} title="Talk menu" items={toolbarItems('deck')} />
+        </EditorLocation>
+        <button type="button" className="toolbar-btn workspace-pathways-button" aria-label="Pathways"
+          aria-pressed={pathwaysMode} title="Pathways" onClick={() => pathwaysMode ? backFromPathways() : runRegisteredCommand('pathways')}>
+          <span className="toolbar-btn-content"><Route size={15} aria-hidden /><span>Pathways</span></span>
+        </button>
         {pathways.snapshot?.pathways.length ? (
           <div className="workspace-pathway-switch">
             <ToolbarMenu icon="slides" label={selectedPathway?.name ?? 'Full talk'} title={selectedPathway?.name ?? 'Full talk'}
@@ -5860,58 +6049,7 @@ export default function WorkspaceLayout({ researchJump, onResearchJump, activeTa
                 { icon: 'settings', label: 'Manage pathways…', separatorBefore: true, onClick: openPathways }
               ]} />
           </div>
-        ) : (
-          <button type="button" className="toolbar-btn workspace-pathway-add" aria-label="Add a pathway" disabled={!pathwaySourceReady || (!pathways.snapshot && !pathways.error)}
-            onClick={() => { openPathways(); if (pathways.snapshot) pathways.setDialog({ kind: 'new', name: '' }) }}>
-            <span className="toolbar-btn-content"><Icon name="insert" size={15} /><span>Pathway</span></span>
-          </button>
-        )}
-        <EditorTabs mode={workspaceView}
-          onChange={view => runRegisteredCommand(VIEW_COMMANDS[view])}
-          shortcut={view => liveCommandShortcutLabel(COMMAND_REGISTRY.find(command => command.id === VIEW_COMMANDS[view])!)} />
-        <button
-          type="button"
-          className={`pane-btn pane-btn--sidebar${rightSidebarShown ? ' pane-btn--active' : ''}`}
-          onClick={() => runRegisteredCommand('toggle-inspector')}
-          title={`${paneState === 'both' ? 'Hide' : 'Show'} the sidebar (${liveShortcutLabel('app.toggle-inspector')})`}
-          aria-label="Sidebar"
-          aria-pressed={paneState === 'both'}
-          data-testid="sidebar-toggle"
-        >
-          <Icon name="pane-both" size={17} />
-        </button>
-        {gridMode && colsInline && (
-          <div className="grid-col-selector" role="group" aria-label="Grid columns">
-            <span className="grid-col-label">Cols</span>
-            {[1, 2, 3, 4, 5, 6].map((n) => (
-              <button
-                key={n}
-                type="button"
-                className={`grid-col-btn ${gridColumns === n ? 'grid-col-btn--active' : ''}`}
-                data-columns={n}
-                aria-pressed={gridColumns === n}
-                onClick={() => setGridColumns(n)}
-                title={`${n} column${n === 1 ? '' : 's'}`}
-              >
-                {n}
-              </button>
-            ))}
-          </div>
-        )}
-        {gridMode && !colsInline && (
-          <div className="grid-col-pop" style={{ position: 'relative' }}>
-            <button type="button" className="pane-btn pane-btn--sidebar" aria-haspopup="true" aria-expanded={colsOpen} title="Grid columns" aria-label={`Grid columns: ${gridColumns}`} onClick={() => setColsOpen((v) => !v)}>
-              <span className="grid-col-label">Cols</span>&nbsp;{gridColumns}
-            </button>
-            {colsOpen && (
-              <div className="grid-col-selector" role="group" aria-label="Grid columns" style={{ position: 'absolute', top: 'calc(100% + 4px)', left: 0, zIndex: 40, boxShadow: '0 8px 24px #17202a33' }}>
-                {[1, 2, 3, 4, 5, 6].map((n) => (
-                  <button key={n} type="button" className={`grid-col-btn ${gridColumns === n ? 'grid-col-btn--active' : ''}`} data-columns={n} aria-pressed={gridColumns === n} onClick={() => { setGridColumns(n); setColsOpen(false) }} title={`${n} column${n === 1 ? '' : 's'}`}>{n}</button>
-                ))}
-              </div>
-            )}
-          </div>
-        )}
+        ) : null}
         <div className="toolbar-actions">
           {activeShare && (
             <button
@@ -5940,10 +6078,21 @@ export default function WorkspaceLayout({ researchJump, onResearchJump, activeTa
               { icon: 'comment', label: 'Share for comments…', onClick: ran('share-for-comments', handleShareForComments), separatorBefore: true }
             ]}
           />
-          <ToolbarMenu icon="more" label="Tools" iconOnly title="Studio, history, and app settings" items={toolbarItems('tools')} />
           <ToolbarMenu icon="present" label="Present" primary
             title={COMMAND_REGISTRY.find(command => command.id === 'present-from-here')!.label}
             defaultAction={() => runRegisteredCommand('present-from-here')} items={toolbarItems('present')} />
+          <ToolbarMenu icon="more" label="Tools" iconOnly title="Studio, history, and app settings" items={toolbarItems('tools')} />
+          <button
+            type="button"
+            className={`pane-btn pane-btn--sidebar${rightSidebarShown ? ' pane-btn--active' : ''}`}
+            onClick={() => runRegisteredCommand('toggle-inspector')}
+            title={`${paneState === 'both' ? 'Hide' : 'Show'} the sidebar (${liveShortcutLabel('app.toggle-inspector')})`}
+            aria-label="Sidebar"
+            aria-pressed={paneState === 'both'}
+            data-testid="sidebar-toggle"
+          >
+            <Icon name="pane-both" size={17} />
+          </button>
         </div>
       </div>
 
@@ -5965,6 +6114,7 @@ export default function WorkspaceLayout({ researchJump, onResearchJump, activeTa
             })
           },
         } : undefined}
+        viewSwitch={viewSwitch}
         toolbar={sketch.current.path === activeTalk.outlinePath && <>
           <button className="tw-btn tw-btn--secondary" type="button" disabled={sketchApplying || (!sketch.current.saved && !sketch.current.text.trim())}
             onClick={() => void openScratchHandoff(sketchStage ? 'split' : 'sketch')}>Copy for agent</button>
@@ -6008,6 +6158,7 @@ export default function WorkspaceLayout({ researchJump, onResearchJump, activeTa
         wordCount={wordCount}
         lastSaved={lastSaved}
         dirty={dirty}
+        saveStalled={saveStalled}
         compiling={compiling}
         buildStatus={buildStatus}
         buildPath={buildPath}
@@ -6044,6 +6195,7 @@ export default function WorkspaceLayout({ researchJump, onResearchJump, activeTa
           headingLine={slideLines[focusSlide] ?? null}
           outlineContent={outlineContent}
           editorSlotRef={attachEditorSlot}
+          sidebarToggle={sidebarToggle}
           banner={diskChangeBar || null}
           onPrev={() => focusStep(-1)}
           onNext={() => focusStep(1)}
@@ -6310,8 +6462,9 @@ export default function WorkspaceLayout({ researchJump, onResearchJump, activeTa
             return 'Save the talk’s other edits, then review the fix again.'
           }
           const error = await applyCompetingLayoutRepair(applyOutlineMutation, scan.outlinePath, scan.text, plan,
-            (before, after) => window.tw.layoutDoctor.verifyRepair(scan.outlinePath, before, after), { signal, onSaving })
-          if (!error) notify('Fixed the competing layout tags. Undo in the editor to restore the previous text.', 'info')
+            (before, after) => window.tw.layoutDoctor.verifyRepair(scan.outlinePath, before, after, plan.kind ? plan.headingLine : undefined), { signal, onSaving })
+          if (!error) notify(plan.kind ? 'Removed the list tag. Undo in the editor to restore it.'
+            : 'Fixed the competing layout tags. Undo in the editor to restore the previous text.', 'info')
           return error
         }}
       />

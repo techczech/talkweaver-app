@@ -33,6 +33,8 @@ export interface OutlineRecovery {
   clear(realPath: string): Promise<void>
   /** The talk's recovery copy, or null. */
   read(realPath: string): Promise<OutlineRecoveryCopy | null>
+  /** Moves the mutable copy into another durable store while excluding save and clear. */
+  take(realPath: string, preserve: (copy: OutlineRecoveryCopy) => void): Promise<void>
   /** The app moved `from` to `to`: a copy of `from` (or, with `under`, of any talk inside the folder
    *  `from`) now belongs to the talk at its new path. */
   rekey(from: string, to: string, opts?: { under?: boolean }): Promise<void>
@@ -53,6 +55,7 @@ const MERGE_FILE = /^.+-([0-9a-f]{12})-(?:(\d{4}-\d\d-\d\dT\d\d-\d\d-\d\d-\d{3}Z
 
 export function createOutlineRecovery(dir: string, now: () => number = Date.now, options: {
   syncDirectory?: (folder: string) => Promise<void>
+  preserveMoveCollision?: (target: string, copy: OutlineRecoveryCopy) => void
 } = {}): OutlineRecovery {
   const indexPath = join(dir, 'index.json')
   let index: Index | null = null
@@ -163,6 +166,15 @@ export function createOutlineRecovery(dir: string, now: () => number = Date.now,
     }
   }
 
+  const clear = async (hash: string, idx: Index): Promise<void> => {
+    if (!idx[hash]) return
+    const next = { ...idx }
+    delete next[hash]
+    await store(next)
+    index = next
+    await removeAll(hash)
+  }
+
   // Moves the copy of `fromPath` (if any) to `toPath`. Caller holds the chain.
   const move = async (idx: Index, fromPath: string, toPath: string): Promise<void> => {
     const fromHash = recoveryPathHash(fromPath)
@@ -172,6 +184,26 @@ export function createOutlineRecovery(dir: string, now: () => number = Date.now,
     if (!newest) { if (entry) delete idx[fromHash]; return }
     const savedAt = entry?.savedAt ?? (await stat(join(dir, newest)).then((s) => s.mtimeMs, () => now()))
     const toHash = recoveryPathHash(toPath)
+    if (toHash === fromHash) return
+    const destination = await filesFor(toHash)
+    if (destination.length) {
+      // The destination can be vacant in the vault while still holding an earlier recovery copy.
+      // Keep every complete copy as an offer before consuming either key.
+      if (!options.preserveMoveCollision) throw new Error('Recovery move needs a place to keep both drafts')
+      for (const name of [...destination, ...files]) {
+        const text = await readFile(join(dir, name), 'utf8')
+        options.preserveMoveCollision(toPath, { text, savedAt: parseStamp(FILE.exec(name)![3]) })
+      }
+      const next = { ...idx }
+      delete next[fromHash]
+      delete next[toHash]
+      await store(next)
+      delete idx[fromHash]
+      delete idx[toHash]
+      await removeAll(fromHash)
+      await removeAll(toHash)
+      return
+    }
     const file = `${slugOf(toPath)}-${toHash}-${stamp(savedAt)}-outline.md`
     // Not a whole-file replacement: move the existing recovery copy to its new path hash.
     await rename(join(dir, newest), join(dir, file))
@@ -244,15 +276,15 @@ export function createOutlineRecovery(dir: string, now: () => number = Date.now,
       index = next
       await removeAll(hash, file)
     }),
-    clear: (realPath) => serial(async () => {
+    clear: (realPath) => serial(async () => clear(recoveryPathHash(realPath), await load())),
+    take: (realPath, preserve) => serial(async () => {
       const idx = await load()
       const hash = recoveryPathHash(realPath)
-      if (!idx[hash]) return
-      const next = { ...idx }
-      delete next[hash]
-      await store(next)
-      index = next
-      await removeAll(hash)
+      const entry = idx[hash]
+      if (!entry) return
+      const text = await readFile(join(dir, entry.file), 'utf8')
+      preserve({ text, savedAt: entry.savedAt })
+      await clear(hash, idx)
     }),
     read: (realPath) => serial(async () => {
       await pruneMerges(await mergeArchives()).catch(() => undefined)

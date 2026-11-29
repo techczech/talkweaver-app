@@ -87,7 +87,7 @@ test('session recent layouts come first', () => {
 test('a layout the slide cannot take is greyed with its reason (S10)', () => {
   const zoom = five.entries.find((entry) => entry.name === 'grid-zoom')
   assert.equal(zoom.usable, false)
-  assert.equal(zoom.reason, 'Needs a ## section heading')
+  assert.equal(zoom.reason, 'Needs a section heading')
   assert.equal(five.entries.find((entry) => entry.name === 'cards').usable, true)
 })
 
@@ -154,7 +154,7 @@ test('a greyed row is highlighted but tries nothing and keeps nothing (S10)', ()
   while (highlightedStop(pickerView(five, cursor), cursor).name !== 'grid-zoom') cursor = press(five, cursor, move('down'))
   const at = pickerView(five, cursor)
   assert.equal(pickerTry(five, at, cursor), null)
-  assert.deepEqual(pickerCommit(five, at, cursor), { blocked: 'Needs a ## section heading' })
+  assert.deepEqual(pickerCommit(five, at, cursor), { blocked: 'Needs a section heading' })
 })
 
 test('↓ from the box walks Recent, Suggested, then the purposes; ↑ from the top returns to the box', () => {
@@ -230,7 +230,7 @@ test('heading-only slide: starting points instead of suggestions (S6)', () => {
   assert.match(suggested.note, /starter text/)
   assert.equal(suggested.noteLead, 'Nothing to suggest for a heading alone.')
   // A heading-only slide takes every layout (the starter text supplies what it needs).
-  assert.ok(empty.entries.every((entry) => entry.usable || entry.reason === 'Needs a ## section heading'))
+  assert.ok(empty.entries.every((entry) => entry.usable || entry.reason === 'Needs a section heading'))
 })
 
 test('a ## divider shows its container choices apart from its own layouts (S8)', () => {

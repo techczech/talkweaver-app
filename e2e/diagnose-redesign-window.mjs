@@ -68,7 +68,7 @@ try {
   await editor.waitFor()
   await until('talk source was not written', () => existsSync(outline))
   assert.match(readFileSync(outline, 'utf8'), /defaults:\n  title: top\n/)
-  await page.waitForFunction(() => document.querySelector('[data-view="slide"] .workspace-slide-stage iframe'))
+  await page.waitForFunction(() => document.querySelector('[data-view="slide"] .workspace-slide-stage iframe[title="Slide preview"]'))
   await page.waitForFunction(() => document.activeElement?.matches('.cm-content') &&
     document.querySelector('[data-view="slide"] .workspace-slide-crumb strong')?.textContent?.startsWith('Slide 2 of '))
   const generatedClosing = page.locator('[data-slides-mode="previews"] [data-generated-closing]')
@@ -80,7 +80,7 @@ try {
   assert.doesNotMatch(readFileSync(outline, 'utf8'), /Slide title|First point/)
   assert.equal(await page.getByText('Untitled section', { exact: true }).count(), 0)
   await page.locator('[data-slides-mode="previews"]').getByText('New slide', { exact: true }).first().waitFor()
-  await page.frameLocator('.workspace-slide-stage iframe').locator('.slide.active[data-layout="list"]').waitFor()
+  await page.frameLocator('.workspace-slide-stage iframe[title="Slide preview"]').locator('.slide.active[data-layout="statement"]').waitFor()
   await page.screenshot({ path: join(output, 'FR2-first-slide.png') })
   await page.emulateMedia({ colorScheme: 'dark' })
   await page.waitForFunction(() => document.documentElement.dataset.theme === 'dark')
@@ -103,7 +103,7 @@ try {
     await page.screenshot({ path: join(output, 'diagnostic-typing.png') })
     throw error
   }
-  const slide = page.frameLocator('.workspace-slide-stage iframe').locator('.slide.active')
+  const slide = page.frameLocator('.workspace-slide-stage iframe[title="Slide preview"]').locator('.slide.active')
   await slide.getByText('Watering rota', { exact: true }).waitFor()
   await slide.locator('li').getByText('Share the tools', { exact: true }).waitFor()
   assert.equal(await slide.getAttribute('data-layout'), 'list')
@@ -288,9 +288,11 @@ try {
   const bars = await page.evaluate(() => [...document.querySelectorAll('.workspace-view-titlebar, .workspace-centre > .tw-action-bar')]
     .map(bar => Math.round(bar.getBoundingClientRect().height)))
   assert.deepEqual(bars, [46, 46])
-  assert.equal(await page.locator('[data-slides-mode="previews"]').evaluate(el => Math.round(el.getBoundingClientRect().width)), 86)
+  assert.equal(await page.locator('[data-slides-mode="previews"]').evaluate(el => Math.round(el.getBoundingClientRect().width)), 122)
   await closingLabel.waitFor()
-  await page.locator('[data-slides-mode="previews"] .tw-slide-card:not([data-generated-closing]) .tw-strip-caption').first().waitFor({ state: 'hidden' })
+  const compactCaption = page.locator('[data-slides-mode="previews"] .tw-slide-card:not([data-generated-closing]) .tw-strip-caption').first()
+  await compactCaption.locator('.tw-strip-number').waitFor()
+  await compactCaption.locator('.tw-sidebar-row-title').waitFor({ state: 'hidden' })
   const lockedButtons = ['format-bold', 'format-italic', 'format-link', 'bulleted-list', 'numbered-list']
   const actions = page.getByRole('toolbar', { name: 'Action bar' })
   const moreActions = actions.getByRole('button', { name: 'More actions', exact: true })
@@ -393,7 +395,7 @@ try {
     await lastAuthored.and(outlinePage.locator('[data-active="true"]')).waitFor()
     assert.equal(await outlineClosing.getAttribute('data-slide-index'), '4')
     await until('New slide did not append after both authored slides', () =>
-      /### Look after the beds[^]*### Review the hinges[^]*### \{id=[^}]+\}\n\{list\}/m.test(readFileSync(outlineStarted, 'utf8')))
+      /### Look after the beds[^]*### Review the hinges[^]*### \{id=[^}]+\}\n\s*$/.test(readFileSync(outlineStarted, 'utf8')))
   }
   await appendFromClosing()
   await outlinePage.waitForFunction(() => document.activeElement?.matches('[data-view="slide"] .cm-content'))

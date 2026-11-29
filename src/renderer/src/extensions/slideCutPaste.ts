@@ -213,6 +213,11 @@ function widenedMessage(verb: 'Cut' | 'Copied', titles: readonly string[]): stri
 
 function onCutOrCopy(event: ClipboardEvent, view: EditorView, cut: boolean, record?: (clip: string) => void): boolean {
   const sel = view.state.selection
+  if (inSlideTextPanel(view.state)) {
+    if (!sel.main.empty) return false // CodeMirror cuts/copies just the editable selection.
+    event.preventDefault()
+    return true
+  }
   if (sel.ranges.length !== 1 || !event.clipboardData) return false
   if (cut && view.state.readOnly) return false
   const text = view.state.doc.toString()

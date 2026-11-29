@@ -145,7 +145,7 @@ const choose = async (label, value) => {
   return true
 }
 // The Inspector's live preview: the active slide's statement paragraph and the slide round it.
-const preview = async () => page.frameLocator('.tw-inspector-stage iframe').locator('body').evaluate((body) => {
+const preview = async () => page.frameLocator('.tw-inspector-stage iframe[title="Inspector live preview"]').locator('body').evaluate((body) => {
   const slide = body.querySelector('.slide.active')
   const content = slide?.querySelector(':scope > .slide-content')
   const p = content?.querySelector(':scope > p:not(.kicker):not(.slide-source), .stmt > p')

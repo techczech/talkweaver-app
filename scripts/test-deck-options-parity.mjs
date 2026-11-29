@@ -91,7 +91,7 @@ assert.match(deckPanelSource, /type="search"/, 'Deck settings must remain search
 assert.match(deckPanelSource, /import \{[^}]*type FrontmatterEdit[^}]*\} from '[^']*shared\/frontmatter-editor'/, 'Deck settings must use the shared byte-preserving frontmatter editor (builds FrontmatterEdit edits)')
 assert.match(deckPanelSource, /metadata\.choose\(field, value\)/, 'Deck settings hand each choice to the live metadata writer')
 const workspaceLayoutSource = readFileSync(join(root, 'src/renderer/src/components/WorkspaceLayout.tsx'), 'utf8')
-assert.match(workspaceLayoutSource, /function applyTalkMetadata[\s\S]*?const next = editFrontmatterText\(doc.text, edits\)[\s\S]*?editorReplaceRef.current\?\.\(next, \{ ownUndoStep: true \}\)/, 'Deck settings use the shared frontmatter writer in one undo step')
+assert.match(workspaceLayoutSource, /function applyTalkMetadata[\s\S]*?const next = editFrontmatterText\(editHeading\?\.\(doc.text\) \?\? doc.text, edits\)[\s\S]*?editorReplaceRef.current\?\.\(next, \{ ownUndoStep: true \}\)/, 'Deck settings use the shared frontmatter writer in one undo step')
 assert.match(deckPanelSource, /unknown\.map/, 'Deck settings must show unknown frontmatter keys read-only in Other')
 
 console.log(`deck options parity: ${options.length} declared options cover ${compilerMetaReads().size} compiler metadata reads`)

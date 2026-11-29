@@ -55,7 +55,7 @@ const result = await startImport({
   vaultRoot,
   request: {
     sourcePath,
-    options: { title: 'Research Talk', slug: 'research-talk', topicFolder: 'York', slideRange: '', includeHidden: true, preserveNotes: true, extractMedia: true, fallbackPolicy: 'uncertain', renderer: 'automatic' }
+    options: { title: 'Research Talk', subtitle: 'Selected results', slug: 'research-talk', topicFolder: 'York', slideRange: '', includeHidden: true, preserveNotes: true, extractMedia: true, fallbackPolicy: 'uncertain', renderer: 'automatic' }
   },
   onProgress: (event) => progress.push(event),
   dependencies: {
@@ -70,6 +70,7 @@ assert.equal(result.manifest.id, 'run-fixture')
 assert.equal(result.manifest.status, 'review')
 assert.equal(result.slides.length, 2)
 assert.ok(existsSync(result.manifest.talk.outlinePath))
+assert.match(result.outlineContent, /^subtitle: "Selected results"$/m)
 assert.match(result.outlineContent, /Opening note/)
 assert.match(result.outlineContent, /assets\/img-/)
 const videoReference = result.outlineContent.match(/assets\/(vid-[a-f0-9]{16})\.mp4/)

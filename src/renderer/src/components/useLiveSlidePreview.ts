@@ -2,29 +2,31 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { SlidePreviewSurface } from '../../../shared/slide-preview'
 
 const PREVIEW_DEBOUNCE_MS = 300
+const FOCUSED_EDIT_PAUSE_MS = 110
 
 type PreviewResult = { path: string; text: string; url: string | null }
 
 /** Keep a full navigation document and use a selected picture while its revision is compiling. */
-export function useLiveSlidePreview(outlinePath: string, outlineContent: string, slideId: string, surface: SlidePreviewSurface = 'detail', authoring?: { headingLine: number | null }) {
+export function useLiveSlidePreview(outlinePath: string, outlineContent: string, slideId: string, surface: SlidePreviewSurface = 'detail', authoring?: { headingLine: number | null; immediate?: boolean }) {
   const [deck, setDeck] = useState<PreviewResult | null>(null)
   const [focused, setFocused] = useState<(PreviewResult & { slideId: string }) | null>(null)
   const lastPicture = useRef<{ path: string; slideId: string; url: string } | null>(null)
   const deckForPath = deck?.path === outlinePath ? deck : null
   const currentDeck = deckForPath?.text === outlineContent ? deckForPath : null
   const deckUrl = currentDeck?.url
-  const targetId = authoring && deckForPath && !deckUrl ? slideId : ''
+  const immediate = !!(authoring?.immediate && slideId)
+  const targetId = authoring && (deckForPath || immediate) && !deckUrl ? slideId : ''
   const headingLine = targetId ? authoring?.headingLine ?? undefined : undefined
   const currentFocus = focused?.path === outlinePath && focused.text === outlineContent && focused.slideId === slideId ? focused : null
   // An id derived from a heading can change before the workspace's projection rows arrive.
-  const fragment = currentFocus?.url?.split('#')[1] ?? encodeURIComponent(slideId)
-  const readyUrl = deckUrl
-    ? `${deckUrl.split('#')[0]}${fragment ? `#${fragment}` : ''}`
-    : currentFocus?.url
-  const previewErr = !outlineContent || (currentDeck?.url === null && (!targetId || currentFocus?.url === null))
+  const fragment = !deckUrl ? currentFocus?.url?.split('#')[1] ?? encodeURIComponent(slideId) : encodeURIComponent(slideId)
+  const source = deckUrl ?? currentFocus?.url
+  const readyUrl = source ? `${source.split('#')[0]}${fragment ? `#${fragment}` : ''}` : null
+  const previewErr = !outlineContent || (immediate && currentFocus?.url === null) ||
+    (currentDeck?.url === null && (!targetId || currentFocus?.url === null))
   const previous = lastPicture.current
   const retainedUrl = previous?.path === outlinePath && previous.slideId === slideId ? previous.url : null
-  const previewUrl = previewErr ? null : readyUrl ?? retainedUrl
+  const previewUrl = outlineContent ? readyUrl ?? retainedUrl : null
   const compiling = !previewErr && !readyUrl
 
   useLayoutEffect(() => {
@@ -33,7 +35,7 @@ export function useLiveSlidePreview(outlinePath: string, outlineContent: string,
   }, [outlinePath, slideId, readyUrl, previewUrl])
 
   useEffect(() => {
-    if (!outlineContent) return
+    if (!outlineContent || immediate || currentDeck) return
     let cancelled = false
     const timer = setTimeout(async () => {
       let url: string | null = null
@@ -41,20 +43,29 @@ export function useLiveSlidePreview(outlinePath: string, outlineContent: string,
       if (!cancelled) setDeck({ path: outlinePath, text: outlineContent, url })
     }, deckForPath ? PREVIEW_DEBOUNCE_MS : 0)
     return () => { cancelled = true; clearTimeout(timer) }
-  }, [outlinePath, outlineContent, surface])
+  }, [outlinePath, outlineContent, surface, immediate, currentDeck])
 
   useEffect(() => {
-    if (!outlineContent || !targetId) return
+    if (!outlineContent || !targetId || currentFocus) return
     let cancelled = false
+    let pending = false
     const timer = setTimeout(async () => {
       let url: string | null = null
       try {
-        url = await window.tw.slide.renderPreview(outlinePath, outlineContent, surface, { slideId: targetId, headingLine })
-      } catch { /* the full deck can still render this slide */ }
+        pending = true
+        url = await window.tw.slide.renderPreview(outlinePath, outlineContent, surface, {
+          slideId: targetId, headingLine, fallbackToDeck: immediate
+        })
+      } catch { /* keep the last drawn frame */ }
+      pending = false
       if (!cancelled) setFocused({ path: outlinePath, text: outlineContent, slideId: targetId, url })
-    }, 0)
-    return () => { cancelled = true; clearTimeout(timer) }
-  }, [outlinePath, outlineContent, surface, targetId, headingLine])
+    }, immediate ? 0 : FOCUSED_EDIT_PAUSE_MS)
+    return () => {
+      cancelled = true
+      clearTimeout(timer)
+      if (pending) window.tw.slide.cancelFocusedPreview?.(surface)
+    }
+  }, [outlinePath, outlineContent, surface, targetId, headingLine, immediate, currentFocus])
 
   return { previewUrl, compiling, previewErr }
 }

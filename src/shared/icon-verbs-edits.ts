@@ -72,9 +72,10 @@ export function headingLineWith(body: string, key: string | null): string {
 }
 
 /** A paragraph's last line or a list row with its located token set or removed. null: the token is not where the facts say. */
-export function tokenLineWith(body: string, tokenFrom: number, key: string | null): string | null {
-  const tokenTo = body.lastIndexOf('}') + 1
-  if (tokenFrom < 0 || tokenTo <= tokenFrom || !/^\{[^}]*\}$/.test(body.slice(tokenFrom, tokenTo)) || body.slice(tokenTo).trim()) return null
+export function tokenLineWith(body: string, tokenFrom: number, key: string | null, shorthandEnd?: number): string | null {
+  const tokenTo = shorthandEnd ?? body.lastIndexOf('}') + 1
+  if (tokenFrom < 0 || tokenTo <= tokenFrom || body.slice(tokenTo).trim()) return null
+  if (shorthandEnd === undefined && !/^\{[^}]*\}$/.test(body.slice(tokenFrom, tokenTo))) return null
   if (key) return `${body.slice(0, tokenFrom)}{icon=${key}}${body.slice(tokenTo)}`
   return body.slice(0, body[tokenFrom - 1] === ' ' ? tokenFrom - 1 : tokenFrom) + body.slice(tokenTo)
 }

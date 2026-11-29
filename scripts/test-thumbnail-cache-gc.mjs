@@ -2,7 +2,7 @@ import { strict as assert } from 'node:assert'
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, utimesSync, writeFileSync, symlinkSync, lstatSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { pruneThumbnailArtwork, thumbnailArtworkNamespace } from '../src/main/thumbnail-artwork-prune.ts'
+import { pruneThumbnailArtwork, pruneThumbnailRevisions, thumbnailArtworkNamespace } from '../src/main/thumbnail-artwork-prune.ts'
 import { sweepOrphanedThumbCaches } from '../src/main/thumbnail-cache-gc.ts'
 
 // The sweep removes superseded thumb-cache namespaces and nothing else: never the live one,
@@ -40,6 +40,9 @@ mkdirSync(join(ud, 'recordings'), { recursive: true }); writeFileSync(join(ud, '
 writeFileSync(join(ud, 'search-index.json'), '{}')
 
 const logs = []
+const unknownTag = await sweepOrphanedThumbCaches(ud, 'thumb-cache-v11-base', { now, graceMs: 0 })
+assert.deepEqual(unknownTag.removed, [], 'a fallback cache name must never retire a known cache')
+assert.ok(existsSync(live) && existsSync(oldOrphan))
 const report = await sweepOrphanedThumbCaches(ud, 'thumb-cache-v8-live0000', { now, log: (m) => logs.push(m) })
 
 assert.ok(existsSync(live) && readdirSync(join(live, 'talk-a')).length === 3, 'live namespace untouched even though it is old')
@@ -67,6 +70,11 @@ assert.deepEqual(empty, { removed: [], kept: [] })
 // A second sweep finds nothing further to remove.
 const again = await sweepOrphanedThumbCaches(ud, 'thumb-cache-v8-live0000', { now })
 assert.equal(again.removed.length, 0, 'sweep is idempotent')
+
+const bare = namespace('thumb-cache-v8', ['talk-b'], 0)
+const startup = await sweepOrphanedThumbCaches(ud, 'thumb-cache-v8-live0000', { graceMs: 0 })
+assert.deepEqual(startup.removed.map(entry => entry.name).sort(), ['thumb-cache-v8', 'thumb-cache-v8-mixed000', 'thumb-cache-v8-recent00'])
+assert.ok(!existsSync(bare) && existsSync(live), 'startup removes retired caches including a legacy bare version')
 
 console.log('PASS thumbnail cache gc: live + recent kept, old orphans removed with sizes, nothing else touched')
 
@@ -111,6 +119,20 @@ try {
   await pruneThumbnailArtwork(safeTalk,root,'1111111111111111-',new Set(['model']))
   assert.equal(existsSync(obsolete),false,'regular generated obsolete pictures are still pruned')
   assert.equal(readFileSync(current,'utf8'),'verified current picture')
+  const picture = (revision, suffix = '') =>
+    join(safeTalk, '1234567890abcdef-sha256-' + revision.toString(16).padStart(64, '0') + suffix + '.png')
+  for (let revision = 0; revision < 40; revision++) {
+    const path = picture(revision)
+    writeFileSync(path, png)
+    const date = new Date(now - 100_000 + revision * 1000)
+    utimesSync(path, date, date)
+  }
+  writeFileSync(picture(1, '__0'), png)
+  utimesSync(picture(1, '__0'), new Date(now - 100_000), new Date(now - 100_000))
+  await pruneThumbnailRevisions(safeTalk, root, [picture(0)], 'deck', () => false)
+  assert.ok(existsSync(picture(0)) && existsSync(picture(39)), 'current and recent PNGs survive')
+  assert.ok(!existsSync(picture(1)) && !existsSync(picture(1, '__0')), 'old PNGs and their parts go together')
+  assert.equal(readdirSync(safeTalk).filter(name => name.includes('-sha256-')).length, 25)
   console.log('PASS cache hardening: nested links never traversed; regular current/obsolete artwork preserved/pruned correctly')
 
 } finally {rmSync(canaries,{recursive:true,force:true})}

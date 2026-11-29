@@ -14,6 +14,7 @@ import * as path from 'node:path'
 import vm from 'node:vm'
 import { transformSync } from 'esbuild'
 import * as vaultPaths from '../src/main/vault-paths.ts'
+import { editFrontmatterText } from '../src/shared/frontmatter-editor.ts'
 import { pathStaysInside } from '../src/main/path-containment.ts'
 import { newTalkSource } from '../src/shared/redesign-window-source.ts'
 import { canonicalOutlinePath } from '../src/main/outline-identity.ts'
@@ -112,8 +113,9 @@ function loadHandlers(fixture, hooks = {}) {
     invalidateTalkCache: (root) => invalidated.push(root), invalidateVaultCaches: (root) => invalidated.push(root),
     otherEditorHolding: () => null, editorWindows: new Map(), galleryEpoch: 0, establishedGalleryClaims: new Map(), galleryClaimEpochs: new Map(), galleryReservations: new Map(),
     vaultOfRoot: () => null, resolveNewTalkDefaults: () => ({ defaults: {} }), metadataDefaults: () => ({}), talkFolderRelOf: () => '', applyMetadataDefaults: () => ({ edits: [] }),
-    parseFrontmatterPairs: () => [], normaliseMetadataDefaults: () => ({}), METADATA_REGISTRY: {}, editFrontmatterText: (text) => text,
+    parseFrontmatterPairs: () => [], normaliseMetadataDefaults: () => ({}), METADATA_REGISTRY: {}, editFrontmatterText,
   }
+  context.editorJournalSources = new Map()
   vm.createContext(context)
   const start = source.indexOf('const movedEditorReceipts =')
   vm.runInContext(code(source.slice(start, source.indexOf('const galleryReservations =', start))).replace(/\b(const|let) (managementMutations|movedEditorReceipts) =/g, 'var $2 ='), context)

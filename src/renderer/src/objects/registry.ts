@@ -1,3 +1,4 @@
+import type { SlideObjectPaint } from '../../../../compiler/scripts/lib/slide-paint.mjs'
 import {
   parseTable,
   serialiseTable,
@@ -294,7 +295,8 @@ type ObjectEditorMount = (
   inner: string,
   markup: MountSourceEditor,
   api: ObjectEditorApi,
-  cheatSheet?: ShellCheatSheet
+  cheatSheet?: ShellCheatSheet,
+  paint?: SlideObjectPaint
 ) => HTMLElement | null
 
 const SOURCE_EDITORS: Record<string, {
@@ -342,7 +344,7 @@ const OBJECT_EDITORS: Record<ObjectDeclaration['editor'], ObjectEditorMount> = {
       cheatSheet,
     })
   },
-  outline: (block, declaration, inner, markup, api, cheatSheet) => {
+  outline: (block, declaration, inner, markup, api, cheatSheet, paint) => {
     if (declaration.widget === 'chart') {
       const shape = chartShapeForBlock(block)
       if (!shape) {
@@ -355,7 +357,7 @@ const OBJECT_EDITORS: Record<ObjectDeclaration['editor'], ObjectEditorMount> = {
         })
       }
       const parseEditor = (source: string): MountedEditor | null =>
-        mountChartEditor(source, shape)
+        mountChartEditor(source, shape, paint, block.bodyFrom != null)
       const editor = parseEditor(inner)
       if (!editor) {
         return mountShell({
@@ -376,11 +378,12 @@ const OBJECT_EDITORS: Record<ObjectDeclaration['editor'], ObjectEditorMount> = {
         cheatSheet,
       })
     }
+    const parseEditor = (source: string) => mountMarkmapEditor(source, block.mindmapSourceTitle ?? block.mindmapTitle, paint)
     return mountShell({
       kind: 'Mind map',
-      editor: mountMarkmapEditor(inner),
+      editor: parseEditor(inner),
       markup,
-      parseEditor: mountMarkmapEditor,
+      parseEditor,
       foot: '↵ sibling · ⇥ indent · ⇧⇥ outdent · ⌥↑↓ move subtree · ⌘↵ done',
       api,
       cheatSheet,
@@ -422,7 +425,8 @@ export function mountObjectEditor(
   block: ObjectBlock,
   api: ObjectEditorApi,
   cheatSheet?: ShellCheatSheet,
-  markup: MountSourceEditor = textareaEditor
+  markup: MountSourceEditor = textareaEditor,
+  paint?: SlideObjectPaint
 ): HTMLElement {
   const inner = innerSource(block)
   const card = cardKind(block.kind)
@@ -447,7 +451,7 @@ export function mountObjectEditor(
       `No object editor implementation for registry editor ${declaration.editor} on ${block.kind}.`
     )
   }
-  return mount(block, declaration, inner, markup, api, cheatSheet)
+  return mount(block, declaration, inner, markup, api, cheatSheet, paint)
     ?? mountMarkupFallback(
       block,
       markup(inner),

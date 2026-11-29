@@ -20,6 +20,7 @@
 // imports beyond the tokenizer: the renderer imports it too (board-slide.d.mts).
 // =============================================================================
 import { TRIGGER_LINE_RE } from "./trigger-tokenizer.mjs";
+import { readNodeHeading } from "./outline-regions.mjs";
 
 export const BOARD_TEXT_LIMITS = Object.freeze({ name: 16, hint: 60, instructions: 160, example: 140 });
 export const BOARD_COLUMN_RANGE = Object.freeze({ min: 2, max: 4 });
@@ -103,8 +104,8 @@ function stripEol(line) {
   return String(line ?? "").replace(/\r$/, "");
 }
 
-function isHeading(line) {
-  return /^#{1,6}\s/.test(line);
+function isHeading(line, lines, index, inNotes = false) {
+  return /^#\s+\S/.test(line) || !!readNodeHeading(line, lines, index, inNotes);
 }
 
 function fenceOpening(line) {
@@ -126,7 +127,7 @@ function classifyBody(body) {
   const kinds = [];
   let fence = null;
   let notes = false;
-  for (const line of body) {
+  for (const [index, line] of body.entries()) {
     if (fence) {
       kinds.push(notes ? "notes" : "fence");
       if (closesFence(line, fence)) fence = null;
@@ -134,7 +135,7 @@ function classifyBody(body) {
     }
     const open = fenceOpening(line);
     if (open) { fence = open; kinds.push(notes ? "notes" : "fence"); continue; }
-    if (isHeading(line)) { kinds.push("heading"); notes = false; continue; }
+    if (isHeading(line, body, index, notes)) { kinds.push("heading"); notes = false; continue; }
     const text = line.trim();
     if (text.toLowerCase() === ":::notes") { notes = true; kinds.push("notes"); continue; }
     if (text === ":::" && notes) { notes = false; kinds.push("notes"); continue; }
@@ -149,12 +150,15 @@ function classifyBody(body) {
  */
 export function slideBlockEnd(lines, headingIndex) {
   let fence = null;
+  let notes = false;
   for (let index = headingIndex + 1; index < lines.length; index += 1) {
     const line = stripEol(lines[index]);
     if (fence) { if (closesFence(line, fence)) fence = null; continue; }
     const open = fenceOpening(line);
     if (open) { fence = open; continue; }
-    if (isHeading(line)) return index;
+    if (isHeading(line, lines, index, notes)) return index;
+    if (line.trim().toLowerCase() === ":::notes") notes = true;
+    else if (line.trim() === ":::") notes = false;
   }
   return lines.length;
 }
@@ -450,7 +454,7 @@ export function applyBoardEdit(slideLines, edit) {
 export function applyBoardEditToOutline(content, headingLine, edit) {
   const lines = String(content).split("\n");
   const start = headingLine - 1;
-  if (!isHeading(stripEol(lines[start] ?? ""))) return content;
+  if (!isHeading(stripEol(lines[start] ?? ""), lines, start)) return content;
   const end = slideBlockEnd(lines, start);
   const crlf = lines[start].endsWith("\r") ? "\r" : "";
   const slide = lines.slice(start, end).map(stripEol);

@@ -10,18 +10,19 @@ const claims=src.slice(src.indexOf('function claimTalkForWindow('),src.indexOf('
 const gallery=src.slice(src.indexOf('const claimGalleryTalk ='),src.indexOf('// Search rows certify'));
 const holding=(path,except)=>{for(const [id,p] of reservations)if(p===path&&windows.get(id)?.win!==except)return windows.get(id).win;for(const e of windows.values())if(e.outlinePath===path&&e.win!==except)return e.win;return null};
 const established=new Map();
+const openTalks = new Map([[1, 'A']]);
 const receipts=new Map();
 let commitFault=null;
-const env={slidePreviewRequests:new Map(),cancelThumbnailRender(){},cancelEditorThumbnails(){},latestThumbnailRequest:{cancel(){}},movedEditorReceipts:receipts,managementMutations:new Map(),mutationBlocks:()=>false,validMoveReceipt:()=>null,retiredMovePaths:new Map(),outlineRecovery:{save:async()=>{}},talkInfoFor:()=>null,dirname:p=>p,establishedGalleryClaims:established,vaultRegistry:{resolve:()=>commitFault==='unregistered'?null:({vault:{id:'fixture',root:'fixture',open:commitFault!=='closed'}})},vaultAvailability:{isUnavailable:()=>commitFault==='unavailable'},statSync:()=>{if(commitFault==='stat')throw Object.assign(new Error('Root disappeared'),{code:'ENOENT'});return {dev:1,ino:2}},editorWindows:windows,galleryReservations:reservations,galleryClaimEpochs:epochs,openRequests:{claimed(){}},noteAppOpen(){},otherEditorHolding:holding,bringToFront(){},outlineDiskGuard:{release(){}},ipcMain:{handle:(k,v)=>handlers.set(k,v)},createGalleryClaim,resolveGalleryTalk:async(_id,p)=>({outlinePath:p}),watchGallerySender(){}};
+const env={openTalks,slidePreviewRequests:new Map(),cancelThumbnailRender(){},cancelEditorThumbnails(){},latestThumbnailRequest:{cancel(){}},movedEditorReceipts:receipts,managementMutations:new Map(),mutationBlocks:()=>false,validMoveReceipt:()=>null,retiredMovePaths:new Map(),outlineRecovery:{save:async()=>{}},talkInfoFor:()=>null,dirname:p=>p,establishedGalleryClaims:established,vaultRegistry:{resolve:()=>commitFault==='unregistered'?null:({vault:{id:'fixture',root:'fixture',open:commitFault!=='closed'}})},vaultAvailability:{isUnavailable:()=>commitFault==='unavailable'},statSync:()=>{if(commitFault==='stat')throw Object.assign(new Error('Root disappeared'),{code:'ENOENT'});return {dev:1,ino:2}},editorWindows:windows,galleryReservations:reservations,galleryClaimEpochs:epochs,openRequests:{claimed(){}},noteAppOpen(){},otherEditorHolding:holding,bringToFront(){},outlineDiskGuard:{release(){}},ipcMain:{handle:(k,v)=>handlers.set(k,v)},createGalleryClaim,resolveGalleryTalk:async(_id,p)=>({outlinePath:p}),watchGallerySender(){}};
 env.abortSlidePreviews = () => {}
 const js=ts.transpileModule([claims, gallery, readIpcRegistration('vault:gallery-claim'), readIpcRegistration('vault:gallery-settle')].join('\n'),{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS}}).outputText;
 const run=Function(...Object.keys(env),'getEpoch', 'let galleryEpoch=getEpoch();const host={get galleryEpoch(){return galleryEpoch}};'+js+'; return {setEpoch:e=>galleryEpoch=e}')(...Object.values(env),()=>epoch);
 const event=id=>{const mainFrame={};return {sender:{id,mainFrame},senderFrame:mainFrame}};
 const claim=(id,p)=>handlers.get('vault:gallery-claim')(event(id),'v',p,epoch);const settle=(id,c)=>handlers.get('vault:gallery-settle')(event(id),c);const ordinary=(id,p)=>handlers.get('window:claim-talk')(event(id),p);
-assert.equal((await claim(1,'B')).ok,true);assert.equal(reservations.get(1),'A');assert.equal(ordinary(2,'A').ok,false);assert.equal(ordinary(1,'C').ok,false,'generic claim must not discard pending reservation');
-assert.equal(settle(1,false).ok,true);assert.equal(windows.get(1).outlinePath,'A');assert.equal(reservations.size,0);
+assert.equal((await claim(1,'B')).ok,true);assert.equal(reservations.get(1),'A');assert.equal(openTalks.get(1),'A','the outgoing talk stays registered until settlement');assert.equal(ordinary(2,'A').ok,false);assert.equal(ordinary(1,'C').ok,false,'generic claim must not discard pending reservation');
+assert.equal(settle(1,false).ok,true);assert.equal(windows.get(1).outlinePath,'A');assert.equal(reservations.size,0);assert.equal(openTalks.get(1),'A','cancel restores the actual open-talk status');
 await claim(1,'B');epoch++;run.setEpoch(epoch);assert.equal(settle(1,true).ok,false);assert.equal(windows.get(1).outlinePath,'A');
-await claim(1,'B');assert.equal(settle(1,true).ok,true);assert.equal(ordinary(2,'A').ok,true);assert.equal(epochs.get(1),epoch,'committed authority remains epoch bound');
+await claim(1,'B');assert.equal(settle(1,true).ok,true);assert.equal(openTalks.get(1),'B');assert.equal(ordinary(2,'A').ok,true);assert.equal(epochs.get(1),epoch,'committed authority remains epoch bound');
 ordinary(2,null);ordinary(1,'A');await claim(1,'B');
 windows.get(2).outlinePath='A';assert.throws(()=>settle(1,false),/could not be restored/);assert.equal(reservations.get(1),'A','refused recovery retains reservation and blocks saves');windows.get(2).outlinePath=null;assert.equal(settle(1,false).ok,true);
 receipts.set(1,{settled:false});assert.equal(ordinary(1,null).ok,false,'pending exact move receipt holds outgoing editor');assert.equal(ordinary(1,'C').ok,false,'pending receipt refuses another selection');receipts.get(1).settled=true;assert.equal(ordinary(1,'C').ok,true,'settled receipt permits normal ownership');receipts.delete(1);
@@ -29,6 +30,7 @@ for (const fault of ['unavailable','closed','unregistered','stat']) {
   ordinary(1,'A'); await claim(1,'B'); commitFault=fault;
   assert.equal(settle(1,true).ok,false,`${fault}: final commit refuses`);
   assert.equal(windows.get(1).outlinePath,'A',`${fault}: outgoing talk restored`);
+  assert.equal(openTalks.get(1),'A',`${fault}: registry still reports the outgoing talk`);
   assert.equal(reservations.has(1),false,`${fault}: no pending reservation blocks saving`);
   assert.equal(epochs.has(1),false,`${fault}: no stale claim epoch`);
   commitFault=null;
@@ -73,7 +75,7 @@ const {configureTalkWriter,writeTalkOutline,withTalkFileLock}=await import('../.
 const root=resolve('scripts/vault-gallery/ownership-repairs/main-write-fixture');mkdirSync(root,{recursive:true});const path=resolve(root,'outline.md');
 try {
 writeFileSync(path,'# Original');windows.set(1,{win:{id:1,isDestroyed:()=>false},outlinePath:path});epochs.set(1,epoch);
-const save=src.split(/^async function writeOutlineFromEditor\([^\n]*\) \{\n/m)[1].split('  const claimEpoch =')[0];
+const save=src.split(/^async function attemptEditorOutlineSave\([^\n]*\) \{\n/m)[1].split('  const claimEpoch =')[0];
 const saveJS=ts.transpileModule(save,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS}}).outputText;
 const authority=Function('movedEditorReceipts','retiredMovePaths','renewEstablishedGalleryClaims','establishedGalleryClaims','_event','outlinePath','galleryEpoch','editorWindows','galleryReservations','galleryClaimEpochs','outlineIdentity','otherEditorHolding',saveJS+';return authorize')(receipts,new Map(),()=>{},new Map(),{sender:{id:1,isDestroyed:()=>false}},path,epoch,windows,reservations,epochs,p=>({key:p}),holding);
 configureTalkWriter({editorBufferFor:()=>null});let release,entered;const ready=new Promise(r=>entered=r);const lock=withTalkFileLock(path,async()=>{entered();await new Promise(r=>release=r)});await ready;

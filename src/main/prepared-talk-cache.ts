@@ -13,6 +13,7 @@ export function preparedTalkGroup(outlinePath: string, defaults?: unknown, optio
 export function createPreparedTalkCache<T>(options: {
   maxEntries: number
   maxBytes: number
+  retainOversized?: boolean
   sizeOf: (value: T) => number
 }) {
   const retained = new Map<string, { group: string; value: T; bytes: number }>()
@@ -63,6 +64,7 @@ export function createPreparedTalkCache<T>(options: {
         if (latest.get(group) === key && pending.get(key)?.promise === promise) {
           for (const [oldKey, entry] of retained) if (entry.group === group) remove(oldKey)
           const weight = Math.max(0, options.sizeOf(value))
+          if (options.retainOversized === false && weight > options.maxBytes) return value
           retained.set(key, { group, value, bytes: weight })
           bytes += weight
           // Retain one oversized current document so compile -> thumbnails does not prepare it

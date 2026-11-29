@@ -36,18 +36,25 @@ export async function ensureTalksMode(page, { timeout = DEFAULT_TIMEOUT } = {}) 
     await expandSidebar.click()
   }
 
-  const talksTab = page.locator('.sidebar-mode-btn').filter({ hasText: /^Talks$/ }).first()
+  const vault = page.getByRole('navigation', { name: 'Talk location' }).getByRole('button', { name: 'Vault', exact: true })
   try {
-    await talksTab.waitFor({ state: 'visible', timeout })
-    await talksTab.click()
+    if (!await panel.isVisible()) await vault.click({ timeout })
     await panel.waitFor({ state: 'visible', timeout })
   } catch (error) {
     throw new Error(
-      `Talks mode did not become available within ${timeout}ms: ${errorDetail(error)}`,
+      `The Vault sidebar did not become available within ${timeout}ms: ${errorDetail(error)}`,
       { cause: error }
     )
   }
   return panel
+}
+
+export async function showSlidesSidebar(page) {
+  const expand = page.getByRole('button', { name: 'Show sidebar', exact: true })
+  if (await expand.isVisible()) await expand.click()
+  const back = page.locator('[data-sidebar]').getByRole('button', { name: 'Slides', exact: true })
+  if (await back.isVisible()) await back.click()
+  await page.locator('[data-sidebar][data-slides-mode]').waitFor()
 }
 
 export async function waitForTalkList(page, { timeout = DEFAULT_TIMEOUT } = {}) {
@@ -126,6 +133,9 @@ function normaliseTalkTitle(title) {
 }
 
 export async function talkRowByTitle(page, title, { timeout = DEFAULT_TIMEOUT } = {}) {
+  const panel = await ensureTalksMode(page, { timeout })
+  const folders = panel.getByRole('button', { name: 'Folders', exact: true })
+  if (await folders.getAttribute('aria-pressed') !== 'true') await folders.click()
   await waitForTalkList(page, { timeout })
   await returnToVaultRoot(page)
 
@@ -176,10 +186,10 @@ async function otherTalkRow(page, title, timeout) {
 // Editor journeys pick the view they exercise. Slide editing usually needs a source-backed
 // card because the generated title has its own editor in the Talk details panel.
 export async function showTalkView(page, view, { timeout = TALK_OPEN_TIMEOUT, editable = view === 'slide' } = {}) {
-  const titleBar = page.locator('.workspace-view-titlebar')
+  const views = page.getByRole('group', { name: 'View', exact: true })
   const pane = page.locator(`[data-view="${view}"]`)
   const select = async name => {
-    const button = titleBar.getByRole('button', { name, exact: true })
+    const button = views.getByRole('button', { name, exact: true })
     if (await button.getAttribute('aria-pressed', { timeout }) !== 'true') await button.click({ timeout })
   }
   await select(view[0].toUpperCase() + view.slice(1))
@@ -227,16 +237,9 @@ export async function openTalkByTitle(
   }
 
   const row = await talkRowByTitle(page, title, { timeout })
-  const rowKey = await row.getAttribute('data-row-key')
-  // Opening a talk changes SPA state; preview child frames can keep navigating after
-  // the click. Wait for the app's active talk, not Playwright's unrelated frame wait.
   await row.click({ noWaitAfter: true })
-  await page.waitForFunction((key) => [...document.querySelectorAll('[data-row-key]')]
-    .some((el) => el.getAttribute('data-row-key') === key && el.getAttribute('aria-selected') === 'true'), rowKey, { polling: 50, timeout: TALK_OPEN_TIMEOUT })
-  // Playwright clears text inputs by sending Delete. The opening talk can move
-  // focus into CodeMirror before that key arrives, so use the filter's button.
-  const clearFilter = page.locator(TALKS_PANEL).first().getByRole('button', { name: 'Clear filter', exact: true })
-  if (await clearFilter.isVisible()) await clearFilter.click({ noWaitAfter: true })
+  await page.locator(TALKS_PANEL).waitFor({ state: 'hidden', timeout: TALK_OPEN_TIMEOUT })
+  await menu.getByText(plainTalkTitle(String(title ?? '').trim()), { exact: true }).waitFor({ timeout: TALK_OPEN_TIMEOUT })
   if (view) await showTalkView(page, view, { editable })
   return true
 }
@@ -263,8 +266,10 @@ export async function openFirstTalk(page, { timeout = DEFAULT_TIMEOUT, view = 's
     throw new Error(`No talk row appeared in the Talks list within ${timeout}ms`)
   }
 
+  const title = await row.getAttribute('data-talk-title')
   await row.click()
-  await row.and(page.locator('[aria-selected="true"]')).waitFor({ timeout: TALK_OPEN_TIMEOUT })
+  await page.locator(TALKS_PANEL).waitFor({ state: 'hidden', timeout: TALK_OPEN_TIMEOUT })
+  await talkMenu(page).getByText(plainTalkTitle(title ?? ''), { exact: true }).waitFor({ timeout: TALK_OPEN_TIMEOUT })
   if (view) await showTalkView(page, view, { editable })
   return true
 }

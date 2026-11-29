@@ -48,8 +48,8 @@ configureTalkWriter({ editorBufferFor: () => null, diskGuard: guard, afterTrunca
 // talk:write-outline as index.ts answers the editor's save: a refusal, or any failure of a guarded talk,
 // keeps the text in the recovery copy; a failure while a choice is pending comes back as that pending
 // difference with the failure (the bar says why); success drops the copy.
-async function ipcWrite(outlinePath, text) {
-  const written = await writeTalkOutline(outlinePath, text, 'editor')
+async function ipcWrite(outlinePath, text, expectedDiskHash) {
+  const written = await writeTalkOutline(outlinePath, text, 'editor', { expectedDiskHash })
   if (!written.ok && written.changedOnDisk) {
     await recovery.save(canonicalOutlinePath(outlinePath), text)
     return { ok: false, refused: 'changed-on-disk', change: { ...written.changedOnDisk, outlinePath } }
@@ -72,9 +72,9 @@ function editorFor(outlinePath, text, owner = 'win') {
   guard.track(owner, outlinePath, text) // talk:read-outline with forEditor
   store.loaded(outlinePath)
   const ed = { text, undo: [], asked: [], answers: [] }
-  ed.save = async () => {
+  ed.save = async (expectedDiskHash) => {
     if (store.isDiscarded(outlinePath)) return false
-    const reply = await queueOutlineWrite(outlinePath, () => ipcWrite(outlinePath, ed.text))
+    const reply = await queueOutlineWrite(outlinePath, () => ipcWrite(outlinePath, ed.text, expectedDiskHash))
     noteOutlineSaveReply(reply, store)
     return !!reply && reply.ok === true
   }
@@ -87,7 +87,11 @@ function editorFor(outlinePath, text, owner = 'win') {
     readBuffer: (p) => p === outlinePath ? ed.text : null,
     replaceBuffer: (p, next) => { if (p !== outlinePath) return false; ed.undo.push(ed.text); ed.text = next; return true },
     saveBuffer: () => ed.save(),
-    recovery: (p) => recovery.read(canonicalOutlinePath(p)),
+    recovery: async (p) => {
+      const copy = await recovery.read(canonicalOutlinePath(p))
+      const disk = await guard.diskVersion(p)
+      return copy && copy.text !== disk?.text ? { ...copy, id: 'recovery', canRestore: true, baseDiskHash: disk?.hash } : null
+    },
     discardRecovery: async (p) => { await recovery.clear(canonicalOutlinePath(p)); return true },
     discardRemoved: async (p) => { await recovery.clear(canonicalOutlinePath(p)); return true },
     // The leave guard's extra deps: the flush saves pending typing; the sheet answers from a script.
@@ -128,7 +132,7 @@ try {
     const partial = words('partial', { tempPath: '/c/.t.tw-write' })
     assert.ok(partial.text.startsWith('A save failed halfway; the file on disk may be incomplete') && partial.text.includes('/c/.t.tw-write'), 'names the temp copy')
     assert.deepEqual(partial.actions.map((a) => a.label), ['Save again'], 'never Reload of the partial text')
-    assert.deepEqual(words('recovery').actions.map((a) => a.label), ['Restore my unsaved text', 'Discard'])
+    assert.deepEqual(words('recovery').actions.map((a) => a.label), ['Restore my unsaved text', 'Save my text as a copy', 'Discard'])
   }
 
   // 2. External change, then the editor saves: refused, the bar is set, the typing stays, a recovery copy
@@ -283,7 +287,7 @@ try {
     store.loaded(path)
 
     const reopened = editorFor(path, OUTLINE + '\n## Theirs\n')
-    await lookForRecovery(path, reopened.text, reopened.deps)
+    await lookForRecovery(path, reopened.deps)
     assert.equal(store.get(path)?.kind, 'recovery', 'the bar offers the kept text')
     assert.equal(await guardLeave(path, { ...reopened.deps, flush: async () => {} }), true, 'the offer never blocks a switch')
     assert.deepEqual(await resolveChoice(path, store.get(path), 'restore', reopened.deps), { ok: true, replacedEdits: true })
@@ -294,14 +298,79 @@ try {
     assert.equal(store.get(path), null)
 
     await recovery.save(canonicalOutlinePath(path), readFileSync(path, 'utf8'))
-    await lookForRecovery(path, readFileSync(path, 'utf8'), reopened.deps)
+    await lookForRecovery(path, reopened.deps)
     assert.equal(store.get(path), null, 'a copy equal to the file is not offered')
-    assert.equal(await recovery.read(canonicalOutlinePath(path)), null, 'and is dropped')
 
     await recovery.save(canonicalOutlinePath(path), 'other text')
-    await lookForRecovery(path, readFileSync(path, 'utf8'), reopened.deps)
+    await lookForRecovery(path, reopened.deps)
     assert.deepEqual(await resolveChoice(path, store.get(path), 'discard', reopened.deps), { ok: true })
     assert.deepEqual([store.get(path), await recovery.read(canonicalOutlinePath(path))], [null, null], 'Discard drops the offer and the copy')
+    guard.release('win')
+  }
+
+  {
+    const path = talk()
+    const ed = editorFor(path, OUTLINE)
+    const copy = { text: OUTLINE + '\n## Earlier draft\n', savedAt: Date.now(), id: 'draft-one', canRestore: false }
+    let savedCopy, discarded
+    const deps = {
+      ...ed.deps,
+      recovery: async () => copy,
+      saveRecoveryCopy: async (_path, text) => { savedCopy = text; return { ok: true } },
+      discardRecovery: async (_path, id) => { discarded = id; return true },
+    }
+    await lookForRecovery(path, deps)
+    const change = store.get(path)
+    assert.deepEqual(describeDiskChange(change).actions.map(action => action.label), ['Save my text as a copy', 'Discard'])
+    assert.equal((await resolveChoice(path, change, 'restore', deps)).ok, false)
+    assert.equal(ed.text, OUTLINE, 'an out-of-date Restore click cannot replace the buffer')
+    assert.equal((await resolveChoice(path, change, 'copy', { ...deps, saveRecoveryCopy: async () => null })).ok, true)
+    assert.equal(discarded, undefined, 'cancelling the dialog retains the offer')
+    assert.equal((await resolveChoice(path, change, 'copy', { ...deps, recovery: async (_path, id) => id ? copy : null })).ok, true)
+    assert.equal(savedCopy, copy.text)
+    assert.equal(discarded, copy.id)
+    assert.equal(readFileSync(path, 'utf8'), OUTLINE)
+    guard.release('win')
+  }
+
+  {
+    const path = talk()
+    const ed = editorFor(path, OUTLINE)
+    const offer = { outlinePath: path, kind: 'recovery', hash: 'waiting-offer', changedAt: Date.now() }
+    const change = { outlinePath: path, kind: 'partial', hash: 'partial:fixture', changedAt: Date.now() }
+    store.report(offer)
+    store.report(change)
+    const deps = { ...ed.deps, accept: async () => ({ ok: true }), saveBuffer: async () => {
+      store.clear(path, change.hash)
+      return true
+    } }
+    assert.equal((await keepMine(path, change, deps)).ok, true)
+    assert.deepEqual(store.get(path), offer, 'finishing a disk conflict cannot clear the earlier recovery offer')
+    guard.release('win')
+  }
+
+  {
+    const path = talk()
+    const ed = editorFor(path, OUTLINE)
+    const intervening = OUTLINE + '\n## Newly accepted disk contents\n'
+    const copy = { text: OUTLINE + '\n## Earlier draft\n', savedAt: Date.now(), id: 'racing-recovery',
+      canRestore: true, baseDiskHash: hashOutlineText(OUTLINE) }
+    let dismissed = false
+    const deps = {
+      ...ed.deps,
+      recovery: async () => copy,
+      discardRecovery: async () => { dismissed = true; return true },
+      saveBuffer: async (_path, expectedDiskHash) => {
+        writeFileSync(path, intervening)
+        guard.track('win', path, intervening)
+        return ed.save(expectedDiskHash)
+      },
+    }
+    await lookForRecovery(path, deps)
+    assert.equal((await resolveChoice(path, store.get(path), 'restore', deps)).ok, false,
+      'the restore must bind its write to the original disk hash even if the ordinary save baseline advances')
+    assert.equal(readFileSync(path, 'utf8'), intervening)
+    assert.equal(dismissed, false, 'a refused restoration retains the immutable offer')
     guard.release('win')
   }
 

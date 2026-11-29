@@ -1,6 +1,7 @@
 export function parseGridDims(value: unknown): { rows: number; cols: number } | null
 /** The layout a slide's attrs name and the attr key that decided (`statement-dimension` for a statement option on the slide's own lines); null when none. */
 export function authoredLayoutDecision(attrs: Record<string, unknown>, authoredAttrKeys?: readonly string[] | null): { layout: string | true; by: string } | null
+export function impliedListStyle(attrs: Record<string, unknown>): unknown
 /** The deck-wide `triggers:` defaults of the front matter, as the compiler applies them to every slide. */
 export function deckTriggerDefaultsFrom(triggers: unknown): { defaults: Record<string, unknown>; warnings: string[] }
 /** Every block of the slide is a chart object: the compiler draws it as a chart whatever its tokens name. */

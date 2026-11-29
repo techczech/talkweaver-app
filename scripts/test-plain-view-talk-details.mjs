@@ -31,6 +31,7 @@ import { frontmatterTableExtension } from './src/renderer/src/extensions/frontma
 
 const compartment = new Compartment()
 window.mount = (doc, mode) => {
+  window.__v?.destroy()
   document.getElementById('host').innerHTML = ''
   return window.__v = new EditorView({ parent: document.getElementById('host'), state: EditorState.create({
     doc, selection: EditorSelection.cursor(0),
@@ -143,6 +144,59 @@ try {
   await ev(() => window.setMode('markdown'))
   assert.equal(await q('.cm-frontmatter-table'), 1)
   assert.equal(await text(), FM)
+
+  // The title actions use the real editor transaction and keep all other source bytes.
+  const differing = ['--- ', 'title: "Frontier models: research teams"', '# keep this comment',
+    'defaults:', '  title: top', '--- ', '', '```sh', '# comment', '```', '',
+    '# Camera traps {icon=lucide:camera} {title-icon=above}  ', '', '## Slide', ''].join('\n')
+  for (const mode of ['plain', 'markdown']) {
+    await open(differing, mode)
+    const useSaved = page.getByRole('button', { name: 'Use "Frontier models: research teams" everywhere', exact: true })
+    const useHeading = page.getByRole('button', { name: 'Use "Camera traps" everywhere', exact: true })
+    assert.equal(await useSaved.count(), 1)
+    assert.equal(await useHeading.count(), 1)
+    await useSaved.click()
+    assert.equal(await text(), differing.replace('# Camera traps', '# Frontier models: research teams'))
+    assert.equal(await useSaved.count(), 0)
+    await page.keyboard.press('ControlOrMeta+z')
+    assert.equal(await text(), differing, 'one Undo restores the heading and brings back the notice')
+    await useHeading.click()
+    assert.equal(await text(), differing.replace('"Frontier models: research teams"', 'Camera traps'))
+    await page.keyboard.press('ControlOrMeta+z')
+    assert.equal(await text(), differing)
+    await page.getByRole('button', { name: 'Split into title and subtitle', exact: true }).click()
+    assert.equal(await text(), differing.replace('"Frontier models: research teams"', 'Frontier models')
+      .replace('\n--- \n', '\nsubtitle: research teams\n--- \n'))
+    await page.keyboard.press('ControlOrMeta+z')
+    assert.equal(await text(), differing, 'one Undo restores both metadata values')
+  }
+
+  const matching = differing.replace('# Camera traps', '# Frontier models: research teams')
+  for (const mode of ['plain', 'markdown']) {
+    await open(matching, mode)
+    await page.getByRole('button', { name: 'Split into title and subtitle', exact: true }).click()
+    assert.equal(await text(), matching.replace('"Frontier models: research teams"', 'Frontier models')
+      .replace('\n--- \n', '\nsubtitle: research teams\n--- \n')
+      .replace('# Frontier models: research teams', '# Frontier models'))
+    assert.equal(await q('.cm-talk-title-notice'), 0, 'the split leaves the saved title and heading in agreement')
+    await page.keyboard.press('ControlOrMeta+z')
+    assert.equal(await text(), matching, 'one Undo restores the title, subtitle and heading')
+  }
+
+  const quotedTitle = 'The "teachers\'" guide at 10:30 with `key:value`'
+  const quotedSubtitle = String.raw`"What’s next" in C:\slides: part two`
+  const combined = `${quotedTitle}: ${quotedSubtitle}`
+  const quoted = `---\ntitle: ${JSON.stringify(combined)}\n---\n# Other heading\n\n## Slide\n`
+  await open(quoted)
+  await page.getByRole('button', { name: `Use "${combined}" everywhere`, exact: true }).click()
+  assert.equal(await text(), quoted.replace('# Other heading', `# ${combined}`))
+  assert.equal(await q('.cm-talk-title-notice'), 0)
+  await page.keyboard.press('ControlOrMeta+z')
+  await page.getByRole('button', { name: 'Split into title and subtitle', exact: true }).click()
+  assert.equal(await text(), quoted.replace(`title: ${JSON.stringify(combined)}`,
+    `title: ${JSON.stringify(quotedTitle)}\nsubtitle: ${JSON.stringify(quotedSubtitle)}`))
+  await page.keyboard.press('ControlOrMeta+z')
+  assert.equal(await text(), quoted)
 
   // Placeholders.
   const slides = '# Talk\n\n## One\nbody\n\n## \n'

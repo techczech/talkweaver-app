@@ -679,6 +679,8 @@ await test('review #7: editor keys are whole CodeMirror keys on every route (sto
   assert.match(appKeysError(bogus), /not a key/)
   assert.equal(appKeysError(JSON.stringify({ bold: 'b', undo: '' })), null)
   assert.deepEqual(parseAppKeys(JSON.stringify({ bold: 'Bogus-b', italic: 'i' })), { italic: 'i' }, 'a stored bad key is never handed to the editor')
+  assert.deepEqual(parseAppKeys(JSON.stringify({ 'sidebar.talks': 'Mod-Alt-t' })), { 'sidebar.vault': 'Mod-Alt-t' })
+  assert.deepEqual(parseAppKeys(JSON.stringify({ 'sidebar.talks': 'Mod-Alt-t', 'sidebar.vault': '' })), { 'sidebar.vault': '' })
   assert.equal(overridesArg({ bold: 'Bogus-b' }), null, 'keymap:set refuses it')
   assert.deepEqual(legacyOverridesArg({ bold: 'Bogus-b', italic: 'Mod-Alt-i' }), { italic: 'Mod-Alt-i' }, 'the old localStorage copy drops it')
   const dir = tmp()

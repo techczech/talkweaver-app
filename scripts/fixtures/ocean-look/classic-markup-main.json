@@ -370,7 +370,7 @@
    "1613b04e50575ce8dd9d",
    "76cce953a2da1f58f5c2",
    "6082762a5b7eac77b11a",
-   "68797d3d22fc78124f0a",
+   "6e7fde0a7d93a40cfc1e",
    "1b65ceb2d0aa74417a60",
    "b3682df4b6c4082b9823",
    "3247ef6beade070772c6",
@@ -448,6 +448,11 @@
   {
    "date": "2026-11-24",
    "reason": "Generated Classic closings repeat the opening title icon",
+   "changedSlides": 1
+  },
+  {
+   "date": "2026-11-28",
+   "reason": "An automatic list with explicitly assigned item icons paints the assigned icons.",
    "changedSlides": 1
   }
  ]

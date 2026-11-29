@@ -28,7 +28,6 @@ export const IcCollapse = make('m7 20 5-5 5 5|m7 4 5 5 5-5')
 // Expand all: the same two chevrons unfolding away from the centre.
 export const IcExpand = make('m7 15 5 5 5-5|m7 9 5-5 5 5')
 export const IcRefresh = make('M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8|M21 3v5h-5|M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16|M8 16H3v5')
-export const IcSwap = make('M16 3l4 4-4 4|M20 7H8|M8 21l-4-4 4-4|M4 17h12')
 
 // Search
 export const IcSearch = make('c:11,11,8|m21 21-4.3-4.3')

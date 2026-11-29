@@ -1,3 +1,4 @@
+import { cardMediaFacet } from './cardWidgets.ts'
 import { markerCountLabel, videoFileName } from '../../../../shared/video-marker-edits.ts'
 import { isolateHistory } from '@codemirror/commands'
 import type { Text } from '@codemirror/state'
@@ -89,7 +90,7 @@ function describe(block: ObjectBlock): { label: string; detail: string } {
   }
   if (block.media) {
     const label = block.media.kind === 'video' ? 'Video' : block.media.kind === 'audio' ? 'Audio' : 'Picture'
-    return { label, detail: block.media.alt || block.media.src.split('/').at(-1) || block.media.src }
+    return { label, detail: block.media.caption || block.media.alt || block.media.src.split('/').at(-1) || block.media.src }
   }
   if (block.embed) return { label: EMBED_LABELS[block.embed.variant].label, detail: block.embed.name }
   const label = cardKind(block.kind)?.label ?? objectLayoutEntryForBlockKind(block.kind)?.label ?? 'Object'
@@ -134,6 +135,16 @@ export class SlideTextObjectWidget extends WidgetType {
     description.className = 'tw-obj-step'
     description.textContent = detail
     description.title = detail
+    if (this.block.media?.kind === 'picture') {
+      const src = view.state.facet(cardMediaFacet).resolveImage?.(this.block.media.src)
+      if (src) {
+        const thumb = doc.createElement('img')
+        thumb.className = 'tw-slide-text-picture'
+        thumb.src = src
+        thumb.alt = ''
+        head.append(thumb)
+      }
+    }
     head.append(name, description)
     const actions = doc.createElement('span')
     actions.className = 'tw-slide-text-object-actions'

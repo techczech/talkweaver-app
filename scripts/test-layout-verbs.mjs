@@ -216,6 +216,26 @@ assert(setLayout(crlf, 'vi9k8', 'cards').outline.includes('{icons}{id=vi9k8} {ca
   const slide10 = (body) => `### S\n{id=s1}\n\n${body}\n`
   assert.equal(names(suggestLayouts(slide10('> Capability is not judgement.'), 's1'))[0], 'quote')
   assert.equal(names(suggestLayouts(slide10('> Capability is not judgement,\n> and never was.'), 's1'))[0], 'quote')
+  for (const [open, close] of [['"', '"'], ['“', '”'], ['„', '“'], ['«', '»']]) {
+    for (const prefix of ['', '- ']) {
+      const text = slide10(`${prefix}${open}The orchard grew this year.${close}`)
+      assert.equal(names(suggestLayouts(text, 's1'))[0], 'quote', 'recognises ' + prefix + open + close)
+    }
+    const incidental = names(suggestLayouts(slide10(`The report called it ${open}growth${close} this year.`), 's1'))
+    assert.ok(incidental.includes('quote') && incidental[0] === 'statement', 'an incidental quote remains an option below the prose layout')
+    const separate = names(suggestLayouts(slide10(`${open}Growth${close} means ${open}change${close}.`), 's1'))
+    assert.equal(separate[0], 'statement', 'two quoted words do not form a whole quotation')
+  }
+  for (const paragraph of ['„The orchard grew.“', '«The orchard grew.»']) {
+    const unstyled = slide10(paragraph)
+    const path = fileURLToPath(new URL('./fixtures/quote-marks-outline.md', import.meta.url))
+    const plain = await prepareSource(path, unstyled, 'Quote marks')
+    const legacy = await prepareSource(path, unstyled.replace('{id=s1}', '{id=s1}{quote}'), 'Quote marks')
+    const explicit = await prepareSource(path, previewLayout(unstyled, 's1', 'quote'), 'Quote marks')
+    assert.ok(!plain.slides.find(slide => slide.id === 's1').blocks.some(block => block.type === 'quote'))
+    assert.ok(!legacy.slides.find(slide => slide.id === 's1').blocks.some(block => block.type === 'quote'))
+    assert.ok(explicit.slides.find(slide => slide.id === 's1').blocks.some(block => block.type === 'quote' && block.text === 'The orchard grew.'))
+  }
   const counts = names(suggestLayouts(slide10('- 1500 students\n- 2000 staff\n- 1800 visitors'), 's1'))
   assert.notEqual(counts[0], 'timeline')
   assert(!counts.includes('timeline'))
@@ -228,7 +248,6 @@ assert(setLayout(crlf, 'vi9k8', 'cards').outline.includes('{icons}{id=vi9k8} {ca
     const path = join(dir, name)
     return statSync(path).isDirectory() ? walk(path) : /\.(ts|tsx|mts|mjs)$/.test(name) ? [path] : []
   })
-  const { fileURLToPath } = await import('node:url')
   const srcRoot = fileURLToPath(new URL('../src/', import.meta.url))
   const offenders = [...walk(join(srcRoot, 'shared')), ...walk(join(srcRoot, 'main'))].filter((file) =>
     /(?:^|\n)\s*(?:import|export)[^;]*?from\s+['"][^'"]*\/renderer\//.test(readFileSync(file, 'utf8')))
@@ -243,27 +262,27 @@ assert.equal(previewLayout(codex, 'vi9k8', 'cards', [{ group: 'form', token: 'ca
 assert.throws(() => setLayoutOption(codex, 'vi9k8', 'no-such-group', 'x'), /no option group/)
 
 // A layout the slide cannot take is refused by the writers, with the reason.
-assert.throws(() => setLayout(codex, 'vi9k8', 'grid-zoom'), /Needs a ## section heading/)
+assert.throws(() => setLayout(codex, 'vi9k8', 'grid-zoom'), /Needs a section heading/)
 assert.throws(() => previewLayout(codex, 'nope', 'cards'), /slide not found/)
 assert.throws(() => previewLayout(codex, 'vi9k8', 'no-such-layout'), /unknown layout/)
 
 // can-take-layout: yes, or a one-line reason.
 assert.deepEqual(canTakeLayout(codex, 'vi9k8', 'cards'), { ok: true })
-assert.deepEqual(canTakeLayout(codex, 'vi9k8', 'grid-zoom'), { ok: false, reason: 'Needs a ## section heading' })
+assert.deepEqual(canTakeLayout(codex, 'vi9k8', 'grid-zoom'), { ok: false, reason: 'Needs a section heading' })
 assert.deepEqual(canTakeLayout(codex, 'gfks3', 'grid-zoom'), { ok: true })
 for (const [layout, reason] of [
   ['quote', 'Needs a quotation written as a paragraph'],
   ['annotated', 'Needs a sub-point under each item'],
   ['media', 'Needs an image, a video or a link'],
-  ['compare', 'Needs two halves as #### headings'],
-  ['columns', 'Needs #### group headings'],
+  ['compare', 'Needs a sub-heading for each side'],
+  ['columns', 'Needs sub-headings for each column'],
   ['copy-visual', 'Needs an image'],
   ['conceptmap', 'Needs links written as A -> B'],
   ['stats', 'Needs points that start with a number'],
   ['trace', 'Needs lines written as Speaker: words'],
   ['barchart', 'Needs values written as label: number'],
   ['timetable', 'Needs times, written as 09:00 Welcome'],
-  ['accent', 'Needs a ## section heading']
+  ['accent', 'Needs a section heading']
 ]) assert.deepEqual(canTakeLayout(codex, 'vi9k8', layout), { ok: false, reason }, layout)
 assert.equal(canTakeLayout(codex, 'vi9k8', 'no-such').ok, false)
 // A slide with no body takes anything (starter text supplies the content), except section-only entries.
@@ -309,7 +328,7 @@ assert.deepEqual(suggest('One sentence the room should remember.'), ['statement'
 assert.deepEqual(suggest('"Capability is not judgement."'), ['quote'])
 assert.deepEqual(suggest('![a](x.png)'), ['media', 'image-grid'])
 assert.deepEqual(suggest('![a](x.png)\n\n- One\n- Two'), ['list-visual', 'image-claim'])
-assert.deepEqual(suggest('![a](x.png)\n\n> Words\n\n- Source'), ['image-quote'])
+assert.deepEqual(suggest('![a](x.png)\n\n> Words\n\n- Source'), ['quote', 'image-quote'])
 assert.equal(suggest('- User: What is a layout?\n- Agent: A named slide geometry.\n- User: And a modifier?')[0], 'trace')
 // Ties break by how often this talk already uses the layout: with seven points that each carry a
 // sub-point, Grid (7+ branch) and Icon row (sub-point branch) both score 90.
@@ -446,8 +465,8 @@ console.log('layout verbs: all checks passed')
   }
   const icon = previewLayout(cardsSlide, 'ab1', 'iconlist')
   const numbered = previewLayout(cardsSlide, 'ab1', 'numbered')
-  assert(/\{list\}/.test(icon) && !/\{cards\}/.test(icon), 'Icon list on a Cards slide swaps Cards for List')
-  assert(/\{list\}/.test(numbered) && !/\{cards\}/.test(numbered), 'Numbered list on a Cards slide swaps Cards for List')
+  assert(!/\{(?:cards|list)\}/.test(icon), 'Icon list removes the Cards tag and leaves the base layout implicit')
+  assert(!/\{(?:cards|list)\}/.test(numbered), 'Numbered removes the Cards tag and leaves the base layout implicit')
   const iconHtml = await slideHtml(icon)
   const numberedHtml = await slideHtml(numbered)
   assert(/fl-svg/.test(iconHtml) && !/fl-num/.test(iconHtml), 'the Icon list picture shows an icon per item, no numbers')

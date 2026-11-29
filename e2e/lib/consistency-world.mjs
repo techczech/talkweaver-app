@@ -6,7 +6,7 @@ import { cpSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } f
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { ensureFreshBuild } from './ensure-fresh-build.mjs'
-import { openTalkByTitle } from './talklist.mjs'
+import { ensureTalksMode, openTalkByTitle, showSlidesSidebar } from './talklist.mjs'
 
 export async function launchWorld({ width = 1280, height = 800, viewMode = 'markdown' } = {}) {
   const root = process.cwd()
@@ -43,7 +43,8 @@ export async function launchWorld({ width = 1280, height = 800, viewMode = 'mark
     },
     async openTalk(title = 'TalkWeaver Layout Showcase') { await openTalkByTitle(page, title, { view: viewMode === 'plain' ? 'outline' : viewMode }); await page.waitForTimeout(1500) },
     rcTab: (tab) => page.locator(`[data-rc-tab="${tab}"] button`).first(),
-    sideTab: (re) => page.locator('.sidebar-mode-btn').filter({ hasText: re }).first(),
+    showVault: () => ensureTalksMode(page),
+    showSlides: () => showSlidesSidebar(page),
     /** The presenter's window once it has appeared. */
     async presenter(previousWindows = new Set()) {
       for (let i = 0; i < 80; i += 1) {

@@ -155,8 +155,10 @@ function listItemIconEdit(blanked, textFrom, key, wanted) {
     if (key) {
       // The row already draws that icon, however its token is written: nothing is rewritten.
       if ((token.icon || "") === wanted) return { edit: NO_EDIT, token };
-      for (let i = at + token.keyFrom; i < at + token.keyTo; i += 1) deleted.add(i);
-      inserted.set(at + token.keyFrom, token.explicit ? key : `icon=${key}`);
+      const from = token.replaceToken ? token.tokenFrom : token.keyFrom;
+      const to = token.replaceToken ? token.tokenTo : token.keyTo;
+      for (let i = at + from; i < at + to; i += 1) deleted.add(i);
+      inserted.set(at + from, token.replaceToken ? `{icon=${key}}` : token.explicit ? key : `icon=${key}`);
     } else {
       // The one space before the token goes with it when it is the text's (not the mark's).
       const from = token.tokenFrom > 0 && blanked[at + token.tokenFrom - 1] === " " ? token.tokenFrom - 1 : token.tokenFrom;

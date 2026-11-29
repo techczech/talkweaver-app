@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import { showTalkView } from './lib/talklist.mjs'
 import { createAppScratch, launchApp } from './lib/launch-app.mjs'
-import { openVaultStorage } from './lib/vault-storage.mjs'
+import { openVaultExplorer, openVaultStorage } from './lib/vault-storage.mjs'
 import {mkdirSync, cpSync, writeFileSync, readFileSync} from 'node:fs'
 import {resolve,join} from 'node:path'
 // Screenshots and results go to the git-ignored artefacts/ folder, never over tracked files; to refresh the
@@ -32,15 +32,14 @@ try {
  await initialTalk.click();await showTalkView(page, 'markdown')
  await page.locator('.cm-content').click();await page.keyboard.press('Meta+End');await page.keyboard.type(' gallery continuity');await page.keyboard.press('Shift+ArrowLeft');await page.keyboard.press('Shift+ArrowLeft')
  const before=await page.locator('.cm-content').evaluate(el=>{window.galleryEditor=el;const selection=getSelection();return {text:el.textContent,anchor:selection.anchorOffset,focus:selection.focusOffset,scroll:el.closest('.cm-scroller').scrollTop}})
- const explorer=page.getByRole('dialog',{name:'Vault Explorer',exact:true})
- await page.getByRole('button',{name:'Vault Explorer',exact:true}).click()
+ const explorer=await openVaultExplorer(page)
  await explorer.getByRole('combobox',{name:'Search talks'}).waitFor()
  await explorer.locator('[data-mode-back]').click()
  await explorer.waitFor({state:'detached'})
  await page.evaluate(()=>new Promise(requestAnimationFrame))
  const after=await page.locator('.cm-content').evaluate(el=>({same:el===window.galleryEditor,text:el.textContent,scroll:el.closest('.cm-scroller').scrollTop,selection:[getSelection().anchorOffset,getSelection().focusOffset]}))
  assert(after.same);assert.equal(after.text,before.text);assert.equal(after.scroll,before.scroll);assert.deepEqual(after.selection,[before.anchor,before.focus]);pass('real CodeMirror node, edited text and scroll survive gallery roundtrip')
- const gallery=await openVaultStorage(page)
+ const gallery=await openVaultStorage(page, { overview: true })
  await gallery.getByRole('button',{name:'Show all talks'}).waitFor()
  await page.setViewportSize({width:1440,height:1000});await page.screenshot({path:join(evidence,'electron-overview-1440.png')})
  const bar=gallery.getByRole('toolbar',{name:'Actions'})

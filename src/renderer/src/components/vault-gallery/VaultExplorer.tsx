@@ -13,6 +13,7 @@ import { isTypingKey, surfaceKey } from '../../keymap/surfaceKeys'
 import ModeBack from '../ModeBack'
 import { VaultBadge } from '../talklist/VaultRows'
 import { PromptModal } from '../talklist/modals'
+import ExplorerSidebarMode, { type ExplorerSidebarView } from './ExplorerSidebarMode'
 import ExplorerStart, { type ExplorerStartActions } from './ExplorerStart'
 import ExplorerRows, { ExplorerFolderCards, resultKey, vaultLocation } from './ExplorerRows'
 import { explorerVaults, offlineExplorerTalks, readExplorerHistory, writeExplorerHistory, type ExplorerHistory, type ExplorerPlace, type ExplorerResult, type ExplorerTalk, type ExplorerVault } from './explorerModel'
@@ -34,7 +35,7 @@ interface Props {
   initialLocation?: ExplorerPlace
   activeTitle?: string
   onClose?(): void
-  onOpen(talk: TalkInfo, guard: GalleryOpenGuard<TalkInfo>, slide?: ExplorerSlideTarget, recent?: boolean): Promise<boolean>
+  onOpen(talk: TalkInfo, guard: GalleryOpenGuard<TalkInfo>, slide?: ExplorerSlideTarget): Promise<boolean>
   onStorage?(place: ExplorerPlace | null): void
   onDefaultVault(): Promise<string | null>
   onSettings(): void
@@ -59,9 +60,10 @@ export default function VaultExplorer({ management = EMPTY, actions, searchRef, 
   const [narrow, setNarrow] = useState(() => matchMedia(NARROW).matches)
   const [startOpen, setStartOpen] = useState(() => !activeTitle && !matchMedia(NARROW).matches)
   const [sidebar, setSidebar] = useState(false)
-  const [sideMode, setSideMode] = useState<'Folders' | 'Recent'>('Folders')
+  const [sideMode, setSideMode] = useState<ExplorerSidebarView>('Folders')
   const [closedTrees, setClosedTrees] = useState<Set<string>>(new Set())
-  const [expanded, setExpanded] = useState<Record<string, Set<string>>>({})
+  const [expanded, setExpanded] = useState<Record<string, Set<string>>>(() => initialLocation
+    ? { [initialLocation.vaultId]: new Set([...ancestorsOf(initialLocation.folder), initialLocation.folder]) } : {})
   const [view, setView] = useState<BrowseView>(() => {
     try { return readView(localStorage.getItem(VIEW)) } catch { return readView(null) }
   })
@@ -211,7 +213,7 @@ export default function VaultExplorer({ management = EMPTY, actions, searchRef, 
     return true
   }
   const runStart = (op: () => Promise<string | null>) => { run(async () => { setError(await op() ?? '') }) }
-  const open = (row: ExplorerResult, newWindow: boolean, recent = false) => {
+  const open = (row: ExplorerResult, newWindow: boolean) => {
     if (row.talk.vault.unavailable) return
     run(async () => {
       const expected = row.talk.info.outlinePath
@@ -226,12 +228,12 @@ export default function VaultExplorer({ management = EMPTY, actions, searchRef, 
         if (!reply.ok) throw new Error('Couldn’t open the talk in a new window.')
       } else {
         const catalogue = await window.tw.vault.galleryCatalogue(0)
-        if (await openGalleryTalk(row.talk, catalogue.rootGeneration, stillHere, (talk, guard) => onOpen(talk, guard, targetSlide, recent))) onClose?.()
+        if (await openGalleryTalk(row.talk, catalogue.rootGeneration, stillHere, (talk, guard) => onOpen(talk, guard, targetSlide))) onClose?.()
       }
     })
   }
 
-  const activateRecent = (talk: ExplorerTalk, newWindow: boolean) => open({ talk }, newWindow, true)
+  const activateRecent = (talk: ExplorerTalk, newWindow: boolean) => open({ talk }, newWindow)
   const searchKeys = (event: KeyboardEvent<HTMLInputElement>) => {
     // SCAN_IGNORE: movement and activation in the focused results list.
     if (event.nativeEvent.isComposing) return
@@ -274,9 +276,9 @@ export default function VaultExplorer({ management = EMPTY, actions, searchRef, 
   const sortTalks = (entries: ExplorerTalk[]) => [...entries].sort((a, b) => sort === 'name'
     ? a.title.localeCompare(b.title, undefined, { numeric: true })
     : sort === 'slides' ? (meta[b.info.outlinePath]?.slideCount ?? 0) - (meta[a.info.outlinePath]?.slideCount ?? 0) : edited(b) - edited(a))
-  const rows = (rows: ExplorerResult[], label: string, mode: BrowseView = view, location?: ExplorerPlace, recent = false) => <ExplorerRows rows={rows} group={label} view={mode} location={location}
+  const rows = (rows: ExplorerResult[], label: string, mode: BrowseView = view, location?: ExplorerPlace) => <ExplorerRows rows={rows} group={label} view={mode} location={location}
     known={known} meta={meta} query={query} terms={queried ? scope === 'slides' ? search.slideTerms : search.titleTerms : []}
-    slideCounts={slideCounts} active={queried && active ? resultKey(active) : undefined} busy={busy} onOpen={(row, newWindow) => open(row, newWindow, recent)}
+    slideCounts={slideCounts} active={queried && active ? resultKey(active) : undefined} busy={busy} onOpen={(row, newWindow) => open(row, newWindow)}
     onMenu={(row, event) => menuAt({ kind: 'talk', talk: row.talk }, row.talk.vaultId, event, row)} />
   const folders = (item: ExplorerVault, path: string) => <ExplorerFolderCards item={item} folder={path} known={known}
     onOpen={folder => go({ vaultId: item.vault.id, folder })}
@@ -341,9 +343,7 @@ export default function VaultExplorer({ management = EMPTY, actions, searchRef, 
       </div>
     </header>
     {sidebar && <aside className="vx-sidebar" aria-label="Vaults and folders">
-      <div className="vx-sidebar-bar"><div className="vx-seg" role="group" aria-label="Sidebar view">
-        {(['Folders', 'Recent'] as const).map(value => <button key={value} type="button" aria-pressed={sideMode === value} onClick={() => setSideMode(value)}>{value}</button>)}
-      </div></div>
+      <div className="vx-sidebar-bar"><ExplorerSidebarMode view={sideMode} onChange={setSideMode} /></div>
       <div className="vx-sidebar-body">{sideMode === 'Recent' ? recents.map(talk => <div className="vx-side-recent" key={galleryIdentity(talk)}>
         <button className="vx-tree-row" type="button" disabled={busy || !!talk.vault.unavailable}
           onContextMenu={event => { if (!talk.vault.unavailable) menuAt({ kind: 'talk', talk }, talk.vaultId, event, { talk }) }}
@@ -382,7 +382,7 @@ export default function VaultExplorer({ management = EMPTY, actions, searchRef, 
       <div className="vx-search">
         <Search size={17} /><input ref={searchRef} role="combobox" aria-label="Search talks" aria-expanded={queried && !!results.length}
           aria-controls={queried && results.length ? 'vx-results' : undefined} aria-activedescendant={active ? `vx-result-${Math.min(position, results.length - 1)}` : undefined}
-          placeholder={queryPlace && currentName ? `Search in ${currentName}` : 'Search all your talks'} value={query} disabled={!openCount}
+          placeholder={queryPlace ? (folder ? 'Search folder' : 'Search vault') : 'Search all your talks'} value={query} disabled={!openCount}
           onChange={e => resetQuery(e.currentTarget.value)} onKeyDown={searchKeys} />
         {queried ? <button type="button" aria-label="Clear search" onClick={() => { resetQuery(''); searchRef.current?.focus() }}><X size={14} /></button>
           : shortcuts.search && <kbd>{shortcuts.search}</kbd>}
@@ -464,7 +464,7 @@ export default function VaultExplorer({ management = EMPTY, actions, searchRef, 
         {!direct.length && !current.folders.some(path => !all && parentOf(path) === folder) && <div className="vx-empty"><Folder size={32} /><h2>No talks here yet</h2><p>Create or import a talk to see it here.</p>
           <button className="vx-button" type="button" onClick={() => { setStartOpen(true); if (narrow) setSidebar(false) }}>Start a new talk</button></div>}
       </> : unavailable(current) : <>
-        {recents.length > 0 && <section aria-label="Recent talks"><h2>Recent talks</h2>{rows(recents.map(talk => ({ talk })), 'Recent talks', view, undefined, true)}</section>}
+        {recents.length > 0 && <section aria-label="Recent talks"><h2>Recent talks</h2>{rows(recents.map(talk => ({ talk })), 'Recent talks', view)}</section>}
         {vaults.map(item => <section className="vx-vault-section" key={item.vault.id} aria-label={item.vault.name} style={{ '--vc': item.vault.color } as CSSProperties}>
           <button className={`vx-vault-heading${usable(item) ? '' : ' vx-vault-unavailable'}`} type="button" aria-label={`Browse ${item.vault.name}`}
             onClick={() => go({ vaultId: item.vault.id, folder: '' })}><VaultBadge vault={item.vault} size={24} />
@@ -507,7 +507,7 @@ export default function VaultExplorer({ management = EMPTY, actions, searchRef, 
 
 function explorerShortcuts() {
   return {
-    search: effectiveKeys('sidebar.talks') ? liveShortcutLabel('app.sidebar-talks') : '',
+    search: effectiveKeys('sidebar.vault') ? liveShortcutLabel('app.sidebar-talks') : '',
     newWindow: effectiveKeys('vault-explorer.open-window') ? liveShortcutLabel('vault-explorer.open-window') : ''
   }
 }

@@ -27,6 +27,7 @@ export type PrepareTalkAnswer = {
   model: Record<string, unknown>
   rows: Array<Record<string, unknown>> | null
   previewKey?: string
+  markedEditorPreview?: true
   previewReady?: Promise<PreviewVariant | undefined>
 }
 type WithoutId<T> = T extends { id: number } ? Omit<T, 'id'> : never
@@ -194,7 +195,7 @@ export function createPrepareTalkOffThread(childPath: string, spawn: SpawnCompil
           } else {
             done()
           }
-          resolve({ model: answer.model, rows: answer.rows, previewKey: answer.previewKey, previewReady })
+          resolve({ model: answer.model, rows: answer.rows, previewKey: answer.previewKey, markedEditorPreview: answer.markedEditorPreview, previewReady })
         }
       }
     })

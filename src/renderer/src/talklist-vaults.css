@@ -68,7 +68,6 @@
 .tl-addvault:hover { color: var(--accent-text); background: var(--panel); }
 
 /* the vault badge in Recent */
-.tl-recent-ficon .tl-vb { border-radius: 4px; }
 
 /* ── ticket 07: Show filter, one-line vaults, the unavailable state (LOCKED-sidebar 2A–2C) ── */
 .tl-showrow { position: relative; flex: 0 0 auto; padding: 0 8px 6px; }

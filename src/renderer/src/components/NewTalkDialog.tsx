@@ -1,4 +1,5 @@
 import { useState, useMemo } from 'react'
+import { SplitTalkTitleButton } from './SplitTalkTitleButton'
 import { NameCard } from './cards'
 import type { TalkInfo } from '../../../preload/index'
 import { safeTalkSlug } from '../../../shared/vault-gallery-browse'
@@ -29,6 +30,8 @@ export function newTalkSlug(title: string): string {
 }
 
 export default function NewTalkDialog({ vaultRoot: _vaultRoot, vaultId, folders = [], defaultTopic = '', startWithSketch = false, onCreated, onClose }: Props) {
+  const [title, setTitle] = useState('')
+  const [subtitle, setSubtitle] = useState('')
   const [topicFolder, setTopicFolder] = useState(defaultTopic)
   const [creating, setCreating] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -61,6 +64,7 @@ export default function NewTalkDialog({ vaultRoot: _vaultRoot, vaultId, folders 
       // IPC handler vault:create-talk is wired in main/index.ts
       const newTalk: TalkInfo | null = await window.tw.vault.createTalk({
         title,
+        subtitle: subtitle.trim() || undefined,
         slug,
         startWithSketch,
         topicFolder: topicFolder.trim() || undefined,
@@ -85,6 +89,8 @@ export default function NewTalkDialog({ vaultRoot: _vaultRoot, vaultId, folders 
       mode="new"
       className="dialog-card"
       inputId="talk-title"
+      value={title}
+      onChange={setTitle}
       placeholder="e.g. AI in Higher Education"
       cta={creating ? 'Creating…' : 'Create'}
       busy={creating}
@@ -92,6 +98,11 @@ export default function NewTalkDialog({ vaultRoot: _vaultRoot, vaultId, folders 
       onCancel={onClose}
       onSubmit={(value) => void handleCreate(value)}
     >
+      <SplitTalkTitleButton title={title} subtitle={subtitle} disabled={creating}
+        onSplit={(nextTitle, nextSubtitle) => { setTitle(nextTitle); setSubtitle(nextSubtitle) }} />
+      <label htmlFor="new-talk-subtitle" style={labelStyle}>Subtitle <span style={optionalStyle}>(optional)</span></label>
+      <input id="new-talk-subtitle" style={selectStyle} value={subtitle} disabled={creating}
+        onChange={event => setSubtitle(event.currentTarget.value)} />
       <label htmlFor="talk-topic" style={labelStyle}>
         Subfolder <span style={optionalStyle}>(where to create it)</span>
       </label>

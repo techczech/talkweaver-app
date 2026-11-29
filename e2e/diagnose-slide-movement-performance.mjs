@@ -1,6 +1,6 @@
 // Hidden Electron, synthetic large deck only. No real vault or installed app is opened.
 import assert from 'node:assert/strict'
-import { openTalkByTitle } from './lib/talklist.mjs'
+import { showSlidesSidebar, openTalkByTitle } from './lib/talklist.mjs'
 import { _electron as electron } from 'playwright'
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from 'node:fs'
 import { join, resolve } from 'node:path'
@@ -166,7 +166,7 @@ try {
   // Grid already bypasses the typing pause. Rebuild in Outline, with previews in the Slides panel.
   await page.getByRole('group', { name: 'View' }).getByRole('button', { name: 'Outline', exact: true }).click()
   await page.locator('[data-view="outline"]').waitFor()
-  await page.getByRole('tab', { name: 'Slides', exact: true }).click()
+  await showSlidesSidebar(page)
   await page.getByRole('button', { name: 'Show slides as previews' }).click()
   const previewImages = '[data-slides-mode="previews"] .tw-slide-card img'
   await page.waitForFunction(({selector,count})=>document.querySelectorAll(selector).length===count,

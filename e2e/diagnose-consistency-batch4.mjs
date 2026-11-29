@@ -80,7 +80,9 @@ await check('a title edited in the Talk tab lands in the front matter as the old
   const expected = editFrontmatterText(before, [{ key: 'title', aliases: entry.aliases ?? [], value: next, raw: false }])
   await command('metadata'); await sleep(600)
   await page.locator('#deck-title').fill(next)
-  await page.locator('#deck-title').press('Enter')
+  await page.getByText('typed, not saved', { exact: true }).waitFor()
+  assert.equal(readFileSync(file, 'utf8'), before, 'typing leaves the saved title unchanged')
+  await page.getByRole('button', { name: 'Save changes', exact: true }).click()
   await page.waitForFunction(async ([path, text]) => await window.tw.talk.readOutline(path) === text, [file, expected])
   const after = readFileSync(file, 'utf8')
   assert.equal(after, expected, 'the outline differs from what the dialog\'s writer produces')
@@ -124,7 +126,7 @@ const statusCount = async () => {
   return Number((await badge.textContent()).split(' ')[0])
 }
 const outlineRows = async () => {
-  await world.sideTab(/^Slides$/).click()
+  await world.showSlides()
   await page.getByRole('button', { name: 'Show slides as an outline', exact: true }).click()
   await page.locator('.slides-organizer [data-line]').first().waitFor()
   const sectionLines = structureOf(readFileSync(showcaseFile, 'utf8')).nodes
@@ -174,7 +176,7 @@ await check('the outline numbers every slide once, as the strip and the grid do,
   assert.ok(grid.length > 5, 'no grid cards')
   grid.forEach(card => assert.equal(card.number, card.index + 1, `grid card ${card.index + 1} reads ${card.number}`))
   await command('view-markdown')
-  await world.sideTab(/^Slides$/).click()
+  await world.showSlides()
   await page.getByRole('button', { name: 'Show slides as previews', exact: true }).click()
   const previews = page.locator('[data-slides-mode="previews"]')
   await previews.locator('.tw-slide-card').first().waitFor()
@@ -191,7 +193,7 @@ await check('the outline numbers every slide once, as the strip and the grid do,
   }
   await world.rcTab('inspector').click(); await sleep(300)
 })
-const talkTitles = await page.evaluate(() => 0).then(async () => { await world.sideTab(/^Talks$/).click(); await sleep(500); return page.locator('aside.talk-list [data-talk-title]').evaluateAll((els) => els.map((e) => e.getAttribute('data-talk-title'))) })
+const talkTitles = await page.evaluate(() => 0).then(async () => { await world.showVault(); await sleep(500); return page.locator('aside.talk-list [data-talk-title]').evaluateAll((els) => els.map((e) => e.getAttribute('data-talk-title'))) })
 // The demo talks (the first six of the list, with the Layout Showcase among them): enough to meet grid returns and carousels.
 // (the Talks list names a talk by its front matter title, which the draft tests above changed in the editor; the same talk either way)
 const showcase = talkTitles.find(t => t === TITLE || t === RENAMED || t === 'Title changed in the editor') ?? TITLE
@@ -220,7 +222,7 @@ for (const title of [...new Set([showcase, ...talkTitles.slice(0, 6)])]) {
     } finally {
       await world.closeExtraWindows()
     }
-    await world.sideTab(/^Talks$/).click().catch(() => {})
+    await world.showVault().catch(() => {})
   })
 }
 await openShowcase()
@@ -232,7 +234,7 @@ const visibleView = () => authoringView.evaluate(element => element.dataset.view
   (element.classList.contains('pane--grid') ? 'grid' : 'strip'))
 const modes = [
   { name: 'Vault Explorer', open: () => command('vault-gallery'), root: '.vault-explorer[role=dialog]' },
-  { name: 'Slide focus', open: async () => { await world.sideTab(/^Slides$/).click()
+  { name: 'Slide focus', open: async () => { await world.showSlides()
     await page.getByRole('button', { name: 'Show slides as an outline', exact: true }).click(); await page.locator('button.so-slide').nth(3).click(); await sleep(1000); await command('focus-slide'); await sleep(800); if (!(await page.locator('.lt-focus').count())) { await page.locator('button.so-slide').nth(4).click(); await sleep(800); await command('focus-slide') } }, root: '.lt-focus' },
   { name: 'Pathways', open: () => command('pathways'), root: '[data-pathway-dock]', returnView: 'slide' },
   { name: 'Slide Browser', open: () => command('search'), root: '.lt-browser-root' }
@@ -240,7 +242,7 @@ const modes = [
 for (const mode of modes) {
   for (const how of ['back control', 'Esc']) {
     await check(`${mode.name}: one "Back to <talk>" control, and the ${how} returns to the talk`, async () => {
-      await world.sideTab(/^Talks$/).click().catch(() => {}); await sleep(300)
+      await world.showVault().catch(() => {}); await sleep(300)
       const talk = await talkMenu.innerText()
       const view = await visibleView()
       await mode.open()
@@ -261,7 +263,7 @@ for (const mode of modes) {
 }
 
 await check('Pathways: Esc leaves even with the pathway selector focused', async () => {
-  await world.sideTab(/^Talks$/).click().catch(() => {}); await sleep(300)
+  await world.showVault().catch(() => {}); await sleep(300)
   await command('pathways'); await sleep(1500)
   await page.locator('[data-pathway-dock] select').focus()
   await page.keyboard.press('Escape'); await sleep(900)

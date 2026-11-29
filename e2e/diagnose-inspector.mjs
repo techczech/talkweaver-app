@@ -35,6 +35,7 @@ const rec = (n, ok, d) => {
   console.log(`${ok ? 'PASS' : 'FAIL'}  ${n}${d ? ' — ' + d : ''}`)
 }
 
+const inspectorFrame = '.tw-inspector-stage iframe[title="Inspector live preview"]'
 const inspectorTitle = async () => (await page.locator('.tw-inspector .tw-right-who strong').textContent() ?? '').trim()
 const walkInspectorToTitle = async (title) => {
   for (let step = 0; step < 10 && await inspectorTitle() !== title; step += 1) {
@@ -47,7 +48,7 @@ const walkInspectorToTitle = async (title) => {
 }
 const assertFullDeckPreview = async (label) => {
   await page.waitForTimeout(1000)
-  const stage = page.frameLocator('.tw-inspector-stage iframe')
+  const stage = page.frameLocator(inspectorFrame)
   const slideCount = await stage.locator('.slide').count().catch(() => -1)
   const visibleDeckChrome = await stage.locator('.share-footer:visible, footer.footer:visible, .progress:visible').count().catch(() => -1)
   rec(label, visibleDeckChrome === 0 && slideCount === 13, `slides=${slideCount} visibleChrome=${visibleDeckChrome}`)
@@ -59,7 +60,7 @@ const frameActivation = async (frameSelector) => page.frameLocator(frameSelector
 })).catch((error) => ({ activeSlides: -1, slides: -1, activeTitle: '', error: String(error).slice(0, 120) }))
 const frameWidth = async (frameSelector) => page.frameLocator(frameSelector).locator('body')
   .evaluate((body) => body.ownerDocument.defaultView.innerWidth).catch(() => -1)
-const frameStepState = async () => page.frameLocator('.tw-inspector-stage iframe').locator('body').evaluate((body) => {
+const frameStepState = async () => page.frameLocator(inspectorFrame).locator('body').evaluate((body) => {
   const active = body.querySelector('.slide.active')
   return {
     activeId: active?.getAttribute('data-id') ?? '',
@@ -118,7 +119,7 @@ await page.locator('.cm-line').filter({ hasText: '### Contrast slide' }).click()
 await page.waitForTimeout(600)
 rec('editor cursor moves the Inspector to the clicked slide', await inspectorTitle() === 'Contrast slide', await inspectorTitle())
 await page.locator('.tw-inspector-stage').screenshot({ path: join(shots, 'tw-inspector-stage.png') }).catch(() => {})
-const frameState = await page.frameLocator('.tw-inspector-stage iframe').locator('body').evaluate((b) => ({
+const frameState = await page.frameLocator(inspectorFrame).locator('body').evaluate((b) => ({
   activeSlides: b.querySelectorAll('.slide.active').length,
   slideClasses: [...b.querySelectorAll('.slide')].map((el) => el.className).slice(0, 3),
   scripts: b.ownerDocument.scripts.length,
@@ -126,10 +127,10 @@ const frameState = await page.frameLocator('.tw-inspector-stage iframe').locator
   slideDisplay: b.querySelector('.slide') ? getComputedStyle(b.querySelector('.slide')).display : 'none-found',
   stageEl: !!b.querySelector('#stage'),
 })).catch((e) => ({ err: String(e).slice(0, 100) }))
-const frameSrc = await page.locator('.tw-inspector-stage iframe').getAttribute('src')
-const frameUrl = await page.locator('.tw-inspector-stage iframe').evaluate((f) => { try { return f.contentWindow.location.href } catch (e) { return 'x-origin:' + String(e).slice(0, 40) } })
+const frameSrc = await page.locator(inspectorFrame).getAttribute('src')
+const frameUrl = await page.locator(inspectorFrame).evaluate((f) => { try { return f.contentWindow.location.href } catch (e) { return 'x-origin:' + String(e).slice(0, 40) } })
 console.log('FRAME-SRC:', frameSrc, '| FRAME-URL:', frameUrl)
-const exec = await page.frameLocator('.tw-inspector-stage iframe').locator('body').evaluate((b) => {
+const exec = await page.frameLocator(inspectorFrame).locator('body').evaluate((b) => {
   const w = b.ownerDocument.defaultView
   return { deckBeats: typeof w.__deckBeats, anyGlobal: Object.keys(w).filter((k) => k.startsWith('__')).slice(0, 5), csp: [...b.ownerDocument.querySelectorAll('meta[http-equiv]')].map((m) => m.getAttribute('content')?.slice(0, 80)) }
 })
@@ -137,9 +138,9 @@ console.log('FRAME-EXEC:', JSON.stringify(exec))
 console.log('FRAME-STATE:', JSON.stringify(frameState))
 rec('FRAME-STATE content slide has exactly one active slide', frameState.activeSlides === 1, JSON.stringify(frameState))
 await assertFullDeckPreview('content preview keeps the full deck and no footer')
-const inspectorLogicalWidth = await frameWidth('.tw-inspector-stage iframe')
+const inspectorLogicalWidth = await frameWidth(inspectorFrame)
 rec('Inspector preview renders at the 1280px logical deck width', inspectorLogicalWidth === 1280, String(inspectorLogicalWidth))
-const previewAccent = await page.frameLocator('.tw-inspector-stage iframe').locator('.slide.active').evaluate((slide) => getComputedStyle(slide).getPropertyValue('--sec-accent').trim())
+const previewAccent = await page.frameLocator(inspectorFrame).locator('.slide.active').evaluate((slide) => getComputedStyle(slide).getPropertyValue('--sec-accent').trim())
 rec('Inspector preview accent matches the directly compiled full deck', !!directAccent && previewAccent === directAccent, `direct=${directAccent} preview=${previewAccent}`)
 
 // 3. option commit → trigger line updates + preview recompiles
@@ -164,13 +165,13 @@ const dividerIdx = afterLines.indexOf('## Section A')
 const dividerNext = afterLines[dividerIdx + 1] ?? ''
 rec('L commit leaves the Section A divider unchanged',
   !dividerNext.includes('font-body'), JSON.stringify(dividerNext))
-const postCommitFrameSrc = await page.locator('.tw-inspector-stage iframe').getAttribute('src')
+const postCommitFrameSrc = await page.locator(inspectorFrame).getAttribute('src')
 const contrastBaseUrl = (postCommitFrameSrc ?? '').split('#')[0]
 const callsBeforeHashNav = await page.evaluate(() => window.__twPreviewCalls ?? -1)
 
 // 4. Section slides changed the indices: find Reveal slide by its nav title.
 rec('navigates to Reveal slide by title', await walkInspectorToTitle('Reveal slide'), await inspectorTitle())
-const revealFrameSrc = await page.locator('.tw-inspector-stage iframe').getAttribute('src')
+const revealFrameSrc = await page.locator(inspectorFrame).getAttribute('src')
 const callCountAfterHashNav = await page.evaluate(() => window.__twPreviewCalls ?? -1)
 rec('unchanged-content slide navigation reuses the preview document and changes only its hash',
   !!revealFrameSrc && revealFrameSrc.split('#')[0] === contrastBaseUrl && /#bbbbb$/.test(revealFrameSrc),
@@ -259,7 +260,7 @@ await page.waitForTimeout(2300)
 let title = await inspectorTitle()
 rec('commit keeps the inspected slide', title === 'Image grid slide', title)
 let placementOutline = (await import('fs')).readFileSync(outlineFile, 'utf8')
-const sideLayout = await page.frameLocator('.tw-inspector-stage iframe').locator('.slide.active')
+const sideLayout = await page.frameLocator(inspectorFrame).locator('.slide.active')
   .getAttribute('data-title-layout').catch(() => null)
 rec('Side 35 writes one split token and forces the image-grid title left',
   /\{id=ccccc\}\{image-grid\}\{split=35\}/.test(placementOutline) && sideLayout === 'left',
@@ -296,7 +297,7 @@ const containerLines = containerOutline.split('\n')
 const containerHeading = containerLines.indexOf('### Nested container probe')
 const containerTrigger = containerLines.slice(containerHeading + 1).find((line) => /^\s*(\{[^}]*\}\s*)+$/.test(line)) ?? ''
 rec('committing Carousel writes the parent container mode', containerTrigger.includes('{carousel}'), containerTrigger)
-const carouselPreview = await page.frameLocator('.tw-inspector-stage iframe')
+const carouselPreview = await page.frameLocator(inspectorFrame)
   .locator('.slide.active[data-carousel], .slide.active[data-layout="carousel"]').count().catch(() => -1)
 rec('committing Carousel folds the child slides into the preview carousel', carouselPreview === 1, String(carouselPreview))
 

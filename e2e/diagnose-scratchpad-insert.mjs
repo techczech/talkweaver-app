@@ -4,7 +4,7 @@
 // slide count and the editor's slide labels agree; the card says where the slide went, and after the Undo that it
 // is no longer in the talk. Change place closes when a place is picked.
 import assert from 'node:assert/strict'
-import { openTalkByTitle } from './lib/talklist.mjs'
+import { showSlidesSidebar, openTalkByTitle } from './lib/talklist.mjs'
 import { _electron as electron } from 'playwright'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -91,7 +91,7 @@ try {
   await openTalkByTitle(page, 'Target talk', { view: mode === 'plain' ? 'outline' : mode })
   await page.locator('.cm-content').waitFor()
   await settledCount(3, 'after opening')
-  await page.getByRole('tab', { name: 'Slides', exact: true }).click()
+  await showSlidesSidebar(page)
   await page.getByRole('button', { name: 'Show slides as an outline' }).click()
   await page.locator('.so-slide-no').first().waitFor()
 

@@ -16,11 +16,27 @@ function shadowedLayoutTags(slide: SlideLayoutFacts): SlideToken[] {
   )
 }
 
+function listTagsWithoutPoints(slide: SlideLayoutFacts): SlideToken[] {
+  if (!slide.consistent || !slide.final || slide.final.hasList || slide.decision?.layout !== 'list') return []
+  return slide.tokens.filter(token => token.attrs.layout === 'list' && Object.keys(token.attrs).length === 1)
+}
+
 export function competingLayoutFindings(text: string): LayoutDoctorFinding[] {
   let facts
   try { facts = compilerFactsOf(text) } catch { return [] }
   const findings: LayoutDoctorFinding[] = []
   for (const slide of facts.slideLayouts.values()) {
+    const misplaced = listTagsWithoutPoints(slide)
+    if (misplaced.length) {
+      findings.push({
+        kind: 'list-without-points',
+        token: misplaced[0].raw,
+        line: misplaced[0].line + 1,
+        headingLine: slide.headingLine + 1,
+        slideTitle: parseHeadingAttrs(facts.bodyLines[slide.headingLine].replace(/^#{2,6}\s+/, '')).title,
+        detail: 'Remove the list tag so the slide can take its layout from the content.'
+      })
+    }
     const ignored = [...new Set(shadowedLayoutTags(slide).map(token => layoutDisplayName(String(token.attrs.layout))))]
     if (!ignored.length) continue
     const chosen = slide.decision?.layout
@@ -47,7 +63,7 @@ export function withCompetingLayoutFindings(
   findings: LayoutDoctorFinding[], competing: LayoutDoctorFinding[]
 ): LayoutDoctorFinding[] {
   if (!competing.length) return findings
-  const headings = new Set(competing.map(finding => finding.headingLine))
+  const headings = new Set(competing.filter(finding => finding.kind === 'competing-layouts').map(finding => finding.headingLine))
   return [
     ...findings.filter(finding => finding.kind !== 'duplicate-layout' || !headings.has(finding.headingLine)),
     ...competing
@@ -55,18 +71,19 @@ export function withCompetingLayoutFindings(
 }
 
 interface PreviewChange { line: number; before: string; after: string | null }
-export type CompetingLayoutRepair = { ok: true; headingLine: number; text: string; lines: PreviewChange[] }
-export type CompetingLayoutSave = { before: string; headingLine: number }
+export type LayoutRepairKind = 'list-without-points'
+export type CompetingLayoutRepair = { ok: true; headingLine: number; text: string; lines: PreviewChange[]; kind?: LayoutRepairKind }
+export type CompetingLayoutSave = { before: string; headingLine: number; kind?: LayoutRepairKind }
 type RepairPlan = CompetingLayoutRepair | { ok: false; error: string }
 
 const unavailable = { ok: false as const, error: 'The compiler’s layout tag could not be kept safely. Check the attributes in Markdown.' }
 
 /** Preview exactly what the normal save will write, provided only the selected slide changes. */
-export function planCompetingLayoutRepair(text: string, headingLine: number): RepairPlan {
+export function planCompetingLayoutRepair(text: string, headingLine: number, kind?: LayoutRepairKind): RepairPlan {
   try {
     const slide = compilerFactsOf(text).slideLayouts.get(headingLine - 1)
     if (!slide) return unavailable
-    const tags = shadowedLayoutTags(slide)
+    const tags = kind === 'list-without-points' ? listTagsWithoutPoints(slide) : shadowedLayoutTags(slide)
     if (!tags.length) return unavailable
 
     const edited = removeCompetingLayoutTags(text, slide, tags)
@@ -94,7 +111,7 @@ export function planCompetingLayoutRepair(text: string, headingLine: number): Re
       beforeEnd -= 1
       afterEnd -= 1
     }
-    return { ok: true, headingLine, text: next, lines: [{
+    return { ok: true, headingLine, text: next, ...(kind ? { kind } : {}), lines: [{
       line: first + 1,
       before: before.slice(first, beforeEnd).join('\n'),
       after: afterEnd === first ? null : after.slice(first, afterEnd).join('\n')

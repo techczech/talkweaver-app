@@ -15,6 +15,7 @@ export type ImportCleanupPass = 'structural-parity' | 'layout-repair' | 'accessi
 
 export interface ImportOptions {
   title: string
+  subtitle?: string
   slug: string
   topicFolder?: string
   slideRange: string

@@ -4,10 +4,11 @@
 // a Settings window made somewhere new. Plain Node, no Electron.
 import { readMainSource } from './lib/read-source.mjs'
 import assert from 'node:assert/strict'
+import { EventEmitter } from 'node:events'
 import { readFileSync, readdirSync, statSync } from 'node:fs'
 import { join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { WINDOW_KINDS, WINDOW_KIND_NAMES, registerWindowKind, windowBlockerOf, windowClassOf, windowKindOf, markHiddenRenderer, isHiddenRenderer } from '../src/main/window-kinds.ts'
+import { WINDOW_KINDS, WINDOW_KIND_NAMES, authoringRendererAllowed, registerWindowKind, windowBlockerOf, windowClassOf, windowKindOf, markHiddenRenderer, isHiddenRenderer } from '../src/main/window-kinds.ts'
 import { RESTART_BLOCKERS, WINDOW_BLOCKERS } from '../src/shared/update-install.ts'
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url))
@@ -91,18 +92,25 @@ await test('ADR-0044 §6 lists every kind with its class (and nothing it does no
 })
 
 await test('a registration lasts until the window closes; a hidden renderer is a helper of its kind', () => {
-  const fake = (id) => { const l = {}; return { webContents: { id }, once: (e, f) => { l[e] = f }, close: () => l.closed?.() } }
+  const fake = (id) => {
+    const events = new EventEmitter()
+    return { webContents: { id }, once: events.once.bind(events), close: () => events.emit('closed') }
+  }
   const w = fake(9001)
   registerWindowKind(w, 'tools')
   assert.equal(windowKindOf(9001), 'tools')
   w.close()
   assert.equal(windowKindOf(9001), null)
   const h = fake(9002)
+  assert.equal(authoringRendererAllowed('thumbnail'), true)
   markHiddenRenderer(h, 'thumbnail')
+  assert.equal(authoringRendererAllowed('thumbnail'), false)
+  assert.equal(authoringRendererAllowed('embed-preview-artwork'), true)
   assert.equal(windowKindOf(9002), 'thumbnail')
   assert.equal(isHiddenRenderer(9002), true)
   assert.equal(windowClassOf(windowKindOf(9002)), 'helper')
   h.close()
+  assert.equal(authoringRendererAllowed('thumbnail'), true)
   assert.equal(isHiddenRenderer(9002), false)
 })
 

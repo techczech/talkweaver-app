@@ -25,9 +25,13 @@
   position: relative; margin: 0 0 0 1.1em !important; border: 0 !important; background: none !important; box-shadow: none !important;
   color: var(--look-ink) !important;
 }
-.slide[data-look="ocean"][data-layout="list"] > .slide-content > .feature-list.fl-plain > li::before {
+.slide[data-look="ocean"][data-layout="list"] > .slide-content > .feature-list.fl-plain > li:not([data-pinned-list-marker])::before {
   content: "" !important; display: block !important; position: absolute; left: -1em; top: calc(.55em * var(--list-gap, 1) + var(--list-lh, 1.35) * .5em - .16em); width: .32em; height: .32em; margin: 0 !important;
   border-radius: 50%; background: var(--look-main) !important; border: 0 !important;
+}
+.slide[data-look="ocean"][data-layout="list"] > .slide-content > .feature-list.fl-plain > li[data-pinned-list-marker] > .fl-text > :is(.fl-inline-icon, .fl-inline-cross) {
+  position: absolute; inset-inline-start: -1.1em;
+  inset-block-start: calc(.55em * var(--list-gap, 1) + var(--list-lh, 1.35) * .5em - .5em);
 }
 .slide[data-look="ocean"][data-layout="list"] > .slide-content > .feature-list.fl-plain > li :is(.fl-text, .fl-subtext) { font: inherit; color: inherit; }
 .slide[data-look="ocean"][data-layout="list"] > .slide-content > .feature-list.fl-plain > li > :is(ul, ol, .fl-sublist) {
@@ -38,4 +42,4 @@
    sentence (owner's decision, 12 Nov: the Ocean fill is for icon lists and rows; a band behind a sentence is too heavy);
    the other points dim as the reveal dims them, readable at 3:1 or better */
 .slide[data-look="ocean"][data-layout="list"].mode-active > .slide-content > .feature-list.fl-plain > li[data-mode-state="current"] { color: var(--look-ink) !important; opacity: 1 !important; }
-.slide[data-look="ocean"][data-layout="list"].mode-active > .slide-content > .feature-list.fl-plain > li[data-mode-state="current"]::before { background: var(--look-main) !important; transform: scale(1.4); }
+.slide[data-look="ocean"][data-layout="list"].mode-active > .slide-content > .feature-list.fl-plain > li[data-mode-state="current"]:not([data-pinned-list-marker])::before { background: var(--look-main) !important; transform: scale(1.4); }

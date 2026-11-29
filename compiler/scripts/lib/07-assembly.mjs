@@ -1,3 +1,5 @@
+import { slideAccentsBySection, slideAccentDeclarations } from "./slide-paint.mjs";
+import { withOceanBarWidths } from "./06-chart-renderer.mjs";
 import { readPresenterTemplate } from './presenter-template.mjs';
 import { selectBundledTypefaces } from "./deck-typefaces.mjs";
 import { createHash } from "node:crypto";
@@ -9,9 +11,9 @@ import { videoMarkersRuntimeSource } from "../../assets/runtime/video-markers.js
 import { videoSeekControlsRuntimeSource } from "../../assets/runtime/video-seek-controls.js";
 import { videoPlaybackRuntimeSource } from "../../assets/runtime/video-playback.js";
 import { scriptDir, slugify, escapeHtml, makeQrSvg, timerRuntimeSource, overviewRuntimeSource, slideFitRuntimeSource, stageFitRuntimeSource, pollDisplayRuntimeSource, pollExtendedSource, markmapVendorSource, mermaidVendorSource } from "./01-cli-utils.mjs";
-import { accentForSectionIndex, accentForSectionName, accentForDeckColour, extraHuesForAccent, deckLookForPalette, lookPaletteFor, companionLevelForPalette, deepStrengthOf, titlePlacementFor, titleRegimeForLayout, renderInline, withRenderedClaims, quoteCiteEqualsTitle } from "./02-triggers-layout.mjs";
+import { deckLookForPalette, lookPaletteFor, companionLevelForPalette, titlePlacementFor, titleRegimeForLayout, renderInline, withRenderedClaims, quoteCiteEqualsTitle } from "./02-triggers-layout.mjs";
 import { findSlideSections, updateDeckTitle, withoutScripts } from "./04-html-extraction.mjs";
-import { createIconVocabulary, buildDeckIconMap, applySlideMonochrome } from "./05-icons.mjs";
+import { createIconVocabulary, buildDeckIconMap, applySlideMonochrome, automaticListStyle } from "./05-icons.mjs";
 import { withScreenshotStyle, sizeScreenshotRows, screenshotBand, isLoneScreenshot } from "./screenshot-row.mjs";
 import { groupImageRows, groupQrRows, groupActionBlocks, loadCompilerSvgSanitiser, renderBlock, renderBlocks, renderMediaBlocks, withTitleIcon } from "./06-block-renderers.mjs";
 import { renderLicenseBody } from "./08-source-adapters.mjs";
@@ -51,6 +53,11 @@ function normalizeNotes(value) {
   if (typeof value === "object" && value.html) return withoutScripts(value.html);
   if (typeof value === "object") return escapeHtml(value.text || value.content || "");
   return escapeHtml(value);
+}
+
+function speakerNotesAside(slide) {
+  const notes = normalizeNotes(slide.notes);
+  return notes ? `<aside class="notes">${notes}</aside>` : "";
 }
 
 function modelHasCodeBlock(value, language, seen = new Set()) {
@@ -133,7 +140,7 @@ function renderSlideHead(slide, { title, kicker, showTitle, hidden, icon = "", i
 // and once per CAROUSEL SUB-SLIDE (each sub-slide runs through this same full layout pipeline so it
 // renders FULL-BLEED via inferLayout + the normal block renderers, NOT card-chrome). The sub-slide
 // is then wrapped in the existing data-exclusive stepping container as a `.card.carousel-subslide`.
-function renderSlideContent(slide, deckUsed, brandLogoColour = "unified") {
+function renderSlideContent(slide, deckUsed, brandLogoColour = "unified", standalone = true) {
     // ADR-0023 §4: a `claim` block is a paragraph for EVERY composition decision below (and in
     // the block renderers) — only its own markup differs. One normalisation at the entry point,
     // covering real slides and carousel sub-slides alike; a slide with no claim is not copied.
@@ -147,6 +154,14 @@ function renderSlideContent(slide, deckUsed, brandLogoColour = "unified") {
     // Media (image/embed/video) and all other block types stay in place.
     let sourceHtml = "";
     let bodyBlocks = slide.blocks;
+    if (standalone && Array.isArray(bodyBlocks)) bodyBlocks = bodyBlocks.map(block => {
+      const style = automaticListStyle(slide, block);
+      if (style) return { ...block, automaticListStyle: style };
+      if (block.type === "feature-list" && ["list", "list-visual", "copy-visual"].includes(layoutSlug)) {
+        return { ...block, showPinnedListIcons: true, pinnedListMarkers: layoutSlug === "list" && slide.explicitLayout };
+      }
+      return block;
+    });
     if (!usesHtmlBody && layoutSlug === "cards" && Array.isArray(slide.blocks)) {
       const sourceBlocks = slide.blocks.filter((b) => b && b.type === "paragraph");
       if (sourceBlocks.length) {
@@ -445,7 +460,7 @@ ${headHtml}${bodyHtml}
 // (the CSS strips the panel border/padding to leave a real full-bleed slide). The first sub-slide
 // carries `active-card` so it shows on arrival.
 function renderCarouselSubSlide(subSlide, deckUsed, isFirst, subIndex, brandLogoColour = "unified") {
-  const { contentHtml } = renderSlideContent(subSlide, deckUsed, brandLogoColour);
+  const { contentHtml } = renderSlideContent(subSlide, deckUsed, brandLogoColour, false);
   // Every sub-slide except the first carries data-fragment — the SAME contract a stepped
   // card-gallery uses (06-block-renderers `fragmentAttr`). The runtime's next()/previous()
   // count [data-fragment] units to know how many in-slide steps precede crossing to the next
@@ -657,18 +672,8 @@ function oceanTakesTopTitle(slide, rendered) {
 }
 
 function renderModelSlides(slides, palette = "", deckIcons = null, deckLinks = null, brandLogoColour = "unified", deckFont = "", authoringSlideIndex) {
-  // Assign a cycling accent per section (in first-seen order) so each section
-  // reads as a distinct movement; every accent-driven CSS device keys off --accent.
-  // The deck `palette` ({palette:green}) selects which section-accent cycle to use.
-  const sectionOrder = [];
-  const accentBySection = new Map();
-  for (const slide of slides) {
-    const key = slide.section || "";
-    if (!accentBySection.has(key)) {
-      accentBySection.set(key, accentForSectionName(slide.sectionAccent, palette) || accentForSectionIndex(sectionOrder.length, palette));
-      sectionOrder.push(key);
-    }
-  }
+  const accentBySection = slideAccentsBySection(slides, palette);
+  const sectionOrder = [...accentBySection.keys()];
   // v3 (revised 2026-06-09): deck-level concept→icon VOCABULARY. Threaded through every block so
   // the same concept reuses the same glyph deck-wide (consistency); distinct concepts stay
   // distinct. Logos never touch it. See assignFeatureIconsV3 / decideFeatureListStyle.
@@ -692,31 +697,7 @@ function renderModelSlides(slides, palette = "", deckIcons = null, deckLinks = n
     const lookAttrs = faceAttrs + (oceanLook ? `${deckLookAttrs} data-lead="${escapeHtml(slide.sectionLead || "blue")}"` : "");
     const sectionNumber = oceanLook && slide.role === "section-title" ? sectionNumbers.get(slide.section || "") : undefined;
     const id = slide.id || `slide-${index + 1}`;
-    // Per-section skin (ADR-0005): accentForSectionIndex now returns { accent, tint }. Stamp
-    // --accent (back-compat: accent-driven CSS still reads --accent directly) PLUS the new
-    // --sec-accent/--sec-tint so :root's `--accent: var(--sec-accent,…)` / `--tint: var(--sec-tint,…)`
-    // resolve per section and the tint reaches sidebars/panels/boxes.
-    // A deck `colour:` resolves across the whole accent vocabulary, not only the deck's own
-    // palette cycle — see accentForDeckColour (Ticket 10).
-    const titleSkin = accentForDeckColour(slide.titleAccent, palette);
-    // Ticket 02: a statement's Sidebar colour ({accent=…} on the slide) is the section accent pinned
-    // on this one slide — its rail, tint, strong colour and rule all follow it.
-    const statementSkin = slide.layout === "statement" && slide.statementOptions?.accent
-      ? accentForDeckColour(slide.statementOptions.accent, palette)
-      : null;
-    const sectionSkin = titleSkin || statementSkin || accentBySection.get(slide.section || "") || null;
-    // ADR-0039: beside the accent, the next two hues of the deck's section cycle (--sec-hue-2/3 and
-    // their tints), read by the skin as --hue-2/--hue-3 (skin/slide-foundations.css).
-    const extraHues = sectionSkin ? extraHuesForAccent(sectionSkin, palette) : [];
-    const styleDeclarations = sectionSkin
-      ? [
-          `--accent: ${sectionSkin.accent}`, `--sec-accent: ${sectionSkin.accent}`, `--sec-tint: ${sectionSkin.tint}`,
-          `--sec-hue-2: ${extraHues[0].accent}`, `--sec-hue-2-tint: ${extraHues[0].tint}`,
-          `--sec-hue-3: ${extraHues[1].accent}`, `--sec-hue-3-tint: ${extraHues[1].tint}`,
-          // The ocean look's second strength (white icon and label on it); classic slides stay byte-identical.
-          ...(oceanLook ? [`--sec-deep: ${sectionSkin.deep || deepStrengthOf(sectionSkin.accent)}`] : []),
-        ]
-      : [];
+    const styleDeclarations = slideAccentDeclarations(slide, palette, accentBySection);
     if (slide.backgroundTint) {
       styleDeclarations.push(`--slide-bg: ${slide.backgroundTint}`, "background: var(--slide-bg)");
     }
@@ -738,7 +719,7 @@ function renderModelSlides(slides, palette = "", deckIcons = null, deckLinks = n
     const role = slide.role || "content";
     const authoredMode = slide.mode === "reveal" || slide.mode === "focus" ? slide.mode : "";
     const preparesFor = slide.prepares_for || slide.preparesFor || "";
-    const notes = normalizeNotes(slide.notes);
+    const notesAside = speakerNotesAside(slide);
     // Stage 2 live polls: the presenter window is the compiled deck itself. Keep the authored
     // definition on its canonical slide so the runtime can arm it on arrival without a second
     // model channel. HTML escaping preserves the JSON bytes while dataset.poll decodes entities.
@@ -817,7 +798,7 @@ ${headHtml}${emphasis ? emphasis.html : galleryHtml}${sourceHtml}
   </div>`;
       return `<section class="slide" data-id="${escapeHtml(id)}" data-section="${escapeHtml(section)}" data-subsection="${escapeHtml(subsection)}" data-role="${escapeHtml(role)}" data-layout="${escapeHtml(layout)}" data-carousel data-nav-title="${escapeHtml(title)}"${navLabelAttr}${pictureTextAttr}${lookAttrs}${titlePlacement.mode ? ` data-title-layout="${titlePlacement.mode}"` : ""}${titleLookAttrs}${titlePlacement.split ? ` data-split="${titlePlacement.split}"` : ""}${pollAttr}${reactionsAttr}${authoredMode ? ` data-mode="${escapeHtml(authoredMode)}"` : ""}${preparesFor ? ` data-prepares-for="${escapeHtml(preparesFor)}"` : ""}${slide.noStep ? " data-nostep" : ""}${slide.imageSteps ? " data-image-steps" : ""}${emphasis?.count ? " data-emphasis-steps" : ""}${!slide.noStep && hasMediaSteps(contentHtml) ? " data-media-steps" : ""}${slide.noValues ? " data-novalues" : ""}${slide.fontBody ? ` data-font-body="${slide.fontBody}"` : ""}${slide.fontTitle ? ` data-font-title="${slide.fontTitle}"` : ""}${accentStyle}>
   ${contentHtml}
-  ${notes ? `<aside class="notes">${notes}</aside>` : ""}
+  ${notesAside}
 </section>`;
     }
 
@@ -860,9 +841,7 @@ ${headHtml}${emphasis ? emphasis.html : galleryHtml}${sourceHtml}
     }
     // The Ocean look draws bar charts across the stage: each bar also carries its share as --bar (the shared
     // chart renderer stays as it is, so classic slides keep their bytes).
-    if (oceanLook && contentHtml.includes('class="chart-bar"')) {
-      contentHtml = contentHtml.replace(/class="chart-bar" style="height:(\d+(?:\.\d+)?)%"/g, 'class="chart-bar" style="height:$1%;--bar:$1%"');
-    }
+    if (oceanLook) contentHtml = withOceanBarWidths(contentHtml);
     // Slide redesign (13 Oct 2026): the statement's Background choice decides where colour goes,
     // and skin/statement.css paints it. Tinted (default), Strong and the lower third paint the
     // slide (or its bottom third) themselves, in the authored {bg=…} colour (--slide-bg, carried on
@@ -890,7 +869,7 @@ ${headHtml}${emphasis ? emphasis.html : galleryHtml}${sourceHtml}
     }
     return `<section class="slide" data-id="${escapeHtml(id)}" data-section="${escapeHtml(section)}" data-subsection="${escapeHtml(subsection)}" data-role="${escapeHtml(role)}" data-layout="${escapeHtml(layout)}" data-nav-title="${escapeHtml(title)}"${navLabelAttr}${pictureTextAttr}${lookAttrs}${groundAttr}${titleFromAttrs}${pollAttr}${reactionsAttr}${authoredMode ? ` data-mode="${escapeHtml(authoredMode)}"` : ""}${preparesFor ? ` data-prepares-for="${escapeHtml(preparesFor)}"` : ""}${slide.noStep ? " data-nostep" : ""}${slide.imageSteps ? " data-image-steps" : ""}${emphasisCount ? " data-emphasis-steps" : ""}${!slide.noStep && hasMediaSteps(contentHtml) ? " data-media-steps" : ""}${slide.noValues ? " data-novalues" : ""}${slide.fontBody ? ` data-font-body="${slide.fontBody}"` : ""}${slide.fontTitle ? ` data-font-title="${slide.fontTitle}"` : ""}${slide.countdownSeconds ? ` data-countdown="${slide.countdownSeconds}" data-countdown-style="${slide.countdownStyle || "digits"}"` : ""}${slide.sectionTimerSeconds ? ` data-section-timer="${slide.sectionTimerSeconds}" data-section-timer-show="${slide.sectionTimerShow || "presenter"}"` : ""}${slide.remindText ? ` data-remind="${escapeHtml(slide.remindText)}"${slide.remindAtMinutes != null ? ` data-remind-at="${slide.remindAtMinutes}"` : ""}${slide.remindInSeconds != null ? ` data-remind-in="${slide.remindInSeconds}"` : ""}` : ""}${titlePlacement.mode ? ` data-title-layout="${titlePlacement.mode}"` : ""}${effectiveTitleStyle ? ` data-title-style="${escapeHtml(effectiveTitleStyle)}"` : ""}${titlePlacement.mode === "top" && slide.titleLook ? ` data-title-look="${slide.titleLook}"${slide.titleLookTone ? ` data-title-look-tone="${slide.titleLookTone}"` : ""}` : ""}${titlePlacement.split ? ` data-split="${titlePlacement.split}"` : ""}${containerAttrs}${slideStyle}>
   ${contentHtml}
-${cornerQrHtml ? `  ${cornerQrHtml}\n` : ""}${cornerSectionHtml ? `  ${cornerSectionHtml}\n` : ""}  ${notes ? `<aside class="notes">${notes}</aside>` : ""}
+${cornerQrHtml ? `  ${cornerQrHtml}\n` : ""}${cornerSectionHtml ? `  ${cornerSectionHtml}\n` : ""}  ${notesAside}
 </section>`;
   });
   return needsDeckVocabulary ? null : sectionsHtml;
@@ -919,7 +898,7 @@ export function renderSlideSections(model, authoringSlideIndex) {
   return renderModelSlides(model.slides, model.palette || "", model.icons || null, model.deckLinks || null, model.brandLogoColour || "unified", model.deckFont || "", authoringSlideIndex);
 }
 
-export async function buildDeckHtmlFromModel(model, authoringSlideIndex) {
+export async function buildDeckHtmlFromModel(model, authoringSlideIndex, illustration = false) {
   const focused = authoringSlideIndex !== undefined;
   if (!focused && modelHasCodeBlock(model.slides, "svg")) await loadCompilerSvgSanitiser();
   const slideMarkup = renderSlideSections(model, authoringSlideIndex);
@@ -930,6 +909,14 @@ export async function buildDeckHtmlFromModel(model, authoringSlideIndex) {
   }
   const allSlides = slideMarkup.join("\n\n");
   const templateHtml = selectBundledTypefaces(readPresenterTemplate(), model.deckFont || "", true);
+  if (illustration && focused) {
+    const deckFont = model.deckFont ? ` data-deck-font="${escapeHtml(model.deckFont)}"` : "";
+    const sample = allSlides.replace('<section class="slide"', '<section class="slide active"');
+    // The small, text-only design examples use the compiler's markup and styles.
+    // Their 1280×720 capture already has the right viewport, so it needs no presenter runtime.
+    return `${templateHtml.slice(0, templateHtml.indexOf("</head>"))}</head>
+<body data-tw-illustration><main class="deck"${deckFont}><div class="stage" id="stage">${sample}</div></main></body></html>`;
+  }
   let html = updateDeckTitle(replaceSlideSections(templateHtml, allSlides), model.title);
   // Keep the full export byte-identical for decks that use neither opt-in design.
   if (slideMarkup.some(markup => /class="slide-table[^"]*\btable-row-bands\b|class="slot" data-slot-side="above"/.test(markup))) {
@@ -1050,25 +1037,31 @@ export async function buildDeckHtmlFromModel(model, authoringSlideIndex) {
   // Hash the actual rendered slide with the common document shell. This retains section
   // accents, inlined assets, fonts, runtimes and beats, without making an
   // ordinary text edit invalidate every PNG. Navigation changes remain conservative; the phone script is not slide artwork.
-  // Only a flat sequence of independent slides can ignore navigation ORDER. Containers and
-  // contextual/stepped beats still retain the complete sequence: their artwork may depend on it.
-  // Keep the membership in the hash too, so adding/removing slides remains conservative.
-  const independentBeats = (model.beats || []).every(beat =>
-    beat.kind === "slide" && Object.keys(beat).every(key => key === "kind" || key === "slideId"))
-    && !model.slides.some(slide => slide.containerMode);
-  const pictureBeats = independentBeats
-    ? JSON.stringify([...(model.beats || [])].sort((a, b) => String(a.slideId).localeCompare(String(b.slideId)))).replace(/</g, "\\u003c")
-    : beatsJson;
+  // Bare navigation beats carry no artwork, including in decks that also have
+  // contextual beats. Keep the contextual sequence and its references to other slides.
+  const pictureBeats = JSON.stringify((model.beats || []).filter(beat =>
+    beat.kind !== "slide" || Object.keys(beat).some(key => key !== "kind" && key !== "slideId")))
+    .replace(/</g, "\\u003c");
   const shell = html.replace(allSlides, "").replace(companionTag, "")
     .replace(`<script>window.__deckBeats=${beatsJson};</script>`, () => `<script>window.__deckBeats=${pictureBeats};</script>`);
   const shellHash = createHash("sha256").update(shell).digest("hex");
-  model.thumbnailHashes = slideMarkup.map(markup =>
-    createHash("sha256").update(shellHash).update(markup).digest("hex"));
+  model.thumbnailHashes = slideMarkup.map((markup, index) => {
+    // The presenter can read notes, but the stage hides this trailing aside.
+    const notes = speakerNotesAside(model.slides[index]);
+    const closing = "\n</section>";
+    const artwork = notes && markup.endsWith(notes + closing)
+      ? markup.slice(0, -notes.length - closing.length) + closing : markup;
+    return createHash("sha256").update(shellHash).update(artwork).digest("hex");
+  });
   // ADR-0028 §10: the title regime each slide was rendered with (its <section>'s
   // data-title-layout: "left" | "top" | "hidden" | ""), so the Inspector can tell a statement
   // WITHOUT a title (Centred is offered only there) from the compiler's own decision.
   model.titleLayouts = slideMarkup.map((markup) =>
     String(markup).match(/^\s*<section\b[^>]*?\sdata-title-layout="([^"]*)"[^>]*>/)?.[1] ?? "");
+  model.automaticListVariants = slideMarkup.map((markup) => {
+    const list = markup.match(/<ul\s+class="([^"]*)"[^>]*\sdata-auto-list-style="(?:icons|logos)"/);
+    return list ? (list[1].split(" ").includes("fl-cards") ? "boxes" : "list") : undefined;
+  });
   // Live-presenting ticket 04: the published handout's short link and its QR code, for the
   // presenter's "Show the talk's QR code" when not live. Stamped AFTER the thumbnail hash so
   // publishing (which writes handout_url) does not invalidate every slide picture.

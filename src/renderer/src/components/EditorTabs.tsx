@@ -4,7 +4,7 @@ import { WORKSPACE_VIEWS, WORKSPACE_VIEW_LABELS, type WorkspaceView } from '../.
 
 const ICONS = { slide: Square, grid: LayoutGrid, outline: ListTree, markdown: CodeXml }
 
-/** WN1: one view switch in the title bar; all four views share one document. */
+/** WN1: one view switch in the editing toolbar; all four views share one document. */
 export default function EditorTabs({ mode, onChange, shortcut }: {
   mode: WorkspaceView | null
   onChange: (mode: WorkspaceView) => void

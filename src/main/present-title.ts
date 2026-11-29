@@ -1,3 +1,4 @@
+import { readYamlScalarText } from '../../compiler/scripts/lib/simple-yaml.mjs'
 import { plainTalkTitle } from '../shared/plain-title.ts'
 import { escapeAttr } from '../shared/html-escape.ts'
 
@@ -8,10 +9,7 @@ export function frontmatterTitle(content: string | undefined): string {
   const block = end === -1 ? content.slice(3, 4096) : content.slice(3, end)
   const m = block.match(/^title:[ \t]*(.+)$/m)
   if (!m) return ''
-  const value = m[1].trim()
-  // Unquote only a matching enclosing pair: "The speakers'" and "'Twas the night" keep their quotes.
-  const quoted = value.match(/^(["'])(.*)\1$/)
-  return (quoted ? quoted[2] : value).trim()
+  return readYamlScalarText(m[1]).trim()
 }
 
 /**

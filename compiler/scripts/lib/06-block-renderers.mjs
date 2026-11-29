@@ -1,3 +1,4 @@
+import { mindmapOutline } from "./mindmap-renderer.mjs";
 import { iconIsCrossed } from "./icon-cross.mjs";
 import { audioChipTitle } from "./audio-chip-title.mjs";
 import { referenceFileName, shownReference } from "./shown-reference.mjs";
@@ -1101,45 +1102,16 @@ export function renderBlock(block, deckUsed = null, frameIcons = "off") {
     return `<div class="orgchart">${treeHtml}</div>`;
   }
   if (block.type === "mindmap") {
-    // ADR-0005: mindmaps are rendered by markmap (auto radial layout from the markdown sub-tree),
-    // never hand-positioned. We emit ONLY a host div carrying the slide's nested list as markdown in
-    // `data-mm-outline`; the presenter/share runtimes lazily build a markmap SVG into it on the
-    // slide's first activation (see `initMarkmaps`). CONVENTION (unchanged from the old grid): the
-    // A single nested root (or the first item in a flat list) supplies the centre. Multiple
-    // top-level subtrees are independent branches, just as in the Markdown card.
-    const all = (block.nodes || []).filter((n) => n && (n.text || (n.children || []).length));
-    if (!all.length) return "";
-    const siblingBranches = all.length > 1 && all.some((node) => node.children?.length);
-    const root = siblingBranches ? { text: block.rootLabel || "Mind map" } : all[0];
-    const rootedBranches = (root.children || []).filter((node) => node && (node.text || node.children?.length));
-    const branches = siblingBranches ? all : rootedBranches.length ? rootedBranches : all.slice(1);
-    // Build markmap markdown from the node model: root = `#`, each branch = `##`, everything beneath
-    // a branch = nested `-` bullets (markmap nests deeper lists cleanly, so we recurse rather than
-    // flatten). Node text stays raw markdown (markmap renders inline **bold**/`code`); we only
-    // collapse internal whitespace so each node is one line and the outline parses predictably.
-    const clean = (s) => String(s == null ? "" : s).replace(/\s+/g, " ").trim();
-    const lines = [];
-    lines.push(`# ${clean(root.text)}`);
-    const emitLeaves = (nodes, depth) => {
-      nodes.forEach((n) => {
-        if (!n || !n.text) return;
-        lines.push(`${"  ".repeat(depth)}- ${clean(n.text)}`);
-        const kids = (n.children || []).filter((c) => c && (c.text || (c.children || []).length));
-        if (kids.length) emitLeaves(kids, depth + 1);
-      });
-    };
-    branches.forEach((br) => {
-      lines.push(`## ${clean(br.text)}`);
-      emitLeaves((br.children || []).filter((c) => c && (c.text || (c.children || []).length)), 0);
-    });
-    const outline = lines.join("\n");
+    const diagram = mindmapOutline(block.nodes, block.rootLabel);
+    if (!diagram) return "";
+    const { outline, branchCount, label } = diagram;
     // ADR-0005 amend (2026-07-19): under {reveal}, a mindmap unfolds ONE top-level branch per step.
     // markmap builds its nodes at runtime, so they can't be compile-time reveal units. Emit one
     // hidden `.mm-step` marker per branch instead: the existing reveal machinery counts and steps
     // THESE (so stepping/step-count/live-sync all work unchanged), and the runtime translates the
     // current step into "show N branches" by re-rendering the markmap (see applyMindmapReveal).
-    const stepMarkers = branches.map(() => '<span class="mm-step" aria-hidden="true"></span>').join("");
-    return `<div class="mindmap-mm" data-mm-outline="${escapeHtml(outline)}" data-mm-branches="${branches.length}" role="img" aria-label="Mind map: ${escapeHtml(clean(root.text))}">${stepMarkers}</div>`;
+    const stepMarkers = '<span class="mm-step" aria-hidden="true"></span>'.repeat(branchCount);
+    return `<div class="mindmap-mm" data-mm-outline="${escapeHtml(outline)}" data-mm-branches="${branchCount}" role="img" aria-label="Mind map: ${escapeHtml(label)}">${stepMarkers}</div>`;
   }
   // ── PPT-replication batch (2026-06-11) — stats / process / steps / iconrow / image-quote /
   // image-grid. All static build-time HTML+CSS: no runtime drawing, so no share-parity hooks. ──
@@ -1656,12 +1628,19 @@ export function renderBlock(block, deckUsed = null, frameIcons = "off") {
     // When frame.icons forces icons on a list that has no explicit liststyle ("icons/logos"),
     // synthesise the liststyle so decideFeatureListStyle applies the icon path.
     const resolvedListstyle = effectiveIcons !== "off" ? (block.liststyle || "icons") : (block.liststyle || "");
-    const { style, icons } = decideFeatureListStyle(block.items, block.ordered, deckUsed, resolvedListstyle, overrides);
-    // A crossed-out mark is authored content even when the list keeps its own bullets or numbers.
-    const inlineCross = (index) => {
+    const automatic = block.automaticListStyle;
+    // Automatic rows honour the authored pins without assigning new semantic glyphs to
+    // neighbouring points. The ordinary feature-list fallback fills any unpinned slots.
+    const { style, icons } = automatic ? { style: "icons", icons: block.iconOverrides }
+      : decideFeatureListStyle(block.items, block.ordered, deckUsed, resolvedListstyle, overrides);
+    const inlineIcon = (index) => {
       const key = block.iconOverrides?.[index];
-      if (style === "icons" || !key || !iconIsCrossed(key)) return "";
-      return `<span class="fl-inline-cross">${iconSvg(key)}</span>`;
+      if (!key || style === "icons") return "";
+      // Keep crossed-out marks in every layout that already showed them.
+      const crossed = iconIsCrossed(key);
+      if (!crossed && !(style === "plain" && block.showPinnedListIcons)) return "";
+      const svg = iconSvg(key);
+      return svg ? `<span class="${crossed ? "fl-inline-cross" : "fl-inline-icon"}">${svg}</span>` : "";
     };
     const plainClass = style === "plain" ? " fl-plain" : "";
     // T28 (Dominik, 2026-09-17): icon-list treatment. An explicit {iconlist=boxes} /
@@ -1676,16 +1655,17 @@ export function renderBlock(block, deckUsed = null, frameIcons = "off") {
     // fitting. {annotated} keeps its own shared-axis grid and never takes the row class for numbers.
     const numbered = style === "numbers";
     const takesTreatment = style === "icons" || (numbered && !annotated);
-    const autoIconlistList = !block.iconlistVariant && takesTreatment && block.items.length > 3;
+    const iconlistVariant = block.iconlistVariant || (automatic === "icons" ? "list" : "");
+    const autoIconlistList = !iconlistVariant && takesTreatment && block.items.length > 3;
     // Belt and braces with the adapter's conditional liststyle assignment: the treatment chrome
     // rides only on a list the compiler decided IS an icon list or a numbered list. A plain list
     // never takes the row class, however stale an {iconlist=…} variant token in an existing file
     // is; {icons=top}/{icons=all} forcing icons on still lands here with style "icons".
     // ADR-0033 §5: cards whose columns would each fall under 22cqw (three beside a rail) take the same
     // row shape. An authored {iconlist=boxes|list} always wins, so only an unauthored card grid is asked.
-    const narrowCards = takesTreatment && !annotated && !block.iconlistVariant && !autoIconlistList
+    const narrowCards = takesTreatment && !annotated && !iconlistVariant && !autoIconlistList
       && block.columnsUsableCqw != null && cardsTooNarrow(block.items.length, block.columnsUsableCqw);
-    const iconlistVariantClass = takesTreatment && (block.iconlistVariant === "list" || autoIconlistList || narrowCards)
+    const iconlistVariantClass = takesTreatment && (iconlistVariant === "list" || autoIconlistList || narrowCards)
       ? ` fl-iconlist-list${narrowCards ? " fl-narrow-cols" : ""}`
       : "";
     // A narrow-columns row runs a family's members inline, separated by a middle dot. Members that cannot
@@ -1743,7 +1723,8 @@ export function renderBlock(block, deckUsed = null, frameIcons = "off") {
     };
     // {group}: the whole list reveals as one beat — MODE_SELECTOR treats [data-reveal-group] as a
     // single unit and excludes its bullets from individual stepping.
-    const groupAttr = block.revealGroup ? " data-reveal-group" : "";
+    const groupAttr = (block.revealGroup ? " data-reveal-group" : "") +
+      (automatic ? ` data-auto-list-style="${automatic}"` : "");
     // Ticket 18 — compile-time long-list density. Count every item at every depth; the CSS
     // (base.css @order 1900) tightens leading and gaps for a crowded list before the runtime
     // fitter (fitLists) measures the real column, so print and static renders compress too.
@@ -1779,7 +1760,7 @@ export function renderBlock(block, deckUsed = null, frameIcons = "off") {
           // Multiple children: render as a proper stepped sub-list in col 2
           annHtml = renderSubList(childNodes, 1, resolveSubIcons);
         }
-        return `<li><span class="fl-lead">${iconHtml}<span class="fl-text">${inlineCross(itemIndex)}${renderInline(item)}</span></span>${annHtml}</li>`;
+        return `<li><span class="fl-lead">${iconHtml}<span class="fl-text">${inlineIcon(itemIndex)}${renderInline(item)}</span></span>${annHtml}</li>`;
       }).join("")}</ul>`;
     }
     return `<ul class="feature-list${wide}${plainClass}${hasKids}${annotatedClass}${iconlistVariantClass}${shortLines}${numberedClass}${cardsClass}${subsStack}"${groupAttr}${densityAttr}>${block.items.map((item, itemIndex) => {
@@ -1793,7 +1774,9 @@ export function renderBlock(block, deckUsed = null, frameIcons = "off") {
           : `<span class="fl-icon fl-num">${itemIndex + 1}</span>`;
       } else if (style === "numbers") icon = `<span class="fl-icon fl-num">${itemIndex + 1}</span>`;
       const sub = renderSubList(children[itemIndex], 1, resolveSubIcons);
-      return `<li${boxCards && sub ? ' class="fl-card-pts"' : ""}>${icon}<span class="fl-text">${inlineCross(itemIndex)}${renderInline(item)}</span>${sub}</li>`;
+      const inline = inlineIcon(itemIndex);
+      const pinnedMarker = block.pinnedListMarkers && style === "plain" && inline ? " data-pinned-list-marker" : "";
+      return `<li${pinnedMarker}${boxCards && sub ? ' class="fl-card-pts"' : ""}>${icon}<span class="fl-text">${inline}${renderInline(item)}</span>${sub}</li>`;
     }).join("")}</ul>`;
   }
   if (block.type === "list" && Array.isArray(block.items)) {
@@ -1932,10 +1915,10 @@ function actionTokenFromText(text) {
   return m ? { type: "action", label: m[1].trim(), url: m[2].trim() } : null;
 }
 
-export function mapBlocksToLayout(layout, blocks) {
+export function mapBlocksToLayout(layout, blocks, attrs = {}) {
   // The quote layout takes no block for itself: its mapping is the two steps every layout shares, in
   // slide-quote-reading.mjs so the app reads a quote slide with the same function.
-  if (layout === "quote") return mapQuoteSlideBlocks(blocks);
+  if (layout === "quote") return mapQuoteSlideBlocks(blocks, attrs.quoteFromText === "yes");
   blocks = chartsFromObjectTokens(blocks);
   const hasObjectChart = blocks.some((block) => block?.type === "chart" && block.objectToken);
   const firstList = blocks.find((b) => b.type === "list");

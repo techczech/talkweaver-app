@@ -107,6 +107,7 @@ export default function ShelfRow({
         </div>
         <div className="tl-shrow-meta">
           <span className="tl-shrow-slides">{slideCount != null ? `${slideCount}sl` : '—'}</span>
+          {selected && <span className="tl-open-mark">Open</span>}
           <Badges talk={talk} deliveredMs={deliveredMs} pub={pub} warningCount={warningCount} pathwayCount={pathwayCount} pathwayNames={pathwayNames} />
           {shared && <span className="tl-row-shared" title="Shared for comments" data-testid="talk-row-shared">Shared</span>}
           {feedbackCount > 0 && <span className="tl-row-fb-count" title={`${feedbackCount} new feedback`} data-testid="talk-row-feedback-count">{feedbackCount}</span>}

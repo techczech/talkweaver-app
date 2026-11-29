@@ -47,13 +47,15 @@ function slugify(value: string): string {
   return value.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'imported-talk'
 }
 
-function sourceTitle(source: ImportSourceInfo): string {
+export function sourceTitle(source: ImportSourceInfo): string {
   return source.fileName.replace(/\.pptx$/i, '').replace(/[_-]+/g, ' ').trim() || 'Imported talk'
 }
 
 export function importRequestsForBatch(input: {
   sources: ImportSourceInfo[]
   singleTitle: string
+  singleSubtitle?: string
+  splitTitles?: Readonly<Record<string, { title: string; subtitle: string }>>
   singleSlug: string
   defaultDestination: string
   destinationOverrides: ImportDestinationOverrides
@@ -61,12 +63,15 @@ export function importRequestsForBatch(input: {
   settings: ImporterSettings
 }): ImportStartRequest[] {
   return input.sources.map((source) => {
-    const title = input.sources.length === 1 ? input.singleTitle.trim() : sourceTitle(source)
+    const split = input.splitTitles?.[source.path]
+    const title = input.sources.length === 1 ? input.singleTitle.trim() : split?.title ?? sourceTitle(source)
+    const subtitle = input.sources.length === 1 ? input.singleSubtitle?.trim() : split?.subtitle
     const slug = input.sources.length === 1 ? input.singleSlug.trim() : slugify(title)
     return {
       sourcePath: source.path,
       options: {
         title,
+        ...(subtitle ? { subtitle } : {}),
         slug,
         topicFolder: effectiveImportDestination(
           source.path,

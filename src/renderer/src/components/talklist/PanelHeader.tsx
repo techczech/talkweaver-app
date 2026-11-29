@@ -1,19 +1,20 @@
 import type { ReactNode } from 'react'
+import { MoreHorizontal } from 'lucide-react'
 import { breadcrumbCrumbs } from '../talkTreeNav'
 import { TALK_QUERY_HELP } from '../../../../shared/talk-query'
 import type { ViewMode } from './model'
-import { IcLedger, IcShelf, IcFilePlus, IcFolderPlus, IcSort, IcCollapse, IcRefresh, IcSwap, IcSearch, IcClear } from './icons'
+import { IcLedger, IcShelf, IcFilePlus, IcFolderPlus, IcSort, IcCollapse, IcRefresh, IcSearch, IcClear } from './icons'
 
-// The Talks browser's chrome above the tree: toolbar (label · Ledger⇄Shelf switch · actions),
+// The Vault sidebar's views and actions,
 // the filter box with its hint row / completion (`assist`, SearchAssist.tsx), and the drill-in
 // breadcrumb. Pure presentation — all state lives upstream.
 export default function PanelHeader({
   viewMode, onSetViewMode,
   onNewTalk, onNewFolder, onToggleSort, sortOpen, sortBtnRef,
-  onCollapseAll, onRefresh, onChangeVault,
+  onCollapseAll, onRefresh,
   query, onQueryChange, searchRef, onSearchKeyDown,
   onSearchFocus, onSearchBlur, onSearchSelect, assist,
-  focusPath, onFocusPath, rootLabel = 'Vault', showSlot
+  focusPath, onFocusPath, rootLabel = 'Vault', showSlot, modeSwitch
 }: {
   viewMode: ViewMode
   onSetViewMode: (mode: ViewMode) => void
@@ -24,7 +25,6 @@ export default function PanelHeader({
   sortBtnRef: React.RefObject<HTMLButtonElement>
   onCollapseAll: () => void
   onRefresh: () => void
-  onChangeVault: () => void
   query: string
   /** `caret`: where the caret is after the change (completion works on the token before it). */
   onQueryChange: (value: string, caret?: number | null) => void
@@ -41,22 +41,27 @@ export default function PanelHeader({
   rootLabel?: string
   /** "Show: All vaults" (ticket 07), under the search and its assist. */
   showSlot?: ReactNode
+  modeSwitch: ReactNode
 }) {
   return (
     <>
-      <div className="tl-toolbar">
-        <span className="tl-label"><IcLedger size={13} />Talks</span>
-        <span className="tl-modeswitch" role="group" aria-label="View mode">
-          <button className="tl-tbtn" title="Ledger view (v)" aria-label="Ledger view" aria-pressed={viewMode === 'ledger'} onClick={() => onSetViewMode('ledger')}><IcLedger /></button>
-          <button className="tl-tbtn" title="Shelf view (v)" aria-label="Shelf view" aria-pressed={viewMode === 'shelf'} onClick={() => onSetViewMode('shelf')}><IcShelf /></button>
-        </span>
-        <button className="tl-tbtn" title="New talk" aria-label="New talk" onClick={onNewTalk}><IcFilePlus /></button>
-        <button className="tl-tbtn" title="New folder" aria-label="New folder" onClick={onNewFolder}><IcFolderPlus /></button>
-        <span className="tl-sep" />
-        <button ref={sortBtnRef} className={`tl-tbtn ${sortOpen ? 'tl-tbtn--open' : ''}`} title="Sort (s)" aria-label="Sort" aria-expanded={sortOpen} data-talklist-sort onClick={onToggleSort}><IcSort /></button>
-        <button className="tl-tbtn" title="Collapse all folders" aria-label="Collapse all folders" onClick={onCollapseAll}><IcCollapse /></button>
-        <button className="tl-tbtn" title="Refresh" aria-label="Refresh" onClick={onRefresh}><IcRefresh /></button>
-        <button className="tl-tbtn" title="Add vault…" aria-label="Add vault" onClick={onChangeVault}><IcSwap /></button>
+      <div className="tl-vault-options">
+        {modeSwitch}
+        <details className="tl-vault-tools">
+          <summary className="vx-button" aria-label="Vault sidebar actions" title="Vault sidebar actions"><MoreHorizontal size={16} aria-hidden /></summary>
+          <div className="tl-toolbar">
+            <span className="tl-modeswitch" role="group" aria-label="View mode">
+              <button className="tl-tbtn" title="Ledger view (v)" aria-label="Ledger view" aria-pressed={viewMode === 'ledger'} onClick={() => onSetViewMode('ledger')}><IcLedger /></button>
+              <button className="tl-tbtn" title="Shelf view (v)" aria-label="Shelf view" aria-pressed={viewMode === 'shelf'} onClick={() => onSetViewMode('shelf')}><IcShelf /></button>
+            </span>
+            <button className="tl-tbtn" title="New talk" aria-label="New talk" onClick={onNewTalk}><IcFilePlus /></button>
+            <button className="tl-tbtn" title="New folder" aria-label="New folder" onClick={onNewFolder}><IcFolderPlus /></button>
+            <span className="tl-sep" />
+            <button ref={sortBtnRef} className={`tl-tbtn ${sortOpen ? 'tl-tbtn--open' : ''}`} title="Sort (s)" aria-label="Sort" aria-expanded={sortOpen} data-talklist-sort onClick={onToggleSort}><IcSort /></button>
+            <button className="tl-tbtn" title="Collapse all folders" aria-label="Collapse all folders" onClick={onCollapseAll}><IcCollapse /></button>
+            <button className="tl-tbtn" title="Refresh" aria-label="Refresh" onClick={onRefresh}><IcRefresh /></button>
+          </div>
+        </details>
       </div>
 
       <div className="tl-searchrow">
@@ -71,7 +76,7 @@ export default function PanelHeader({
             onFocus={onSearchFocus}
             onBlur={onSearchBlur}
             onSelect={(e) => onSearchSelect?.(e.currentTarget.selectionStart)}
-            placeholder="Search talks…"
+            placeholder="Search all your talks"
             title={TALK_QUERY_HELP}
             aria-label="Filter talks"
             autoComplete="off"

@@ -13,6 +13,7 @@
 // has one answer: headingsMissingIds(text).length > 0.
 
 import { isMarkdownFenceClosingLine, parseMarkdownFenceOpeningLine } from "./03-object-token.mjs";
+import { isNotesCloseLine, isNotesOpenLine, readNodeHeading } from "./outline-regions.mjs";
 import { ID_TOKEN_RE, idLineIndex, preContentWindow } from "./slide-id.mjs";
 
 // ── Outline scanning ─────────────────────────────────────────────────────────
@@ -35,9 +36,10 @@ export function scanLines(text) {
 // Comment tracking is sequential per line: a line is "visible" only when it starts outside an
 // open comment.
 function structuralHeadings(lines) {
-  const headings = []; // {index, depth, text}
+  const headings = [];
   let fenceOpening = null;
   let inComment = false;
+  let inNotes = false;
   for (let i = 0; i < lines.length; i += 1) {
     const line = lines[i];
     const visibleAtStart = !inComment;
@@ -65,8 +67,18 @@ function structuralHeadings(lines) {
     }
     const open = parseMarkdownFenceOpeningLine(line);
     if (open) { fenceOpening = open; continue; }
-    const m = line.match(/^(#{1,6})\s+\S/);
-    if (m) headings.push({ index: i, depth: m[1].length, text: line });
+    const deckTitle = /^#\s+\S/.test(line);
+    const slide = readNodeHeading(line, lines, i, inNotes);
+    if (slide) {
+      headings.push({ index: i, text: line, title: slide.title.trim() });
+      inNotes = false;
+    } else if (deckTitle) {
+      headings.push({ index: i, text: line, title: null });
+    } else if (isNotesOpenLine(line)) {
+      inNotes = true;
+    } else if (isNotesCloseLine(line)) {
+      inNotes = false;
+    }
   }
   return headings;
 }
@@ -84,15 +96,15 @@ export function listSlideBlocks(text) {
   const blocks = [];
   const seen = new Map();
   for (let h = 0; h < headings.length; h += 1) {
-    const { index, depth, text: headingText } = headings[h];
-    if (depth < 2) continue;
+    const { index, text: headingText, title } = headings[h];
+    if (title === null) continue;
     const end = h + 1 < headings.length ? headings[h + 1].index : lines.length;
     const occurrence = (seen.get(headingText) || 0) + 1;
     seen.set(headingText, occurrence);
     blocks.push({
       heading: headingText,
       occurrence,
-      title: headingText.replace(/^#{1,6}\s+/, "").trim(),
+      title,
       start: index,
       end,
     });

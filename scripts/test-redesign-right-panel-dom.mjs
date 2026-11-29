@@ -1,3 +1,4 @@
+import { checkSectionSlideText, sectionSlideTextFixture } from './section-slide-text-dom-cases.mjs'
 // Full workspace, real CodeMirror history and compiler projections, fake preload transport.
 import assert from 'node:assert/strict'
 import { copyFileSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
@@ -23,12 +24,14 @@ const polish = process.argv.includes('--polish')
 const videoMarkers = process.argv.includes('--video-markers') || process.argv.includes('--video')
 const crossedIcons = process.argv.includes('--crossed-icons')
 const iconShot = process.env.TW_CROSSED_ICON_SHOT
-const slideText = process.argv.includes('--slide-text')
+const sectionSlideText = process.argv.includes('--section-slide-text')
+const slideText = sectionSlideText || process.argv.includes('--slide-text')
 const notes = process.argv.includes('--notes')
 const outlinePreview = process.argv.includes('--outline-preview')
 const sidebarFollow = process.argv.includes('--sidebar-follow')
 const designSwitch = process.argv.includes('--design-switch')
-const checkResearch = !finalCheckPolish && !designSwitch && !crossedIcons && !videoMarkers && !polish && !slideText && !notes && !outlinePreview && !sidebarFollow
+const galleryStats = process.argv.includes('--gallery-stats')
+const checkResearch = !galleryStats && !finalCheckPolish && !designSwitch && !crossedIcons && !videoMarkers && !polish && !slideText && !notes && !outlinePreview && !sidebarFollow
 const scratch = mkdtempSync(join(tmpdir(), 'tw-right-panel-dom-'))
 const outline = join(scratch, 'garden-outline.md')
 const followTitle = number => ({
@@ -43,7 +46,16 @@ const followSlides = Array.from({ length: 50 }, (_, i) => {
   return `${heading} ${followTitle(number)} {id=s${number}}\n\n${number === 43 ? '' : `- Observation ${number}\n\n`}`
 })
 const originalAttributes = '{id=design-switch}  {tags=workbench} {font-title=l} {table-bands=on}'
-const source = finalCheckPolish ? [
+const source = galleryStats ? [
+  '---', 'outline_version: 2', 'title: Garden meeting', 'auto_title_slide: false', 'auto_thanks_slide: false',
+  'defaults: { title: top }', '---', '', '## Harvest {id=section}',
+  '', '### Harvest totals {id=totals}', '{stats}', '', '- 312: apples', '- 86: plums', '- 17: pears',
+  '', '### Orchard observation {id=quoted}', '', '- „The orchard grew this year.“',
+  '', '### Brand tools {id=brand-tools}', '{logolist}{iconlist=boxes}', '',
+  '- Email {icon=svgl:gmail}', '- Kalendář {icon=svgl:google-calendar}', '- Online drive {icon=svgl:google-drive}',
+  '- Hosting {icon=svgl:cloudflare}', '- Chat {icon=svgl:slack}', '- Elevenlabs {icon=svgl:elevenlabs}',
+  '', '### Plain six points {id=plain-six}', '', '- Read', '- Write', '- Speak', '- Listen', '- Plan', '- Review', ''
+].join('\n') : finalCheckPolish ? [
   '---', 'outline_version: 2', 'title: Garden meeting', 'auto_title_slide: false', 'auto_thanks_slide: false', '---',
   '', '## In the garden {id=g1}', '',
   '### The garden {id=list}', '', '- Soil {icon=lucide:sprout}', '- Water {icon=lucide:droplet}', '- Sun {icon=lucide:sun}',
@@ -71,7 +83,7 @@ const source = finalCheckPolish ? [
   '', '### How the watering rota works', '{id=watering}', '',
   '![Watering rota demo](watering-rota-demo.webm)', '', '### Three priorities', '{id=priorities}', '',
   'Set the watering rota.', '[Marker: 0:04 Orphan]', ''
-] : slideText ? [
+] : sectionSlideText ? sectionSlideTextFixture : slideText ? [
   '---', 'outline_version: 2', 'title: Slide text fixture', 'auto_title_slide: false', 'auto_thanks_slide: false', '---',
   '', '### A definition', '{layout=statement}{id=sample-statement}', '',
   'An agent uses tools in a loop.', '',
@@ -145,7 +157,7 @@ ${publish}`) }
 import React, { useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { EditorView } from '@codemirror/view'
-import { GalleryThumbnails, LayoutGrid, Library, ListTree, Route } from 'lucide-react'
+import SlidesSidebarHeader from './src/renderer/src/components/SlidesSidebarHeader.tsx'
 import { installMock } from './src/renderer/src/tw-mock.ts'
 import WorkspaceLayout from './src/renderer/src/components/WorkspaceLayout.tsx'
 import VaultExplorer from './src/renderer/src/components/vault-gallery/VaultExplorer.tsx'
@@ -156,6 +168,7 @@ import './src/renderer/src/styles.css'
 import './src/renderer/src/guide.css'
 import './src/renderer/src/image-drawer.css'
 import './src/renderer/src/lib/appTheme.ts'
+import { slideKindPreservesOtherRoles } from './src/shared/slide-text-kind.ts'
 installMock()
 window.fixtureWrites = 0
 const empty = () => () => {}
@@ -173,16 +186,21 @@ Object.assign(window.tw.talk, {
     window.compiledRows = rows
     return rows
   },
+  verifySlideKind: async (_path, before, after, id) =>
+    slideKindPreservesOtherRoles(await window.compileFixture(before), await window.compileFixture(after), id),
   // This fixture tests the workspace UI without launching the native thumbnail renderer.
   thumbnails: async () => null,
   layoutVariantThumbnail: async (_path, text, _slide, _layout, _width, key, _batch, check) => {
     if (key?.startsWith('panel:title-')) (window.titleVariantInputs ??= {})[key] = text
-    return check || key?.startsWith('panel:picture:') ? { status: 'ok', slideId: 'p3', url: new URL('beds.png', location.href).href, cached: false } : null
+      return check || ${galleryStats} || key?.startsWith('panel:picture:') ? { status: 'ok', slideId: 'p3', url: new URL('beds.png', location.href).href, cached: false } : null
   },
   onOutlineChangedOnDisk: empty,
 })
 window.fixturePreviewText = new Map()
 window.tw.slide.renderPreview = async (_path, text) => {
+  if (window.deferNumberedPreview && text.includes('{numbered}')) {
+    await new Promise(resolve => { window.completeNumberedPreview = resolve })
+  }
   const url = await window.renderFixture(text)
   window.fixturePreviewText.set(url, text)
   return url
@@ -227,19 +245,7 @@ function Fixture({ path, outlinePath, polish, slideText, videoMarkers, outlinePr
     {videoMarkers && <aside ref={setOutlineHost} style={{ width: "clamp(85px, 15vw, 230px)", minWidth: 0 }} />}
     {(polish || slideText) && <div ref={setOutlineHost} style={{ flex: "0 0 190px", minWidth: 0 }} />}
     {outlinePreview && <aside className="sidebar-wrap" data-slides-mode={slidesPanelView} style={{ width: 262, '--sidebar-width': '262px' }}>
-      <div className="sidebar-modebar">
-        <div className="sidebar-modes">
-          <button className="sidebar-mode-btn sidebar-mode-btn--active"><GalleryThumbnails size={15} /><span>Slides</span></button>
-          <button className="sidebar-mode-btn"><Library size={15} /><span>Talks</span></button>
-          <button className="sidebar-mode-btn"><Route size={15} /><span>Pathways</span></button>
-        </div>
-        <div className="tw-slides-switch" role="group" aria-label="Show slides as">
-          <button aria-label="Show slides as previews" aria-pressed={slidesPanelView === 'previews'} onClick={() => setSlidesPanelView('previews')}><GalleryThumbnails size={15} /></button>
-          <button aria-label="Show slides as an outline" aria-pressed={slidesPanelView === 'outline'} onClick={() => setSlidesPanelView('outline')}><ListTree size={15} /></button>
-        </div>
-        <button className="icon-btn vault-gallery-entry" aria-label="Vault Explorer"><LayoutGrid size={15} /></button>
-        <button className="icon-btn" data-sidebar-collapse aria-label="Hide sidebar">⟨</button>
-      </div>
+      <SlidesSidebarHeader view={slidesPanelView} onChange={setSlidesPanelView} />
       <div className="sidebar-nav-body" ref={setOutlineHost} />
     </aside>}
     <WorkspaceLayout activeTalk={hasTalk ? talk : null}
@@ -288,7 +294,7 @@ window.showFixtureNotice = level => notify('Fixture ' + level, level, 'fixture-t
   })
   let renderSequence = 0
   await page.exposeFunction('renderFixture', async text => {
-    if (designSwitch || (!finalCheckPolish && !crossedIcons && !videoMarkers && !slideText && !notes && !outlinePreview && !/image=above|table-bands=on|id=title-loop|\{[^}]*\bannotated\b/.test(text))) return 'about:blank'
+    if (designSwitch || (!galleryStats && !finalCheckPolish && !crossedIcons && !videoMarkers && !slideText && !notes && !outlinePreview && !/image=above|table-bands=on|id=title-loop|\{[^}]*\bannotated\b/.test(text))) return 'about:blank'
     const model = await prepareSource(outline, text, 'Garden meeting', statSync(outline))
     const file = join(scratch, `preview-${++renderSequence}.html`)
     writeFileSync(file, videoMarkers ? markSlidePreviewHtml(model.fullHtml) : model.fullHtml)
@@ -418,7 +424,7 @@ window.showFixtureNotice = level => notify('Fixture ' + level, level, 'fixture-t
     const command = detail => page.evaluate(detail => window.dispatchEvent(new CustomEvent('tw-workspace-command', { detail })), detail)
     await command('view-slides')
     await command('view-slide-panel')
-    const stage = page.frameLocator('.workspace-slide-stage iframe')
+    const stage = page.frameLocator('.workspace-slide-stage iframe[title="Slide preview"]')
     const mark = stage.locator('[data-id="studio"] .feature-list > li:first-child .fl-icon')
     const line = mark.locator('svg > line[data-icon-cross]')
     await mark.locator('svg').waitFor({ state: 'attached' })
@@ -487,6 +493,86 @@ window.showFixtureNotice = level => notify('Fixture ' + level, level, 'fixture-t
       assert.equal(haloColour, 'rgb(255, 255, 255)')
       console.log(`PASS ${brand} in an Ocean icon row: ${strokePx.toFixed(2)} px stroke, ${haloPx.toFixed(2)} px halo`)
     }
+  } else if (galleryStats) {
+    const inspector = page.locator('.tw-inspector')
+    const heading = inspector.locator('.tw-right-who strong')
+    const next = inspector.getByRole('button', { name: 'Next slide', exact: true })
+    await heading.waitFor()
+    if ((await heading.textContent()) !== 'Harvest totals') await next.click()
+    await heading.filter({ hasText: 'Harvest totals' }).waitFor()
+    const more = inspector.getByRole('button', { name: 'More layouts', exact: true })
+    const gallery = page.getByRole('region', { name: 'Layouts for this slide' })
+    await more.click()
+    const details = gallery.locator('details')
+    const pictures = gallery.getByRole('region', { name: 'Fits as is' })
+    await pictures.locator('img').first().waitFor()
+    await details.waitFor({ state: 'attached' })
+    assert.equal(await details.getAttribute('open'), null)
+    assert.ok(await pictures.evaluate(region => Boolean(
+      region.compareDocumentPosition(region.closest('.tw-layout-gallery').querySelector('details')) & Node.DOCUMENT_POSITION_FOLLOWING)))
+    await details.getByText('Show why', { exact: true }).click()
+    assert.ok(await details.locator('li').count() > 1)
+    const stage = page.frameLocator('.workspace-slide-stage iframe:visible')
+    await stage.locator('.slide.active[data-id="totals"] .stats-row').waitFor()
+    const numbered = pictures.getByRole('button').filter({ has: page.getByText('Numbered', { exact: true }) })
+    await page.evaluate(() => { window.deferNumberedPreview = true })
+    await numbered.hover()
+    await page.waitForFunction(() => typeof window.completeNumberedPreview === 'function')
+    assert.equal(await page.locator('.workspace-slide-stage iframe:visible').count(), 1)
+    await stage.locator('.slide.active[data-id="totals"] .stats-row').waitFor()
+    await page.evaluate(() => { window.deferNumberedPreview = false; window.completeNumberedPreview() })
+    await stage.locator('.slide.active[data-id="totals"] .fl-numbered').waitFor()
+    await gallery.getByRole('button', { name: 'Close', exact: true }).click()
+    assert.equal(readFileSync(outline, 'utf8'), source, 'leaving a trial keeps the outline byte-for-byte')
+
+    await next.click()
+    await heading.filter({ hasText: 'Orchard observation' }).waitFor()
+    const designs = inspector.locator('[data-section="designs"]')
+    const quoteTile = (region) => region.getByRole('button').filter({ has: page.getByText('Quote', { exact: true }) })
+    await quoteTile(designs).waitFor()
+    await more.click()
+    await quoteTile(gallery).click()
+    await page.frameLocator('.workspace-slide-stage iframe:visible').locator('.slide.active[data-id="quoted"] blockquote').waitFor()
+    await page.waitForFunction(() => /\{[^}]*\bquote\b/.test(window.savedFixture ?? ''))
+    assert.match(readFileSync(outline, 'utf8'), /\{[^}]*\bquote\b/)
+    await gallery.getByRole('button', { name: 'Close', exact: true }).click()
+    for (const [title, current, slide, selector] of [
+      ['Brand tools', 'Logo boxes', 'brand-tools', '.fl-cards svg[data-brand="gmail"]'],
+      ['Plain six points', 'Title and points', 'plain-six', '.fl-plain']
+    ]) {
+      await next.click()
+      await heading.filter({ hasText: title }).waitFor()
+      await stage.locator('.slide.active[data-id="' + slide + '"] ' + selector).waitFor()
+      const currentCard = designs.locator('.tw-right-picture[aria-pressed=true]').filter({ has: page.getByText(current, { exact: true }) })
+      await currentCard.locator('img').waitFor()
+      await page.waitForFunction(() => document.querySelectorAll('[data-section="designs"] .tw-right-picture img').length >= 6)
+      assert.ok(await designs.locator('.tw-design-family').count() >= 3)
+      if (slide === 'brand-tools') {
+        for (const choice of ['Title and points', 'Icon list', 'Icon boxes', 'Row of icons', 'Numbered', 'Title at the side']) {
+          await designs.getByRole('button').filter({ has: page.getByText(choice, { exact: true }) }).waitFor()
+        }
+      }
+      await more.click()
+      assert.ok(await gallery.locator('.tw-design-family').count() >= 3)
+      await gallery.getByRole('button', { name: 'Close', exact: true }).click()
+    }
+    const defaultList = designs.locator('.tw-right-picture[aria-pressed=true]').filter({ has: page.getByText('Title and points', { exact: true }) })
+    const beforeCurrent = await page.evaluate(() => window.editorView().state.doc.toString())
+    await defaultList.click()
+    assert.equal(await page.evaluate(() => window.editorView().state.doc.toString()), beforeCurrent)
+    await page.evaluate(() => {
+      const view = window.editorView()
+      const match = [...view.state.doc.toString().matchAll(/^- Write$/gm)].at(-1)
+      view.dispatch({ changes: { from: match.index + match[0].length, insert: ' {icon=lucide:pen}' } })
+    })
+    const plainSix = stage.locator('.slide.active[data-id="plain-six"]')
+    await plainSix.locator('.fl-iconlist-list li:nth-child(2) .fl-icon svg').waitFor()
+    const iconList = designs.locator('.tw-right-picture[aria-pressed=true]').filter({ has: page.getByText('Icon list', { exact: true }) })
+    await iconList.locator('img').waitFor()
+    await designs.getByRole('button').filter({ has: page.getByText('Title and points', { exact: true }) }).click()
+    await plainSix.locator('.fl-plain .fl-inline-icon svg').waitFor()
+    await designs.locator('.tw-right-picture[aria-pressed=true]').filter({ has: page.getByText('Title and points', { exact: true }) }).waitFor()
+    console.log('PASS statistics gallery pictures precede collapsed reasons and a quoted bullet offers a rendered Quote in both surfaces.')
   } else if (designSwitch) {
     const inspector = page.locator('.tw-inspector')
     const moreLayouts = inspector.getByRole('button', { name: 'More layouts', exact: true })
@@ -553,7 +639,7 @@ window.showFixtureNotice = level => notify('Fixture ' + level, level, 'fixture-t
     const waitForText = text => page.waitForFunction(expected => window.editorView()?.state.doc.toString() === expected, text)
     await command('view-slides')
     await command('view-slide-panel')
-    const stage = page.frameLocator('.workspace-slide-stage iframe')
+    const stage = page.frameLocator('.workspace-slide-stage iframe[title="Slide preview"]')
     const player = stage.locator('.slide.active video')
     await player.waitFor()
     await player.evaluate(video => {
@@ -752,6 +838,8 @@ window.showFixtureNotice = level => notify('Fixture ' + level, level, 'fixture-t
     assert.equal(readFileSync(outline, 'utf8'), savedAdd.replace('[Marker: 0:05]', '[Marker: 0:05 Swapping a slot]'),
       'the first edit normalises the slide IDs, names the new marker and preserves the existing marker bytes')
     console.log('PASS the first edit names the new video marker after inline slide IDs move')
+  } else if (sectionSlideText) {
+    await checkSectionSlideText(page)
   } else if (slideText) {
     const panel = page.locator('.workspace-slide-text')
     const buffer = () => page.evaluate(() => window.editorView().state.doc.toString())
@@ -825,7 +913,7 @@ window.showFixtureNotice = level => notify('Fixture ' + level, level, 'fixture-t
     await waitForBuffer(typed)
     await panel.getByText("# Foo", { exact: true }).waitFor()
     await page.waitForFunction(text => window.compiledFixture === text && window.savedFixture === text, typed)
-    const stage = page.frameLocator('.workspace-slide-stage iframe')
+    const stage = page.frameLocator('.workspace-slide-stage iframe[title="Slide preview"]')
     await stage.locator('section.slide.active').getByText(/#\s+Foo/).waitFor()
     assert.doesNotMatch(await stage.locator('section.slide.active').innerText(), /\\# Foo/)
     assert.equal(await stage.locator('section.slide').count(), 3)
@@ -1007,6 +1095,48 @@ window.showFixtureNotice = level => notify('Fixture ' + level, level, 'fixture-t
     await command('view-slides')
     await assertCurrentSlide('Returning to Slide view preserves the current slide', 'sample-quote')
 
+    const originalViewport = page.viewportSize()
+    await page.setViewportSize({ width: 1000, height: 631 })
+    const assertFullStage = async label => {
+      await page.locator('.workspace-slide-stage').evaluate(() => new Promise(resolve =>
+        requestAnimationFrame(() => requestAnimationFrame(resolve))))
+      const bounds = await page.locator('.workspace-slide-view').evaluate(view => {
+        const clip = view.getBoundingClientRect()
+        const stage = view.querySelector('.workspace-slide-stage').getBoundingClientRect()
+        return { scrollTop: view.scrollTop, visible: stage.top >= clip.top && stage.bottom <= clip.bottom }
+      })
+      assert.deepEqual(bounds, { scrollTop: 0, visible: true }, label)
+    }
+    await command('view-grid')
+    await page.locator('.workspace-centre [data-slide-index="1"]').dblclick()
+    await assertCurrentSlide('Double-click opens Slide view', 'sample-quote')
+    assert.equal(await panel.locator('.cm-content').evaluate(node => document.activeElement === node), true)
+    await assertFullStage('Slide is fully visible after double-click in Grid')
+    await page.locator('.workspace-slide-view').evaluate(view => { view.scrollTop = 200 })
+    await nextSlide.click()
+    await assertCurrentSlide('Next selects the next slide', 'sample-list')
+    await assertFullStage('Next resets the scroll position and reveals the full slide')
+    await command('view-plain')
+    await command('view-slides')
+    await assertFullStage('Slide view switch reveals the full slide')
+    // Every card, entered by double-click and by the View switch, with time for late layout and pictures.
+    const entryCards = await (async () => { await command('view-grid'); return page.locator('.workspace-centre [data-slide-index]').count() })()
+    for (let index = 0; index < Math.min(entryCards, 4); index++) {
+      await command('view-grid')
+      await page.locator(`.workspace-centre [data-slide-index="${index}"]`).dblclick()
+      await page.waitForTimeout(1500)
+      await assertFullStage(`Double-click on card ${index} leaves the slide fully visible`)
+      await command('view-grid')
+      await page.locator(`.workspace-centre [data-slide-index="${index}"]`).click()
+      await page.getByRole('group', { name: 'View', exact: true }).getByRole('button', { name: 'Slide', exact: true }).click()
+      await page.waitForTimeout(1500)
+      await assertFullStage(`The View switch on card ${index} leaves the slide fully visible`)
+    }
+    assert.equal(await panel.locator('.cm-content').evaluate(node => document.activeElement === node), true)
+    await page.setViewportSize(originalViewport)
+    await previousSlide.click()
+    await assertCurrentSlide('Return to the quotation for keyboard checks', 'sample-quote')
+
     const navSource = await buffer()
     const previewStage = page.locator('.workspace-slide-stage')
     const slideEditor = panel.locator('.cm-content')
@@ -1117,7 +1247,10 @@ window.showFixtureNotice = level => notify('Fixture ' + level, level, 'fixture-t
     await assertCurrentSlide('New slide becomes the current slide before paste', newId)
     await page.waitForFunction(() => document.activeElement?.matches('.workspace-slide-text .cm-content'))
     await page.keyboard.type('Test slide')
-    await panel.locator('.cm-line').filter({ hasText: 'Test slide' }).waitFor()
+    await panel.locator('.cm-line').filter({ hasText: 'Test slide' }).waitFor().catch(async error => {
+      console.error('New slide editor text:', await panel.innerText())
+      throw error
+    })
     await assertCurrentSlide('Typing the new slide title keeps its selection', newId)
     const beforePicture = await buffer()
     await page.evaluate(() => {
@@ -1970,7 +2103,7 @@ window.showFixtureNotice = level => notify('Fixture ' + level, level, 'fixture-t
       const line = view.state.doc.lineAt(view.state.selection.main.head)
       return line.from === at &&
         text.slice(0, at) === before &&
-        /^###[ \t]+\{id=[a-f0-9]{8}\}\n\{list\}\n/.test(text.slice(at)) &&
+        /^###[ \t]+\{id=[a-f0-9]{8}\}\n(?!\s*\{list\})/.test(text.slice(at)) &&
         text.slice(view.state.doc.line(line.number + 2).from) === after
     }, { at: midSlide, before, after }).catch(async error => {
       console.error('Split fixture after accepting New slide:', await page.evaluate(() => {
@@ -2179,14 +2312,14 @@ window.showFixtureNotice = level => notify('Fixture ' + level, level, 'fixture-t
     const addNotes = gallery.getByRole('button', { name: /Add notes to points/ })
     await addNotes.hover()
     await page.waitForFunction(() => {
-      const url = document.querySelector('.workspace-slide-stage iframe')?.src.split('#')[0]
+      const url = document.querySelector('.workspace-slide-stage iframe[title="Slide preview"]')?.src.split('#')[0]
       return /\n  -  (?:\n|$)/.test(window.fixturePreviewText.get(url) ?? '')
     })
     const tried = await page.evaluate(() => {
-      const url = document.querySelector('.workspace-slide-stage iframe').src.split('#')[0]
+      const url = document.querySelector('.workspace-slide-stage iframe[title="Slide preview"]').src.split('#')[0]
       return window.fixturePreviewText.get(url)
     })
-    const annotated = page.frameLocator('.workspace-slide-stage iframe').locator('.slide.active .fl-annotated')
+    const annotated = page.frameLocator('.workspace-slide-stage iframe[title="Slide preview"]').locator('.slide.active .fl-annotated')
     await annotated.waitFor()
     const measured = await annotated.evaluate(`(() => {
       const list = document.querySelector('.slide.active .fl-annotated');
@@ -2275,7 +2408,7 @@ window.showFixtureNotice = level => notify('Fixture ' + level, level, 'fixture-t
     const writesBeforeTry = await page.evaluate(() => window.fixtureWrites)
     await aboveDesign.hover()
     await galleryStage.locator('xpath=self::*[@data-panel-trying="true"]').waitFor()
-    await galleryStage.frameLocator('iframe').locator('section.slide.active[data-id="p3"] .icon-row').waitFor()
+    await galleryStage.frameLocator('iframe[title="Slide preview"]').locator('section.slide.active[data-id="p3"] .icon-row').waitFor()
     assert.equal(await page.evaluate(() => window.fixtureWrites), writesBeforeTry, 'trying the design leaves the write queue alone')
     assert.equal(await page.evaluate(() => window.editorView().state.doc.toString()), beforeTry)
     assert.equal(readFileSync(outline, 'utf8'), beforeTry)
@@ -2286,14 +2419,26 @@ window.showFixtureNotice = level => notify('Fixture ' + level, level, 'fixture-t
     await page.waitForFunction(before => {
       const text = window.editorView()?.state.doc.toString()
       const stage = document.querySelector('.workspace-slide-stage')
-      const url = stage?.querySelector('iframe')?.src.split('#')[0]
+      const url = stage?.querySelector('iframe[title="Slide preview"]')?.src.split('#')[0]
       return text !== before && text === window.savedFixture && text === window.compiledFixture &&
         !stage?.hasAttribute('data-panel-trying') && url && window.fixturePreviewText.get(url) === text
-    }, beforeTry)
+    }, beforeTry).catch(async error => {
+      const stageState = await page.evaluate(before => {
+        const text = window.editorView()?.state.doc.toString()
+        const stage = document.querySelector('.workspace-slide-stage')
+        const frames = [...stage?.querySelectorAll('iframe') ?? []].map(frame => ({
+          shown: !!frame.title, src: frame.src,
+          current: window.fixturePreviewText.get(frame.src.split('#')[0]) === text
+        }))
+        return { changed: text !== before, compiled: text === window.compiledFixture, saved: text === window.savedFixture,
+          trying: stage?.hasAttribute('data-panel-trying'), frames }
+      }, beforeTry)
+      throw new Error(`The applied picture did not reach the stage: ${JSON.stringify(stageState)}`, { cause: error })
+    })
     await gallery.getByRole('button', { name: 'Close', exact: true }).click()
     await page.getByTestId('markdown-toggle').click()
     const stage = inspector.locator('.tw-inspector-stage')
-    const preview = stage.frameLocator('iframe')
+    const preview = stage.frameLocator('iframe[title="Inspector live preview"]')
 
     async function checkLooks(label, slide, geometry) {
       for (const theme of ['light', 'dark']) {
@@ -2306,13 +2451,8 @@ window.showFixtureNotice = level => notify('Fixture ' + level, level, 'fixture-t
       }
       await page.emulateMedia({ colorScheme: 'light' })
     }
-    const frame = await (await stage.locator('iframe').elementHandle()).contentFrame()
-    await frame.waitForFunction(async () => {
-      const image = document.querySelector('section.slide.active[data-id="p3"] .slot-media img')
-      if (!image?.complete || image.naturalWidth === 0) return false
-      await image.decode()
-      return true
-    })
+    await preview.locator('section.slide.active[data-id="p3"] .slot[data-slot-side="above"] > .slot-media img')
+      .evaluate(image => image.decode())
     await checkLooks('picture-above', 'p3', slide => {
       const media = slide.querySelector('.slot[data-slot-side="above"] > .slot-media')
       const row = slide.querySelector('.slot-copy .icon-row')
@@ -2430,7 +2570,7 @@ window.showFixtureNotice = level => notify('Fixture ' + level, level, 'fixture-t
           await stage.locator('xpath=self::*[@data-panel-trying="true"]').waitFor()
           await active.locator(painted).waitFor({ state: 'attached' }).catch(async error => {
             const preview = await stage.evaluate((element, id) => {
-              const url = element.querySelector('iframe')?.src.split('#')[0]
+              const url = element.querySelector('iframe[title="Inspector live preview"]')?.src.split('#')[0]
               const slideText = window.fixturePreviewText.get(url)?.split('### ').find(slide => slide.includes('id=' + id))
               return { trying: element.dataset.panelTrying, url, options: slideText?.split('\n').filter(line => line.startsWith('{')) }
             }, id)
@@ -2449,13 +2589,13 @@ window.showFixtureNotice = level => notify('Fixture ' + level, level, 'fixture-t
             // The editor can finish saving while the stage is still switching from Try to the committed preview.
             await page.waitForFunction(text => {
               const stage = document.querySelector('.tw-inspector-stage')
-              const url = stage?.querySelector('iframe')?.src.split('#')[0]
+              const url = stage?.querySelector('iframe[title="Inspector live preview"]')?.src.split('#')[0]
               return !stage?.hasAttribute('data-panel-trying') && url && window.fixturePreviewText.get(url) === text
             }, variant)
             await active.locator(painted).waitFor({ state: 'attached' })
           } catch (error) {
             const stageState = await stage.evaluate((element, text) => {
-              const src = element.querySelector('iframe')?.src
+              const src = element.querySelector('iframe[title="Inspector live preview"]')?.src
               return { src, trying: element.hasAttribute('data-panel-trying'),
                 committed: !!src && window.fixturePreviewText.get(src.split('#')[0]) === text }
             }, variant)
@@ -2615,11 +2755,31 @@ window.showFixtureNotice = level => notify('Fixture ' + level, level, 'fixture-t
     assert.equal(await sidebar.locator('[data-rc-tab]').last().getAttribute('data-rc-tab'), 'find', 'Find comes after temporary tabs')
     await find.getByRole('tab', { name: 'PowerPoint Imports' }).click()
     await imageSearch.fill('earlier lecture')
-    await outlineSearch.fill('Priorities')
+    // The outline jump needs the loaded workspace and the first compiled slide map.
     await page.waitForFunction(() => {
       const view = window.editorView()
-      return view?.state.doc.lineAt(view.state.selection.main.head).text.includes('Priorities')
+      return window.compiledFixture === view?.state.doc.toString() &&
+        window.compiledRows?.some(row => row.slide_id === 'p1')
     })
+    await outlineSearch.fill('Priorities')
+    try {
+      await page.waitForFunction(() => {
+        const view = window.editorView()
+        return view?.state.doc.lineAt(view.state.selection.main.head).text.includes('Priorities')
+      })
+    } catch (error) {
+      const state = await page.evaluate(() => {
+        const view = window.editorView()
+        return {
+          editorLine: view?.state.doc.lineAt(view.state.selection.main.head).text,
+          outlineRows: [...document.querySelectorAll('.so-slide')].map(row => row.textContent),
+          hits: document.querySelector('[data-so-hitcount]')?.textContent,
+          workspace: document.querySelector('.workspace-view-switch [aria-pressed="true"]')?.getAttribute('aria-label'),
+          query: document.querySelector('.so-search-input')?.value,
+        }
+      })
+      throw new Error('Outline setup for Find failed: ' + JSON.stringify(state), { cause: error })
+    }
     const beforeFind = await caret()
 
     await imageSearch.press('ControlOrMeta+Alt+G')

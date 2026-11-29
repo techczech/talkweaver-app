@@ -44,8 +44,9 @@
 .vx-search > button { display: grid; place-items: center; }
 .vault-explorer kbd { padding: 1px .28rem; border: 1px solid var(--line); border-radius: .24rem; background: var(--paper); color: var(--muted); font: .6875rem var(--font-ui); white-space: nowrap; }
 .vx-seg { display: flex; flex-shrink: 0; align-items: stretch; padding: 2px; border-radius: .48rem; background: var(--paper); border: 1px solid var(--line); }
-.vx-seg button { display: flex; align-items: center; gap: .35rem; padding: 3px .52rem; border: 1px solid transparent; border-radius: .37rem; color: var(--muted); white-space: nowrap; }
+.vx-seg button { background: transparent; display: flex; align-items: center; gap: .35rem; padding: 3px .52rem; border: 1px solid transparent; border-radius: .37rem; color: var(--muted); white-space: nowrap; }
 .vx-seg button[aria-pressed=true] { background: var(--panel); border-color: var(--line-strong); color: var(--ink); font-weight: 650; }
+[data-theme="dark"] .vx-seg button[aria-pressed=true] { background: var(--accent-soft); border-color: var(--focus); }
 .vx-seg button:hover:not(:disabled) { color: var(--ink); }
 .vx-grow { flex: 1; }
 .vx-sort { display: flex; align-items: center; gap: .3rem; color: var(--muted); }

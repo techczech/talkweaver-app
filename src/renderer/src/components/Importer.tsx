@@ -42,6 +42,7 @@ import {
   importRequestsForBatch,
   resetImportDestination,
   setImportDestination,
+  sourceTitle,
   type ImportDestinationOverrides
 } from '../../../shared/importer-batch'
 import {
@@ -50,6 +51,7 @@ import {
   IMPORT_LAYOUT_CHOICES,
   isImportLayout
 } from '../../../shared/importer-layouts'
+import { SplitTalkTitleButton } from './SplitTalkTitleButton'
 import { moveSelection, visibleSlides } from './importerModel'
 import '../ui-kit.css'
 import '../importer.css'
@@ -69,10 +71,6 @@ function slugify(value: string): string {
   return value.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'imported-talk'
 }
 
-function sourceTitle(source: ImportSourceInfo): string {
-  return source.fileName.replace(/\.pptx$/i, '').replace(/[_-]+/g, ' ').trim() || 'Imported talk'
-}
-
 function currentMarkdown(slide: ImportSlideRecord): string {
   return slide.decision.manualOverride?.markdown
     ?? (slide.decision.representation === 'fallback' ? slide.decision.fallbackMarkdown : slide.decision.candidateMarkdown)
@@ -81,7 +79,7 @@ function currentMarkdown(slide: ImportSlideRecord): string {
 function draftOf(slide: ImportSlideRecord): Draft {
   return {
     title: slide.decision.manualOverride?.title ?? slide.decision.title,
-    layout: slide.decision.manualOverride?.layout ?? slide.decision.layout,
+    layout: slide.decision.manualOverride?.layout ?? 'auto',
     representation: slide.decision.manualOverride?.representation ?? slide.decision.representation,
     markdown: currentMarkdown(slide)
   }
@@ -107,6 +105,8 @@ export default function Importer({
   const [sources, setSources] = useState<ImportSourceInfo[]>([])
   const [destinationOverrides, setDestinationOverrides] = useState<ImportDestinationOverrides>({})
   const [title, setTitle] = useState('')
+  const [subtitle, setSubtitle] = useState('')
+  const [splitTitles, setSplitTitles] = useState<Record<string, { title: string; subtitle: string }>>({})
   const [slug, setSlug] = useState('')
   const [topicFolder, setTopicFolder] = useState('')
   const [slideRange, setSlideRange] = useState('')
@@ -241,6 +241,9 @@ export default function Importer({
         return
       }
       if (behaviour === 'append') {
+        if (sources.length === 1 && subtitle.trim()) {
+          setSplitTitles(current => ({ ...current, [sources[0].path]: { title: title.trim(), subtitle: subtitle.trim() } }))
+        }
         setSources((current) => appendImportSources(current, chosen.sources))
         return
       }
@@ -248,11 +251,13 @@ export default function Importer({
       setSources(chosen.sources)
       setDestinationOverrides({})
       setTitle(nextTitle)
+      setSubtitle('')
+      setSplitTitles({})
       setSlug(slugify(nextTitle))
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : String(caught))
     }
-  }, [])
+  }, [sources, subtitle, title])
 
   const chooseDestination = useCallback(async (sourcePath?: string): Promise<void> => {
     setError(null)
@@ -280,6 +285,8 @@ export default function Importer({
       const requests = importRequestsForBatch({
         sources,
         singleTitle: title,
+        singleSubtitle: subtitle,
+        splitTitles,
         singleSlug: slug,
         defaultDestination: topicFolder,
         destinationOverrides,
@@ -308,7 +315,7 @@ export default function Importer({
     } finally {
       setBusy(false)
     }
-  }, [destinationOverrides, reloadRuns, settings, slideRange, slug, sources, title, topicFolder])
+  }, [destinationOverrides, reloadRuns, settings, slideRange, slug, sources, splitTitles, subtitle, title, topicFolder])
 
   const resume = useCallback(async (runId: string): Promise<void> => {
     setBusy(true)
@@ -330,7 +337,9 @@ export default function Importer({
     if (!detail || !selectedSlide || !draft) return
     setBusy(true)
     try {
-      const next = await window.tw.importer.updateSlide(detail.manifest.id, selectedSlide.slideNumber, draft)
+      const { layout, ...fields } = draft
+      const patch = layout === 'auto' && !selectedSlide.decision.manualOverride?.layout ? fields : draft
+      const next = await window.tw.importer.updateSlide(detail.manifest.id, selectedSlide.slideNumber, patch)
       setDetail(next)
       commandRan('importer.apply')
       await reloadRuns()
@@ -446,11 +455,19 @@ export default function Importer({
                     <div className="twi-batch-source"><span>{source.fileName}</span><small>{source.slideCount} slides</small></div>
                     <span className="twi-batch-destination" title={destinationLabel}>{hasOverride ? destinationLabel : `Default · ${destinationLabel}`}</span>
                     <button className="tw-btn tw-btn--sm" type="button" aria-label={`Choose destination for ${source.fileName}`} onClick={() => void chooseDestination(source.path)}><FolderOpen /> Choose folder</button>
+                    {splitTitles[source.path] ? <small>{splitTitles[source.path].title} · {splitTitles[source.path].subtitle}</small>
+                      : <SplitTalkTitleButton title={sourceTitle(source)} disabled={busy}
+                        onSplit={(title, subtitle) => setSplitTitles(current => ({ ...current, [source.path]: { title, subtitle } }))} />}
                     {hasOverride ? <button className="tw-btn tw-btn--sm" type="button" aria-label={`Reset destination for ${source.fileName} to default`} onClick={() => setDestinationOverrides((current) => resetImportDestination(current, source.path))}><RotateCcw /> Reset to default</button> : null}
                   </div>
                 })}</div> : null}
                 <div className="twi-form-grid">
                   <label>Talk title<input disabled={sources.length > 1} value={sources.length > 1 ? 'Taken from each file name' : title} onChange={(event) => { setTitle(event.target.value); setSlug(slugify(event.target.value)) }} /></label>
+                  {sources.length === 1 && <>
+                    <label>Subtitle<input value={subtitle} disabled={busy} onChange={event => setSubtitle(event.currentTarget.value)} /></label>
+                    <SplitTalkTitleButton title={title} subtitle={subtitle} disabled={busy}
+                      onSplit={(title, subtitle) => { setTitle(title); setSubtitle(subtitle); setSlug(slugify(title)) }} />
+                  </>}
                   <label>File name<input disabled={sources.length > 1} value={sources.length > 1 ? 'Generated for each talk' : slug} onChange={(event) => setSlug(slugify(event.target.value))} /></label>
                   <label>Destination folder<div className="twi-folder-input"><input value={topicFolder} onChange={(event) => setTopicFolder(event.target.value)} placeholder="Vault root" /><button className="tw-btn tw-btn--sm" type="button" onClick={() => void chooseDestination()}><FolderOpen /> Choose destination</button></div></label>
                   <label>Slides<input value={slideRange} onChange={(event) => setSlideRange(event.target.value)} placeholder="All, or 1-12, 16, 20-24" /></label>

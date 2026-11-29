@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useReducer, useRef, useState } from 'react'
 import { isMap, parseDocument } from 'yaml'
 import { isFrontmatterDelimiter, type FrontmatterEdit } from '../../../shared/frontmatter-editor'
+import { withTalkHeading } from '../../../shared/title-subtitle'
+import { TALK_TITLES_RECONCILED } from '../extensions/talkTitleActions'
+import type { RunTalkOpenStep } from '../lib/talkSelection'
 import { notify } from '../lib/notify'
 
 interface MetadataField {
@@ -15,11 +18,12 @@ interface PendingField {
   field: MetadataField
   value: string
   staged: boolean
+  raw: boolean
   timer?: ReturnType<typeof setTimeout>
   refused?: boolean
 }
 
-export type CommitMetadata = (path: string, edits: FrontmatterEdit[], bases?: MetadataField[]) => boolean
+export type CommitMetadata = (path: string, edits: FrontmatterEdit[], bases?: MetadataField[], editHeading?: (text: string) => string) => boolean
 
 function fieldEdit(field: MetadataField, value: string, raw = false): FrontmatterEdit {
   return { key: field.key, aliases: field.aliases, value: value === '' ? null : value, raw }
@@ -67,6 +71,12 @@ export function useTalkMetadata(path: string | undefined, commit: CommitMetadata
     redraw()
   }, [])
 
+  useEffect(() => {
+    const clearTitle = () => { if (edits.current.has('title')) remove(['title']) }
+    window.addEventListener(TALK_TITLES_RECONCILED, clearTitle)
+    return () => window.removeEventListener(TALK_TITLES_RECONCILED, clearTitle)
+  }, [remove])
+
   const commitText = useCallback((key: string, retryFrom?: MetadataField): boolean => {
     const pending = edits.current.get(key)
     const { path, commit } = wiring.current
@@ -90,14 +100,15 @@ export function useTalkMetadata(path: string | undefined, commit: CommitMetadata
     pending.timer = setTimeout(() => commitText(pending.field.key), 600)
   }, [commitText])
 
-  function type(field: MetadataField, value: string, staged = false): void {
+  function type(field: MetadataField, value: string, raw = false): void {
     if (!path || wiring.current.path !== path) return
     clearTimeout(edits.current.get(field.key)?.timer)
     if (value === field.value) {
       remove([field.key])
       return
     }
-    const pending = { field, value, staged }
+    const staged = raw || field.key === 'title'
+    const pending = { field, value, staged, raw }
     edits.current.set(field.key, pending)
     if (!staged && !saving.current) scheduleText(pending)
     redraw()
@@ -106,6 +117,7 @@ export function useTalkMetadata(path: string | undefined, commit: CommitMetadata
   function choose(field: MetadataField, value: string): void {
     if (!path || wiring.current.path !== path) return
     if (edits.current.get(field.key)?.value !== value) type(field, value)
+    if (field.key === 'title') return
     commitText(field.key, field)
   }
 
@@ -117,19 +129,20 @@ export function useTalkMetadata(path: string | undefined, commit: CommitMetadata
     return committed
   }, [commitText])
 
-  const stagedFields = useCallback(() => [...edits.current.values()].filter(field => field.staged), [])
-  const save = useCallback(async (): Promise<boolean> => {
+  const stagedFields = useCallback((keepTitleDraft = false) => [...edits.current.values()]
+    .filter(field => field.staged && (!keepTitleDraft || field.field.key !== 'title')), [])
+  const save = useCallback(async (keepTitleDraft = false, runStep?: RunTalkOpenStep): Promise<boolean> => {
     const { path, commit, settle } = wiring.current
-    const staged = stagedFields()
+    const staged = stagedFields(keepTitleDraft)
     if (!path || staged.length === 0) return true
     if (saving.current) return false
-    const invalid = staged.filter(({ value }) => !validStructuredValue(value))
+    const invalid = staged.filter(({ value, raw }) => raw && !validStructuredValue(value))
     if (invalid.length) {
       notify(`Check the YAML for ${changedFields(invalid)}. Indent each continuation line and fix any incomplete values.`, 'warning')
       return false
     }
     const fields = staged.map(({ field }) => field)
-    if (!commit(path, staged.map(({ field, value }) => fieldEdit(field, value, true)), fields)) {
+    if (!commit(path, staged.map(({ field, value, raw }) => fieldEdit(field, value, raw)), fields)) {
       notify(`Couldn’t apply the changes to ${changedFields(staged)}. Check the values in Markdown, then re-enter your changes.`, 'warning')
       return false
     }
@@ -138,9 +151,11 @@ export function useTalkMetadata(path: string | undefined, commit: CommitMetadata
     saving.current = true
     setBusy(true)
     try {
-      await settle()
+      const flush = settle()
+      await (runStep ? runStep(flush) : flush)
       return true
-    } catch {
+    } catch (error) {
+      if (runStep) throw error
       return false
     } finally {
       saving.current = false
@@ -153,9 +168,9 @@ export function useTalkMetadata(path: string | undefined, commit: CommitMetadata
     }
   }, [remove, scheduleText, stagedFields])
 
-  const guard = useCallback((signal?: AbortSignal): boolean | Promise<boolean> => {
+  const guard = useCallback((signal?: AbortSignal, keepTitleDraft = false, runStep?: RunTalkOpenStep): boolean | Promise<boolean> => {
     if (reply.current || saving.current || signal?.aborted || !flushText()) return false
-    const staged = stagedFields()
+    const staged = stagedFields(keepTitleDraft)
     if (staged.length === 0) return true
     if (signal) void window.tw.talk.ackCloseRequest?.()
     const cancel = () => reply.current?.('stay')
@@ -168,14 +183,14 @@ export function useTalkMetadata(path: string | undefined, commit: CommitMetadata
       reply.current = null
       setQuestion(null)
       if (choice === 'stay' || signal?.aborted) return false
-      if (choice === 'save') return await save() && !signal?.aborted && flushText() && stagedFields().length === 0
+      if (choice === 'save') return await save(keepTitleDraft, runStep) && !signal?.aborted && flushText() && stagedFields(keepTitleDraft).length === 0
       remove(staged.map(({ field }) => field.key))
       return true
     })
   }, [flushText, remove, save, stagedFields])
 
   const afterLeave = useCallback((action: () => void) => {
-    const result = guard()
+    const result = guard(undefined, true)
     if (result === true) action()
     else if (result !== false) void result.then(allowed => { if (allowed) action() })
   }, [guard])
@@ -183,6 +198,13 @@ export function useTalkMetadata(path: string | undefined, commit: CommitMetadata
   return {
     value: (field: MetadataField) => edits.current.get(field.key)?.value ?? field.value,
     type, choose, commitText, guard, afterLeave, save, busy,
+    titleDraft: edits.current.has('title'),
+    splitTitle(title: string, subtitle: string, originalTitle: string, fields: MetadataField[]): void {
+      if (!path || wiring.current.path !== path || saving.current) return
+      const replacements = fields.map(field => fieldEdit(field, field.key === 'title' ? title : subtitle))
+      if (commit(path, replacements, fields, text => withTalkHeading(text, title, originalTitle))) remove(['title', 'subtitle'])
+      else notify('Couldn’t split the title. Check the current title and subtitle and try again.', 'warning')
+    },
     hasStaged: () => stagedFields().length > 0,
     isAsking: () => reply.current !== null,
     staged: changedFields(stagedFields()),

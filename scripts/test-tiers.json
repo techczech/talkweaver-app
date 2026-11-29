@@ -8,6 +8,8 @@
     "test:section-colours-views-dom runs its print group only where pdfinfo and pdftoppm (poppler) are installed (the laptop); elsewhere it skips that group with a message and runs the rest."
   ],
   "unit": [
+    "test:editor-save-recovery",
+    "test:open-talk-status",
     "test:tier-working-tree",
     "test:command-task-menus",
     "test:object-removal",
@@ -79,6 +81,7 @@
     "test:recording-storage",
     "test:recording-storage:s3",
     "test:transcription-setup",
+    "test:talk-metadata-cli",
     "test:setup-cli",
     "test:ffmpeg-source-bundle",
     "test:handout-publishing",
@@ -457,6 +460,7 @@
     "test:slide-font-coverage"
   ],
   "dom": [
+    "test:unsaved-editor:dom",
     "test:publish-history:dom",
     "test:command-groups:dom",
     "test:editor-title-enter-objects:dom",
@@ -464,6 +468,7 @@
     "test:icon-svg-raster:dom",
     "test:object-guard-ranges:dom",
     "test:object-markdown-editing:dom",
+    "test:object-editor-parity:dom",
     "test:object-previews:dom",
     "test:video-playback-dom",
     "test:audience-media:dom",
@@ -481,11 +486,13 @@
     "test:saved-text-adoption-dom",
     "test:save-tidy-up-after-undo-dom",
     "test:slide-text-panel:dom",
+    "test:section-slide-text:dom",
     "test:final-check-polish-dom",
     "test:final-check-right-panel-dom",
     "test:redesign-right-panel-dom",
     "test:find-panel:dom",
     "test:design-switch-dom",
+    "test:layout-gallery-stats-dom",
     "test:video-markers-dom",
     "test:crossed-icons-dom",
     "test:video-markers-presenter-dom",
@@ -649,6 +656,7 @@
     "test:vault-gallery:management-repairs:dom",
     "test:vault-gallery:management:dom",
     "test:vault-gallery:refresh:dom",
+    "test:vault-gallery:index-refresh:dom",
     "test:vault-gallery:busy:dom",
     "test:vault-gallery:states:dom",
     "test:vault-gallery:browser-final:dom",
@@ -727,6 +735,7 @@
         ],
         "tests": [
           "test:rich-editor-roundtrip:dom",
+          "test:plain-view-talk-details",
           "test:plain-view-editor",
           "test:plain-view-type",
           "test:editor-fold-gutter"
@@ -765,6 +774,7 @@
           "test:slide-strip-follow",
           "test:pathways-docked-dom",
           "test:workspace-pathways-dom",
+          "test:talk-tab-live-save-dom",
           "test:overview-dom"
         ]
       },
@@ -1025,6 +1035,7 @@
     "test:outline-disk-guard:e2e",
     "test:large-deck:e2e",
     "test:slide-preview-speed:e2e",
+    "test:layout-gallery-speed:e2e",
     "test:audience-widgets:e2e",
     "test:slide-video-seek:e2e",
     "test:video-markers-presenter:e2e",

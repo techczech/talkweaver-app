@@ -15,6 +15,7 @@ import * as path from 'node:path'
 import vm from 'node:vm'
 import { transformSync } from 'esbuild'
 import * as vaultPaths from '../src/main/vault-paths.ts'
+import { editFrontmatterText } from '../src/shared/frontmatter-editor.ts'
 import { canonicalOutlinePath } from '../src/main/outline-identity.ts'
 import { pickOutlineName } from '../src/main/talk-scan.mjs'
 import { mkdirBelowRoot, writableRoot } from '../src/main/vault-availability.ts'
@@ -95,8 +96,9 @@ function loadHandlers(fixture, hooks = {}) {
     invalidateTalkCache: (root) => invalidated.push(root), invalidateVaultCaches: (root) => invalidated.push(root),
     otherEditorHolding: () => null, editorWindows: new Map(), galleryEpoch: 0, establishedGalleryClaims: new Map(), galleryClaimEpochs: new Map(), galleryReservations: new Map(),
     vaultOfRoot: () => null, resolveNewTalkDefaults: () => ({ defaults: {} }), metadataDefaults: () => ({}), talkFolderRelOf: () => '', applyMetadataDefaults: () => ({ edits: [] }),
-    parseFrontmatterPairs: () => [], normaliseMetadataDefaults: () => ({}), METADATA_REGISTRY: {}, editFrontmatterText: (text) => text,
+    parseFrontmatterPairs: () => [], normaliseMetadataDefaults: () => ({}), METADATA_REGISTRY: {}, editFrontmatterText,
   }
+  context.editorJournalSources = new Map()
   vm.createContext(context)
   const start = source.indexOf('const movedEditorReceipts =')
   vm.runInContext(code(source.slice(start, source.indexOf('const galleryReservations =', start))).replace(/\b(const|let) (managementMutations|movedEditorReceipts) =/g, 'var $2 ='), context)
@@ -192,6 +194,17 @@ try {
     assert.equal(answer.path, path.join(root, 'Work/talk1'))
     assert.match(read(root, TALK), /^title: "Talk1"$/m)
     assert.match(read(root, TALK), /handout_url/)
+  })
+  await check('Rename, same slug: a replacement with the requested title is still refused', async vault => {
+    fs.writeFileSync(path.join(vault.root, 'assets/talk1/talk1-outline.md'), '---\ntitle: "Talk1"\n---\n# Protected twin\n')
+    let frozen
+    const app = loadHandlers(vault, { park: behindLock(() => {
+      linkInPlaceOf(vault.root, 'Work', 'assets')
+      frozen = snapshot(vault.base)
+    }) })
+    assert.equal(await app.call('rename-talk', outlineAt(vault.root), 'Talk1'), null)
+    assert.deepEqual(snapshot(vault.base), frozen)
+    assert.deepEqual(app.invalidated, [])
   })
 
   // ── Rename, open talk: the writer asks before the window is asked to apply. ──

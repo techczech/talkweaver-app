@@ -43,7 +43,11 @@ export interface HandoffSource {
 export function buildHandoffPrompt(aspect: string, source: HandoffSource, goal: string): string {
   const { path, slide } = source
   const file = `Talk file: ${path}`
-  const instruction = 'Use the talkweaver skill and edit the talk’s Markdown file directly. Save the file once. TalkWeaver will show the changes for review. Tell me in one or two sentences what you changed.'
+  const instruction = [
+    'Use the talkweaver skill. Before writing, run talkweaver talk status on the outline and check its Git history for edits in the last two hours.',
+    'If it is open, was recently edited, or either check fails, write the change to scratchpad/agent-proposal-<time>.md in the talk folder. Keep the outline untouched and tell me where to find the proposal.',
+    'If both checks pass, apply the change to a fresh read of the outline and tell me what you changed.',
+  ].join('\n')
   const wish = goal.trim() ? `What I want: ${goal.trim()}` : ''
   if (source.scratch) {
     const item = source.scratch

@@ -1,6 +1,6 @@
 // ADR-0045 ST1 / LO1 / LO2 / GR1: real hidden Electron, synthetic talk, real writer and Undo.
 import assert from 'node:assert/strict'
-import { openTalkByTitle } from './lib/talklist.mjs'
+import { showSlidesSidebar, openTalkByTitle } from './lib/talklist.mjs'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -118,7 +118,7 @@ try {
   assert.ok(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().every(win => !win.isVisible())))
   await openTalkByTitle(page, 'Garden structure')
   await page.locator('.workspace-view-titlebar').waitFor()
-  await page.getByRole('tab', { name: 'Slides', exact: true }).click()
+  await showSlidesSidebar(page)
   const panel = page.locator('.tw-structure-panel')
   const outlineButton = page.getByRole('button', { name: 'Show slides as an outline' })
   await outlineButton.click()

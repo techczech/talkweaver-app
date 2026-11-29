@@ -37,6 +37,10 @@ const NARROW = 900
 
 export default function VaultGallery({ revision, onClose, onOpen, management, talkTitle, initialLocation }: Props) {
   const [managementRevision, setManagementRevision] = useState(0)
+  // The catalogue is the vault index's last snapshot. A move or rename made here refreshes that index behind the
+  // gallery's own reload, which can arrive first and show the old place; read the catalogue again once a refresh ends.
+  const [indexRevision, setIndexRevision] = useState(0)
+  useEffect(() => window.tw.vault.onTalksBatch?.(({ done }) => { if (done) setIndexRevision(n => n + 1) }), [])
   const [reloads, setReloads] = useState(0)
   const [catalogue, setCatalogue] = useState<GalleryCatalogue | null>(null)
   const [vaultId, setVaultId] = useState<string | null>(initialLocation?.vaultId ?? null)
@@ -127,7 +131,7 @@ export default function VaultGallery({ revision, onClose, onOpen, management, ta
       }
     }).catch(e => { if (generation.current === token) setError(String(e)) })
     return () => { generation.current++ }
-  }, [revision, managementRevision])
+  }, [revision, managementRevision, indexRevision])
   useEffect(() => () => { authority.current = null }, [])
 
   const vault = catalogue?.vaults.find(v => v.id === vaultId)

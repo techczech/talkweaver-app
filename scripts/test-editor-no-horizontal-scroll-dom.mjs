@@ -74,7 +74,7 @@ function Fixture({ path, outlinePath }) {
   window.showLeft = showLeft
   return <div className="app-shell">
     {left ? <div className="sidebar-wrap" data-sidebar data-slides-mode="outline" ref={setHost}
-      style={{ width: 'min(400px, 28vw)' }} /> : <div className="sidebar-rail" />}
+      style={{ width: 'min(400px, 28vw)' }} /> : <div style={{ flex: "0 0 34px" }} />}
     <WorkspaceLayout activeTalk={{ name: 'Width fixture', path, outlinePath, slug: 'width', title: 'Width fixture' }}
       vaultRoot={path} defaultView="outline" leftSidebarShown={left} leftPreviewsHost={left ? host : null} slidesPanelView="outline" />
   </div>

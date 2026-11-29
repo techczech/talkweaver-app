@@ -1,7 +1,8 @@
-import { parseSiteRecord, SITE_RECORD_PATH } from './site-record'
 import './security-startup'
 // Second: the test-only network overrides are decided here, before the instance lock and any profile read.
 import { testNetworkOverride } from './test-network-startup'
+import { parseSiteRecord, SITE_RECORD_PATH } from './site-record'
+import { readYamlScalarText } from '../../compiler/scripts/lib/simple-yaml.mjs'
 import { transcriptPath as transcriptPathForAlignment } from './recording-paths'
 import { modelPin as modelPinForAlignment } from './alignment-models'
 import { createAlignmentService } from './alignment-service'
@@ -72,6 +73,12 @@ if (SETTINGS_ARGS) app.dock?.hide()
 // same module as the Settings card. No window and no instance lock, like `settings`: it runs beside an open app.
 const AGENT_ARGS = SETUP_ARGS || SETTINGS_ARGS ? null : agentArguments(process.argv, Boolean(process.defaultApp))
 if (AGENT_ARGS) app.dock?.hide()
+import { parseTalkMetadataArgs, runTalkMetadataCli } from './talk-metadata-cli'
+import { createOpenTalkRegistry, runTalkStatusCli } from './open-talks'
+const TALK_ARGS = commandArguments(process.argv, Boolean(process.defaultApp), 'talk')
+const talkCommand = TALK_ARGS ? parseTalkMetadataArgs(TALK_ARGS) : null
+const talkNeedsLock = talkCommand?.kind === 'metadata' && talkCommand.edits.length > 0
+if (TALK_ARGS) app.dock?.hide()
 const PUBLISH_ARGS = commandArguments(process.argv, Boolean(process.defaultApp), 'publish')
 const PUBLISH_COMMAND = PUBLISH_ARGS ? parsePublishArgs(PUBLISH_ARGS) : null
 const publishNeedsLock = PUBLISH_COMMAND?.command === 'publish' || PUBLISH_COMMAND?.command === 'dry-run'
@@ -82,12 +89,12 @@ if (PUBLISH_ARGS) app.dock?.hide()
 // memory. The lock is Electron's, held per user-data folder, so a run started with its own
 // --user-data-dir (every e2e harness) is unaffected. A second launch on the same folder hands
 // over to the first (its window comes forward) and quits before it touches anything.
-// Setup and headless publishing use a quiet lock request. A publish that loses the lock uses
+// Setup, publishing and metadata writes use a quiet lock request. A publish that loses the lock uses
 // the primary's local socket for the operation and its replies.
 const SETUP_LOCK_DATA = { talkweaverSetup: true }
-const holdsInstanceLock = SETTINGS_ARGS || AGENT_ARGS || (PUBLISH_ARGS && !publishNeedsLock)
-  ? false : app.requestSingleInstanceLock(SETUP_ARGS || publishNeedsLock ? SETUP_LOCK_DATA : undefined)
-if (PUBLISH_COMMAND || SETTINGS_ARGS || AGENT_ARGS) {
+const holdsInstanceLock = SETTINGS_ARGS || AGENT_ARGS || (PUBLISH_ARGS && !publishNeedsLock) || (TALK_ARGS && !talkNeedsLock)
+  ? false : app.requestSingleInstanceLock(SETUP_ARGS || publishNeedsLock || talkNeedsLock ? SETUP_LOCK_DATA : undefined)
+if (PUBLISH_COMMAND || SETTINGS_ARGS || AGENT_ARGS || TALK_ARGS) {
   // A command runs without an editor window and exits when it has answered.
 } else if (SETUP_ARGS) {
   if (!holdsInstanceLock) {
@@ -223,11 +230,12 @@ import { createHtmlCapture } from './scratchpad-html-capture'
 import { researchCaptureHandler, researchRevealHandler, researchReadHandler } from './agent-verbs'
 import { createOutlineDiskGuard } from './outline-disk-guard'
 import { createOutlineSlideMerge } from './outline-slide-merge'
+import { createEditorJournal, editorTextHash } from './editor-journal'
 import { createOutlineRecovery } from './outline-recovery'
 import { createDirectoryWatcherRegistry } from './talkTextWatchers'
 import type { PresenterShareLinkUpdate } from '../preload/index'
 import type { OutlineDiskChange } from '../shared/outline-disk-change'
-import { type Dirent, fstatSync, existsSync, lstatSync, readdirSync, statSync, readFileSync, writeFileSync, mkdirSync, realpathSync, cpSync, rmSync, renameSync, createReadStream, constants as fsConstants, mkdtempSync, openSync, readSync, closeSync, writeSync } from 'fs'
+import { type Dirent, fstatSync, existsSync, lstatSync, readdirSync, statSync, readFileSync, writeFileSync, mkdirSync, realpathSync, cpSync, rmSync, renameSync, createReadStream, constants as fsConstants, mkdtempSync, openSync, readSync, closeSync, writeSync, watchFile } from 'fs'
 import { createHash, randomBytes, randomUUID } from 'crypto'
 import { execFile, execFileSync, spawn, type ChildProcessByStdio } from 'child_process'
 import type { Readable } from 'stream'
@@ -238,6 +246,7 @@ import { thumbKeysIn } from './thumb-key-resolution'
 import { createVariantThumbnailHandler, createVariantThumbnailRenderer, mediaFingerprint, variantThumbnailBatchScope } from './layout-variant-thumbnail'
 import {
   assetSidecarPath,
+  outlineInVault,
   outlineRefusal,
   outlineSaveRefusal,
   thumbCacheDir
@@ -376,7 +385,7 @@ import {
   type MetadataDefaults
 } from '../shared/metadata-surfaces'
 import { WORKSPACE_VIEWS, type SlideTabView, type SlidesPanelView, type WorkspaceView } from '../shared/workspace-view'
-import { editFrontmatterText } from '../shared/frontmatter-editor'
+import { editFrontmatterText, type FrontmatterEdit } from '../shared/frontmatter-editor'
 import { commandElectronAccelerator, menuCommands } from '../shared/command-registry'
 import { registerVaultIpc } from './vault-ipc'
 import { registerTalkIpc } from './talk-ipc'
@@ -485,7 +494,8 @@ import { readRegistryStrict, registryOrigin, type RegistryOrigin } from './regis
 import { slimHandoutHtml } from './handout-slimming'
 import { buildRunHandoutHtml, placedRunExtras, runCompileOption, runForHandoutOf, runHandoutSourceFrom, withRunExtraIds, type HandoutPagesJob, type HandoutPagesResult, type RunExtrasModel, type RunCompileOption, type RunForHandout, type RunHandoutSource } from './handout-pages'
 import { createPrepareTalkOffThread } from './prepare-talk-off-thread'
-import { createPreviewVariantFiles, openPreviewVariant, regularVariantFile, usablePreviewVariant, type PreviewVariant } from './preview-variant'
+import { createPreviewVariantFiles } from './preview-variant'
+import { createSearchIndexPersistence, sweepStaleSearchIndexTemps } from './search-index-persistence'
 import { createSearchRowsPreparation, StaleSearchRowsError } from './search-rows-off-process'
 import { writeGeneratedFile } from './generated-file-write'
 import { forkCompileChild, forkHandoutPagesChild, forkHtmlPageImportChild, forkLivePageCaptureChild } from './prepare-talk-utility-process'
@@ -547,8 +557,8 @@ import { testLoopbackAllowance } from './live-page-policy'
 import { handoutHomeDetails, handoutHomePostwork, handoutHomePrework } from '../shared/handout-home'
 import { canonicalToolsView, historyResultsRefusal, isOpenableToolsView, parseToolsRunRef, type ToolsRunRef, type ToolsView } from '../shared/tools-views'
 
-const slidePreviewStore = createSlidePreviewStore(8)
-const authoringPreviewStore = createSlidePreviewStore(8)
+const slidePreviewStore = createSlidePreviewStore(2, 48 * 1024 * 1024)
+const authoringPreviewStore = createSlidePreviewStore(4, 16 * 1024 * 1024)
 
 // Simple JSON config — avoids ESM/CJS issues with electron-store
 type Config = {
@@ -708,8 +718,19 @@ const vaultRegistry = createVaultRegistry({ read: () => readConfig(), write: (pa
 // at the folder right before it (writableRoot / mkdirBelowRoot): a moved vault folder is never
 // re-created.
 const vaultServiceProbe = { home: homedir(), exists: (p: string) => existsSync(p), realpath: (p: string) => realpathSync(p) }
+const vaultFolderProbe = nodeAvailabilityProbe(homedir())
+// Fixture runs can touch this file after opening an editor to exercise the real probe timeout.
+const vaultProbeTrigger = (!app.isPackaged || E2E) ? process.env.TW_TEST_VAULT_PROBE_TRIGGER : undefined
+let vaultProbePausedUntil = 0
 const vaultAvailability = createVaultAvailability({
-  probe: nodeAvailabilityProbe(homedir()),
+  probe: vaultProbeTrigger ? {
+    ...vaultFolderProbe,
+    async state(path) {
+      const remaining = vaultProbePausedUntil - Date.now()
+      if (remaining > 0) await new Promise(resolve => setTimeout(resolve, remaining))
+      return vaultFolderProbe.state(path)
+    },
+  } : vaultFolderProbe,
   serviceOf: (root) => serviceFor(root, vaultServiceProbe),
   serviceFromPath: (root) => serviceFor(root, { home: homedir(), exists: () => false }),
   readLastGood: () => readConfig().vaultLastSeen,
@@ -1455,7 +1476,9 @@ function createWindow(): BrowserWindow {
     galleryAdmission.cancel(wcId)
     movedEditorReceipts.delete(wcId)
     retiredMovePaths.delete(wcId)
+    editorJournalSources.delete(wcId)
     editorWindows.delete(wcId)
+    openTalks.set(wcId, null)
     if (mainWindow === win) mainWindow = editorWindows.size ? [...editorWindows.values()][0].win : null
   })
 
@@ -1467,6 +1490,11 @@ function createWindow(): BrowserWindow {
 // last-focused editor window (fallback target + activate). Every "same talk" comparison is by file
 // identity (outline-identity.ts), resolved at the comparison, so an alias or a replaced inode matches.
 const editorWindows = new Map<number, EditorWindowEntry<BrowserWindow>>()
+const openTalkRegistryPath = join(app.getPath('userData'), 'open-talks.json')
+const openTalks = createOpenTalkRegistry(openTalkRegistryPath, {
+  machine: hostname(), pid: process.pid,
+  onError: (error) => console.error('[open-talks]', error),
+})
 // Main-owned exclusions last across awaited filesystem operations.
 type MoveReceipt = {from:string; to:string; root:string; rootKey:string; fileKey:string; epoch:number; settled:boolean; retired?:boolean; adoptionRevision?:number; movedText?:string}
 const movedEditorReceipts = new Map<number, MoveReceipt>()
@@ -1495,21 +1523,42 @@ function reserveManagementMutation(owner: number, paths: string[]): (() => void)
 }
 const galleryReservations = new Map<number, string|null>()
 const galleryClaimEpochs = new Map<number, number>()
-const establishedGalleryClaims = new Map<number,{vaultId:string;root:string;path:string;dev:number;ino:number;revoked:boolean}>()
+const establishedGalleryClaims = new Map<number, {
+  vaultId: string; root: string; path: string; dev: number; ino: number; revoked: boolean; unavailable?: boolean
+}>()
 function renewEstablishedGalleryClaims() {
-  for (const [id,claim] of establishedGalleryClaims) {
+  for (const [id, claim] of establishedGalleryClaims) {
     if (claim.revoked) continue
-    const entry = editorWindows.get(id), vault = vaultRegistry.get(claim.vaultId)
+    const entry = editorWindows.get(id)
+    const vault = vaultRegistry.get(claim.vaultId)
+    const pending = galleryReservations.has(id)
+    if (!entry || entry.win.isDestroyed() || (!pending && entry.outlinePath !== claim.path) ||
+        !vault?.open || vault.root !== claim.root) {
+      claim.revoked = true
+      continue
+    }
+    if (vaultAvailability.isUnavailable(claim.vaultId)) {
+      claim.unavailable = true
+      continue
+    }
     try {
-      if(realpathSync(claim.root)!==claim.root)throw Error('Root path replaced')
+      if (realpathSync(claim.root) !== claim.root) {
+        claim.revoked = true
+        continue
+      }
       const root = statSync(claim.root)
-      if(!Number.isSafeInteger(root.dev) || !Number.isSafeInteger(root.ino))throw Error('Unsafe identity precision')
-      const pending=galleryReservations.has(id)
-      if (!entry || entry.win.isDestroyed() || (!pending && entry.outlinePath !== claim.path) || !vault?.open ||
-          vault.root !== claim.root || vaultAvailability.isUnavailable(claim.vaultId) || root.dev !== claim.dev || root.ino !== claim.ino ||
-          otherEditorHolding(claim.path,entry.win)) throw Error('Revoked')
-      if (!pending) galleryClaimEpochs.set(id,galleryEpoch)
-    } catch {claim.revoked=true}
+      if (!Number.isSafeInteger(root.dev) || !Number.isSafeInteger(root.ino) ||
+          root.dev !== claim.dev || root.ino !== claim.ino || otherEditorHolding(claim.path, entry.win)) {
+        claim.revoked = true
+        continue
+      }
+    } catch {
+      // An identity we cannot check is no permission to write. Try again on the next save.
+      claim.unavailable = true
+      continue
+    }
+    claim.unavailable = false
+    if (!pending) galleryClaimEpochs.set(id, galleryEpoch)
   }
 }
 const liveWindow = (win: BrowserWindow): boolean => !win.isDestroyed()
@@ -1907,6 +1956,16 @@ async function checkVaultAvailability(force = false): Promise<boolean> {
     }
   }
   return changed
+}
+function watchTestVaultProbeTrigger(path: string): void {
+  let resume: ReturnType<typeof setTimeout> | undefined
+  watchFile(path, { interval: 250, persistent: false }, (current, previous) => {
+    if (!current.isFile() || current.mtimeMs === previous.mtimeMs) return
+    vaultProbePausedUntil = Date.now() + 10_000
+    void checkVaultAvailability(true).catch(() => false)
+    clearTimeout(resume)
+    resume = setTimeout(() => { void checkVaultAvailability(true).catch(() => false) }, 10_000)
+  })
 }
 registerVaultSettingsIpc({
   ipcMain,
@@ -2763,7 +2822,7 @@ function outlineFrontmatter(outlinePath: string, mtimeMs: number): OutlineFrontm
       for (const key of ['title', 'subtitle', 'event'] as const) {
         const m = block.match(new RegExp(`^${key}:[ \\t]*(.+)$`, 'm'))
         if (m) {
-          const v = m[1].trim().replace(/^["']|["']$/g, '').trim()
+          const v = readYamlScalarText(m[1]).trim()
           if (v) fm[key] = v
         }
       }
@@ -2869,7 +2928,7 @@ const claimGalleryTalk = createGalleryClaim({epoch:()=>galleryEpoch,resolve:reso
   if (!sender || sender.win.isDestroyed()) return {ok:false, reason:'closed'}
   if (galleryReservations.has(senderId)) return {ok:false, reason:'pending-settlement'}
   const previous = editorWindows.get(senderId)?.outlinePath
-  const result = claimTalkForWindow(senderId, path)
+  const result = claimTalkForWindow(senderId, path, { pendingGallery: true })
   if (result.ok) {
     galleryReservations.set(senderId, previous ?? null)
     galleryClaimEpochs.set(senderId, galleryEpoch)
@@ -3194,7 +3253,7 @@ ipcMain.handle('layout:preview-thumbnails', async () => {
       .map((r) => ({ key: r.render_hash || r.content_hash || r.slide_id || '', layout: r.triggers?.layout ?? r.layout }))
       .filter((s) => s.key)
     const cacheDir = join(app.getPath('userData'), thumbCacheRoot(), cacheSlug)
-    await renderThumbnails({ fullHtml: prepared.model.fullHtml as string, preview: prepared.preview, slides, cacheDir })
+    await renderThumbnails({ fullHtml: prepared.model.fullHtml as string, slides, cacheDir })
 
     // fixture id → its slide's render_hash (the cache key). Structural section/subsection dividers
     // render to `<id>-title`, so accept that fallback exactly like the Reference Deck builder.
@@ -3255,7 +3314,10 @@ ipcMain.handle('icons:search', async (_event, query: string) => {
 ipcMain.handle('icons:brand-points', async (_event, points: unknown) => {
   if (!Array.isArray(points) || points.length > 150 || points.some(point => typeof point !== 'string' || point.length > 1024)) return false
   const mod = await loadIconsModule()
-  return !!mod && points.some(point => !!mod.svglBrandMatch(point, { brandContext: true }))
+  return !!mod && points.some(point => {
+    const authored = point.match(/\{\s*icon\s*=\s*(svgl:[a-z0-9_-]+)\s*\}/i)?.[1]
+    return (authored && Boolean(mod.iconSvg(authored))) || Boolean(mod.svglBrandMatch(point, { brandContext: true }))
+  })
 })
 
 ipcMain.handle('icons:svg', async (_event, key: string) => {
@@ -3288,28 +3350,20 @@ ipcMain.handle('icons:names', async () => {
   }
 })
 
-// Prepared-model memo: talk:compile and talk:thumbnails fire back-to-back on the SAME
-// (outlinePath, content) after every edit-pause debounce, and each prepareSource pass walks and
-// inlines the whole deck. Coalesce simultaneous requests and keep one revision per path/defaults
-// group. Bound retained HTML at 256 MiB (estimated UTF-16 bytes), except one oversized current
-// document retained alone for the follow-up thumbnail request. This is not a total heap limit.
+// Coalesce the compile, navigation preview and thumbnail requests for a revision.
 interface PreparedTalk {
   slug: string
   model: { fullHtml?: unknown; [k: string]: unknown }
   rows: Array<{ [k: string]: unknown }> | null
-  /** sha256 (hex) of markSlidePreviewHtml(model.fullHtml), worked out in the compile's worker thread. */
   previewKey?: string
-  /** The deck as the preview and thumbnails load it: a FILE the compile's process wrote (preview-variant.ts),
-   *  named here by a small descriptor, so the cache never holds a second deck-sized copy. Absent for a
-   *  deck with a remote page on a slide. */
-  preview?: PreviewVariant
-  /** The file may still be in flight when the editor receives its projection rows. */
-  previewReady?: Promise<PreviewVariant | undefined>
+  markedEditorPreview?: true
+  editor?: boolean
 }
 const preparedTalkCache = createPreparedTalkCache<PreparedTalk>({
-  maxEntries: 6,
-  maxBytes: 256 * 1024 * 1024,
-  sizeOf: (entry) => typeof entry.model.fullHtml === 'string' ? entry.model.fullHtml.length * 2 : 0
+  maxEntries: 3,
+  maxBytes: 48 * 1024 * 1024,
+  retainOversized: false,
+  sizeOf: (entry) => !entry.editor ? Infinity : typeof entry.model.fullHtml === 'string' ? entry.model.fullHtml.length * 2 : 0
 })
 
 // Live, variant and share preparations are serialised by preparePass. Separate publishing workers
@@ -3330,13 +3384,6 @@ const prepareTalkOffThread = createPrepareTalkOffThread(join(__dirname, 'prepare
 // Visible authoring work has its own short-lived utility process. An already running deck or
 // design-tile preparation can take seconds and cannot yield partway through its compile.
 const prepareAuthoringSlide = createPrepareTalkOffThread(join(__dirname, 'prepare-talk-worker.js'), forkCompileChild)
-// The folder the compile's process writes preview variants into (preview-variant.ts): emptied at the
-// first compile of a run, then kept to a few recent files. Made on first use (userData is final by then).
-let previewVariantFilesMade: ReturnType<typeof createPreviewVariantFiles> | null = null
-function previewVariantFiles(): ReturnType<typeof createPreviewVariantFiles> {
-  return previewVariantFilesMade ??= createPreviewVariantFiles(join(app.getPath('userData'), 'preview-variants'))
-}
-
 async function prepareTalk(
   outlinePath: string,
   content: string,
@@ -3350,51 +3397,31 @@ async function prepareTalk(
   /** The editor's live-preview compile only (talk:compile): owner window + talk path. A newer request
    *  with the same key drops this one if it is still queued (single-flight.ts). Nothing else passes it. */
   supersedeKey?: string,
-  settings?: { preview?: false; allowedAssetRoots?: string[] }
+  settings?: { preview?: false; editor?: boolean; allowedAssetRoots?: string[] }
 ): Promise<PreparedTalk | null> {
   const compilerDir = getCompilerPath()
   if (!compilerDir) return null
-  statSync(outlinePath) // an outline that is not there fails here, as before (the worker reads its own stat)
+  await statAsync(outlinePath) // still refuse a missing outline before serving a cached compile
   const slug = basename(outlinePath).replace('-outline.md', '')
-  const vaultRoot = vaultRootFor(outlinePath)
   const resolved = resolvePooledRefs(content, outlinePath)
+  const editor = settings?.editor === true || lane === 'prewarm'
   // The allowed media folders are part of what was compiled, so they are part of the cache group.
   const compileOptions = { ...(options ?? {}), allowedAssetRoots: settings?.allowedAssetRoots ?? assetRootsFor(outlinePath) }
-  const group = preparedTalkGroup(outlinePath, defaults, compileOptions)
+  const group = preparedTalkGroup(outlinePath, defaults, compileOptions) + (editor ? '\0editor' : '')
   const key = group + '\0' + createHash('sha256').update(resolved).digest('hex')
   const load = async (gated: <R>(task: () => Promise<R>) => Promise<R>): Promise<PreparedTalk> => {
     if (process.env.TW_REC_TEST === '1') {
       const testGlobal = globalThis as typeof globalThis & { __twPrepareCount?: number }
       testGlobal.__twPrepareCount = (testGlobal.__twPrepareCount ?? 0) + 1
     }
-    // The compile and the per-slide rows run in the compile's own process (prepare-talk-worker.ts),
-    // still inside the gate: one heavy compile at a time, as before.
-    // The live deck and thumbnail compiles get a preview variant. Presenter compiles pass timer
-    // defaults, and handout export opts out explicitly because it uses the compiler defaults.
-    // A folder that is not trusted (preview-variant.ts) turns variants off: no folder is given.
-    const variants = defaults === undefined && settings?.preview !== false ? previewVariantFiles() : undefined
-    // The validated folder and its identity (re-checked now); the worker checks it again before writing.
-    const previewDir = variants && await variants.ready ? variants.folder() ?? undefined : undefined
-    return new Promise<PreparedTalk>((resolve, reject) => {
-      void gated(async () => {
-        const { model, rows, previewKey, previewReady } = await prepareTalkOffThread({ compilerDir, outlinePath, text: resolved, slug, defaults, options: compileOptions, previewDir })
-        const ready = previewReady?.then((preview) => {
-          const variant = variants && previewDir ? usablePreviewVariant(preview, previewDir) : undefined
-          if (variant) variants?.note(variant)
-          return variant
-        })
-        resolve({ slug, model: model as PreparedTalk['model'], rows, previewKey, previewReady: ready })
-        // Keep one preparation in the worker at a time, including its deck-sized write.
-        await ready
-      }).catch(reject)
+    return gated(async () => {
+      const { model, rows, previewKey, markedEditorPreview } = await prepareTalkOffThread({
+        compilerDir, outlinePath, text: resolved, slug, defaults, options: compileOptions, editor
+      })
+      return { slug, model, rows, previewKey, markedEditorPreview, editor }
     })
   }
-  const prepared = await routePreparation(lane, key, group, load, supersedeKey)
-  // Only talk:compile needs the rows before the variant. Consumers of HTML await the descriptor
-  // from that exact preparation and can fall back to the same model if it failed or timed out.
-  return supersedeKey === undefined && prepared.previewReady
-    ? { ...prepared, preview: await prepared.previewReady }
-    : prepared
+  return routePreparation(lane, key, group, load, supersedeKey)
 }
 
 // The background thumbnail lane decides things on its own — defer, skip, evict — and the packaged
@@ -3531,19 +3558,7 @@ function abortSlidePreviews(owner: number): void {
   for (const controller of previews?.values() ?? []) controller.abort()
 }
 
-async function previewDocument(outlinePath: string, content: string, fullHtml: string, signal: AbortSignal, preview?: PreviewVariant): Promise<{ id: string }> {
-  // The compile's process already marked, encoded, hashed and wrote this deck (no remote page on it):
-  // serve that file under its hash, with no whole-deck work or copy here.
-  // A held descriptor of an earlier write of the same key recovers through the newest one noted.
-  const live = preview && previewVariantFiles().check()
-    ? (regularVariantFile(preview) ? preview : previewVariantFiles().current(preview.key))
-    : undefined
-  if (live) {
-    const id = createHash('sha256').update(outlinePath).update('\0').update(content).update('\0').update(live.key).digest('hex').slice(0, 24)
-    previewVariantFiles().note(live)
-    slidePreviewStore.set(id, { file: live.path, variant: live })
-    return { id }
-  }
+async function previewDocument(outlinePath: string, content: string, fullHtml: string, signal: AbortSignal): Promise<{ id: string }> {
   const { key: id, html } = await prepareTalkOffThread.markPreview({ outlinePath, content, fullHtml }, embedPreviewArtwork, signal)
   signal.throwIfAborted()
   slidePreviewStore.set(id, html)
@@ -3560,23 +3575,28 @@ function thumbnailDocumentId(html: string, previewKey?: string): string {
 
 
 
-// ADR-0032 §6 (own slide over sample): the author's CURRENT slide, rendered from outline text with
-// another layout (and options) on it, for the picker's pictures and the Inspector's option pictures.
-// The outline on disk and in the editor is never touched (preview-layout writes nothing). A variant is
-// compiled on the 'variant' lane: UNCACHED (the prepared-talk cache is the live deck's: a variant there
-// would evict the live model and stay retained itself) and on the single-flight prepare gate's
-// BACKGROUND lane (one deck at a time still, but the live deck's compile never waits behind a variant),
-// under the video-free thumbnail media contract when it loads (the 2026-09-15 browser-lane precedent;
-// a failed load is asked again next time, not kept). The model is garbage once the render returns.
+// ADR-0032 §6: design cards show the author's own slide. The focused compiler
+// keeps the outline's palette and section context while building only that slide.
+// Contextual trials keep the selected section of the compiled runtime in the worker.
 const variantMedia = memoiseUntilFailure(browserThumbnailMediaOptions)
 const renderVariantThumbnail = createVariantThumbnailRenderer({
-  prepareTalk: async (outlinePath, content) => prepareTalk(outlinePath, content, undefined, await variantMedia(), 'variant'),
-  render: (opts) => renderThumbnails(opts),
+  prepareTalk: async (outlinePath, content, target) => {
+    const compilerDir = getCompilerPath()
+    const media = await variantMedia()
+    if (!compilerDir) return null
+    const slug = basename(outlinePath).replace('-outline.md', '')
+    const focused = await prepareAuthoringSlide({
+      compilerDir, outlinePath, slug, text: resolvePooledRefs(content, outlinePath),
+      options: { ...media, allowedAssetRoots: assetRootsFor(outlinePath) },
+      authoringSlide: { slideId: target.slideId, headingLine: target.headingLine, thumbnail: true, contextual: true, illustration: target.memoryOnly }
+    }).catch(() => null)
+    return focused?.rows?.length && typeof focused.model.fullHtml === 'string' ? { ...focused, slug } : null
+  },
+  render: (opts) => renderThumbnails({ ...opts, prune: 'layout' }),
   cacheDirFor: (outlinePath, slug) => talkThumbCacheDir(outlinePath, slug),
   urlFor: (slug, name, outlinePath) => thumbUrl(slug, name, vaultIdOf(outlinePath)),
   documentId: (html, previewKey) => thumbnailDocumentId(html, previewKey),
   inputsFingerprint: (outlinePath, content) => {
-    const vaultRoot = vaultRootFor(outlinePath)
     return mediaFingerprint(outlinePath, resolvePooledRefs(content, outlinePath))
   }
 })
@@ -3597,7 +3617,7 @@ ipcMain.handle('conflict:pictures', async (_event, token: unknown, side: unknown
     const rows = (prepared.rows ?? []) as Array<{ slide_id?: string; render_hash?: string; content_hash?: string; thumbnail_hash?: string; layout?: string; triggers?: Record<string, string> }>
     const fullHtml = prepared.model.fullHtml as string
     const slides = thumbnailSlides(rows, thumbnailDocumentId(fullHtml, prepared.previewKey))
-    const rendered = await renderThumbnails({ fullHtml, deckKey: prepared.previewKey, preview: prepared.preview, slides, cacheDir: talkThumbCacheDir(version.outlinePath, prepared.slug), requestKey: `conflict:${_event.sender.id}:${side === 'theirs' ? 'theirs' : 'mine'}` })
+    const rendered = await renderThumbnails({ fullHtml, deckKey: prepared.previewKey, slides, cacheDir: talkThumbCacheDir(version.outlinePath, prepared.slug), requestKey: `conflict:${_event.sender.id}:${side === 'theirs' ? 'theirs' : 'mine'}` })
     const vaultId = vaultIdOf(version.outlinePath)
     const out: Record<string, string> = {}
     for (const row of rows) {
@@ -3613,6 +3633,11 @@ ipcMain.handle('conflict:pictures', async (_event, token: unknown, side: unknown
 
 // The editor's independent slides share the deck compiler and have their own preview document.
 // Other surfaces and slides that need the deck runtime use the full deck and its hash navigation.
+ipcMain.on('slide:cancel-focused-preview', (event, surface: unknown) => {
+  if (surface === 'workspace' || surface === 'detail') {
+    slidePreviewRequests.get(event.sender.id)?.get(`${surface}:slide`)?.abort()
+  }
+})
 ipcMain.handle('slide:render-preview', async (_event, outlinePath: string, outlineContent: string, surface?: unknown, target?: unknown) => {
   const owner = _event.sender.id
   // Slide view and the inspector can both be visible. A newer request replaces
@@ -3628,27 +3653,38 @@ ipcMain.handle('slide:render-preview', async (_event, outlinePath: string, outli
   try {
     if (target != null) {
       if ((scope !== 'workspace' && scope !== 'detail') || typeof target !== 'object' || outlineRefused(outlinePath)) return null
-      const { slideId, headingLine } = target as { slideId?: unknown; headingLine?: unknown }
+      const { slideId, headingLine, fallbackToDeck } = target as { slideId?: unknown; headingLine?: unknown; fallbackToDeck?: unknown }
       const compilerDir = getCompilerPath()
       if (compilerDir && typeof slideId === 'string' && slideId) {
         const focused = await prepareAuthoringSlide({
           compilerDir, outlinePath, text: resolvePooledRefs(outlineContent, outlinePath),
           slug: basename(outlinePath).replace('-outline.md', ''),
           options: { allowedAssetRoots: assetRootsFor(outlinePath) },
-          authoringSlide: { slideId, ...(typeof headingLine === 'number' && Number.isSafeInteger(headingLine) && headingLine > 0 ? { headingLine } : {}) }
+          authoringSlide: { slideId, contextual: fallbackToDeck === true, ...(typeof headingLine === 'number' && Number.isSafeInteger(headingLine) && headingLine > 0 ? { headingLine } : {}) }
         }, controller.signal).catch(() => null)
         if (controller.signal.aborted) return null
-        if (focused?.previewKey && typeof focused.model.fullHtml === 'string' && typeof focused.model.slideId === 'string') {
-          authoringPreviewStore.set(focused.previewKey, focused.model.fullHtml)
-          return slidePreviewUrl(focused.previewKey, focused.model.slideId)
+        if (typeof focused?.model.fullHtml === 'string' && typeof focused.model.slideId === 'string') {
+          const marked = focused.previewKey
+            ? { key: focused.previewKey, html: focused.model.fullHtml }
+            : await prepareAuthoringSlide.markPreview({
+                outlinePath, content: outlineContent, fullHtml: focused.model.fullHtml
+              }, embedPreviewArtwork, controller.signal)
+          controller.signal.throwIfAborted()
+          authoringPreviewStore.set(marked.key, marked.html)
+          return slidePreviewUrl(marked.key, focused.model.slideId)
         }
       }
       return null
     }
-    const prepared = await prepareTalk(outlinePath, outlineContent)
+    const prepared = await prepareTalk(outlinePath, outlineContent, undefined, undefined, 'live', undefined, { editor: true })
     const fullHtml = prepared?.model.fullHtml
     if (controller.signal.aborted || typeof fullHtml !== 'string') return null
-    return slidePreviewUrl((await previewDocument(outlinePath, outlineContent, fullHtml, controller.signal, prepared?.preview)).id)
+    if (prepared?.markedEditorPreview && prepared.previewKey) {
+      const id = prepared.previewKey.slice(0, 24)
+      slidePreviewStore.set(id, fullHtml)
+      return slidePreviewUrl(id)
+    }
+    return slidePreviewUrl((await previewDocument(outlinePath, outlineContent, fullHtml, controller.signal)).id)
   } catch (e) {
     if (!controller.signal.aborted) console.error('[slide:render-preview]', e)
     return null
@@ -3817,12 +3853,13 @@ const slideTextUnreadable = new Set<string>()
 function searchIndexFile(): string {
   return join(app.getPath('userData'), 'search-index.json')
 }
-function loadSearchIndexFromDisk(): void {
+async function loadSearchIndexFromDisk(): Promise<void> {
   // Read the vault list first: a migration it runs (and the change it emits) happens before the
   // entries load, never after, so it cannot clear them.
   const primaryRoot = currentVaultRoot() ?? null
   try {
-    const raw = readFileSync(searchIndexFile(), 'utf8')
+    const raw = await readFileAsync(searchIndexFile(), 'utf8')
+    searchIndexPersistence.loaded(raw)
     const obj = JSON.parse(raw) as Record<string, SearchCacheEntry & { slug: string }>
     for (const [k, v] of Object.entries(obj)) {
       if (v && Array.isArray(v.rows)) searchCache.set(k, v)
@@ -3832,34 +3869,16 @@ function loadSearchIndexFromDisk(): void {
   // The vault the loaded entries were warmed for; a later change of first open vault clears them.
   lastPrimaryRoot = primaryRoot
 }
-let persistTimer: ReturnType<typeof setTimeout> | null = null
-let persisting = false
-let persistAgain = false
+const searchIndexPersistence = createSearchIndexPersistence(searchIndexFile, () => searchCache, {
+  onError: (error) => console.error('[search] persist failed', error)
+})
+quitSequence.add({ name: 'Save search index', stage: 'before-quit', timeoutMs: 750, run: searchIndexPersistence.flush })
+let searchMetaTimer: ReturnType<typeof setTimeout> | undefined
 function persistSearchIndexSoon(): void {
-  if (persistTimer) clearTimeout(persistTimer)
-  // The index is the full projection rows (source_markdown included) for every talk — a
-  // multi-MB JSON. Serialize + write it OFF the event loop (async write, atomic rename) so a
-  // mid-editing re-index never stalls IPC. Overlapping requests coalesce into one trailing write.
-  persistTimer = setTimeout(async () => {
-    if (persisting) { persistAgain = true; return }
-    persisting = true
-    try {
-      const obj: Record<string, unknown> = {}
-      for (const [k, v] of searchCache.entries()) obj[k] = v
-      const json = JSON.stringify(obj)
-      const tmp = searchIndexFile() + '.tmp'
-      const { writeFile, rename } = await import('fs/promises')
-      await writeFile(tmp, json, 'utf8')
-      await rename(tmp, searchIndexFile())
-      // The index is the source of the sidebar's slide counts; tell every window fresh
-      // counts exist so a talk-meta fetched BEFORE the warmer finished stops showing "—".
-      // Trailing-debounced with the write itself, so editing bursts coalesce to one ping.
-      notifyTalkMetaUpdated()
-    } catch (e) { console.error('[search] persist failed', e) } finally {
-      persisting = false
-      if (persistAgain) { persistAgain = false; persistSearchIndexSoon() }
-    }
-  }, 500)
+  searchIndexPersistence.schedule()
+  // Talk counts should refresh promptly, independently of the index's disk write.
+  clearTimeout(searchMetaTimer)
+  searchMetaTimer = setTimeout(notifyTalkMetaUpdated, 500)
 }
 
 const prepareSearchRows = createSearchRowsPreparation<ProjectionRowMain>()
@@ -3867,8 +3886,8 @@ const prepareSearchRows = createSearchRowsPreparation<ProjectionRowMain>()
 // Compile (or reuse cached) projection rows for one talk. Shared by the live handler and
 // the background warmer so they never diverge.
 async function ensureTalkRows(talk: TalkInfo, vaultRoot: string): Promise<ProjectionRowMain[] | null> {
-  if (!existsSync(talk.outlinePath)) return null
-  const stat = statSync(talk.outlinePath)
+  const stat = await statAsync(talk.outlinePath).catch(() => null)
+  if (!stat) return null
   const entry = searchCache.get(talk.outlinePath)
   const compilerTag = thumbCacheRoot()
   // Fresh = same outline mtime AND same compiler (render_hash is a compiled-model hash; a new
@@ -3877,7 +3896,7 @@ async function ensureTalkRows(talk: TalkInfo, vaultRoot: string): Promise<Projec
     // Backfill meta for entries loaded from an older on-disk index (cheap; frontmatter only).
     if (entry.meta === undefined || entry.deckPictures === undefined) {
       let content = ''
-      try { content = readFileSync(talk.outlinePath, 'utf8') } catch { /* unreadable: empty */ }
+      try { content = await readFileAsync(talk.outlinePath, 'utf8') } catch { /* unreadable: empty */ }
       if (entry.meta === undefined) entry.meta = parseTalkMeta(content)
       if (entry.deckPictures === undefined) entry.deckPictures = deckPicturesOf(content)
     }
@@ -3892,17 +3911,16 @@ async function ensureTalkRows(talk: TalkInfo, vaultRoot: string): Promise<Projec
   // outline, compiler and index did not move while they were made (one retry on the current source);
   // otherwise this throws StaleSearchRowsError and the talk has no rows until the next look.
   const outcome = await prepareSearchRows(`${vaultRoot}\0${talk.outlinePath}`, {
-    stamp: () => {
-      let mtimeMs: number | null = null
-      try { mtimeMs = statSync(talk.outlinePath).mtimeMs } catch { /* gone */ }
+    stamp: async () => {
+      const mtimeMs = await statAsync(talk.outlinePath).then(current => current.mtimeMs, () => null)
       return {
         vaultOpen: availableVaults().some((vault) => vault.root === vaultRoot),
         revision: `${mtimeMs}|${thumbCacheRoot()}|${searchCache.resets}`
       }
     },
-    read: () => {
-      const mtimeMs = statSync(talk.outlinePath).mtimeMs
-      const content = readFileSync(talk.outlinePath, 'utf8')
+    read: async () => {
+      const { mtimeMs } = await statAsync(talk.outlinePath)
+      const content = await readFileAsync(talk.outlinePath, 'utf8')
       return { mtimeMs, compilerTag: thumbCacheRoot(), content, resolved: resolveImageRefs(content, vaultRoot, talk.outlinePath) }
     },
     fingerprint: ({ resolved }) => createHash('sha256').update(resolved).digest('hex'),
@@ -3965,7 +3983,7 @@ async function warmSearchIndex(): Promise<void> {
 // uncached (the explicit 'prewarm' lane, behind every live compile), and its model is
 // dropped as soon as its pictures are written. Renders take the lowest place in the render queue.
 const PREWARM_RENDER_KEY = 'prewarm'
-type PrewarmDeckHeld = { fullHtml: string | null; deckKey?: string; preview?: PreviewVariant; cacheDir: string }
+type PrewarmDeckHeld = { fullHtml: string | null; deckKey?: string; cacheDir: string }
 const prewarmDecks = new WeakMap<object, PrewarmDeckHeld>()
 const thumbnailPrewarm = createThumbnailPrewarm({
   listTalks: () => {
@@ -3998,8 +4016,8 @@ const thumbnailPrewarm = createThumbnailPrewarm({
     if (!prepared || typeof prepared.model.fullHtml !== 'string') return null
     const fullHtml = prepared.model.fullHtml
     const slides = thumbnailSlides((prepared.rows ?? []) as Parameters<typeof thumbnailSlides>[0], thumbnailDocumentId(fullHtml, prepared.previewKey))
-    const held: PrewarmDeckHeld = { fullHtml, deckKey: prepared.previewKey, preview: prepared.preview, cacheDir: talkThumbCacheDir(talk.outlinePath, prepared.slug) }
-    const deck = { slides, release: () => { held.fullHtml = null; held.preview = undefined } }
+    const held: PrewarmDeckHeld = { fullHtml, deckKey: prepared.previewKey, cacheDir: talkThumbCacheDir(talk.outlinePath, prepared.slug) }
+    const deck = { slides, release: () => { held.fullHtml = null } }
     prewarmDecks.set(deck, held)
     return deck
   },
@@ -4007,7 +4025,7 @@ const thumbnailPrewarm = createThumbnailPrewarm({
     const held = prewarmDecks.get(deck)
     if (!held?.fullHtml) return { interrupted: false }
     const { interrupted } = await renderThumbnailsIdle({
-      fullHtml: held.fullHtml, deckKey: held.deckKey, preview: held.preview, slides, cacheDir: held.cacheDir, requestKey: PREWARM_RENDER_KEY, paceMs, shouldYield
+      fullHtml: held.fullHtml, deckKey: held.deckKey, slides, cacheDir: held.cacheDir, requestKey: PREWARM_RENDER_KEY, paceMs, shouldYield
     })
     return { interrupted }
   },
@@ -4032,8 +4050,9 @@ const thumbnailPrewarm = createThumbnailPrewarm({
     return { mainHeapBytes: usage.heapUsed, mainRssBytes: usage.rss, rendererBytes, appBytes, loadPerCpu: loadavg()[0] / Math.max(1, cpus().length) }
   },
   presenting: () => presentWindows.size > 0 || (liveSessions?.liveRuns().length ?? 0) > 0,
-  // Someone's render or compile, or the search index's own warm (it compiles in this process).
-  foregroundBusy: () => !helperWindowsAllowed() || thumbnailForeground().busy || preparePass.foregroundBusy() || warming,
+  // Let typing finish before prewarming another talk, including during live-preview debounce.
+  foregroundBusy: () => !helperWindowsAllowed() || thumbnailForeground().busy || preparePass.foregroundBusy() || warming ||
+    [...editorWindows.keys()].some(owner => pressLedger.pressedRecently(owner, 2000)),
   lastForegroundAt: () => thumbnailForeground().lastAt,
   now: () => Date.now(),
   sleep: (ms, signal) => new Promise<void>((resolve) => {
@@ -4102,7 +4121,7 @@ async function prerenderAllThumbnails(): Promise<void> {
         const documentId = thumbnailDocumentId(fullHtml, prepared.previewKey)
         const slides = thumbnailSlides(rows, documentId)
         const rendered = slides.length
-          ? await renderThumbnails({ fullHtml, preview: prepared.preview, slides, cacheDir })
+          ? await renderThumbnails({ fullHtml, slides, cacheDir })
           : (mkdirSync(cacheDir, { recursive: true }), {})
         if (!slides.every((slide) => rendered[slide.key])) continue
         recordSuccessfulPrerender(ledger, talk.outlinePath, contentHash, documentId)
@@ -4600,34 +4619,83 @@ ipcMain.handle('window:confirm-close', (event, opts?: { quit?: boolean; revision
 
 
 type EditorSlideMergeWrite = NonNullable<ReturnType<typeof outlineSlideMerge.takeWrite>>
-async function writeOutlineFromEditor(_event: Electron.IpcMainInvokeEvent, outlinePath: string, content: string, expectedDiskHash?: string, identity?: OutlineSaveIdentity, merge?: EditorSlideMergeWrite, layoutRepair?: CompetingLayoutSave) {
+// Capture the editor at admission: its window may close while the writer is in flight.
+function captureEditorSaveRecovery(sender: Electron.WebContents, outlinePath: string, text: string): (() => Promise<void>) | undefined {
+  const editor = editorWindows.get(sender.id)
+  if (!editor || editor.win.isDestroyed() || sender.isDestroyed() ||
+      typeof outlinePath !== 'string' || !outlinePath || typeof text !== 'string' || !text.length) return
+  return async () => {
+    try {
+      const real = canonicalOutlinePath(outlinePath)
+      lastUnsavedText.set(real, text)
+      await outlineRecovery.save(real, text)
+    } catch (error) {
+      console.error('[outline-recovery] save', error)
+    }
+  }
+}
+
+async function writeOutlineFromEditor(_event: Electron.IpcMainInvokeEvent, outlinePath: string, content: string, expectedDiskHash?: string, identity?: OutlineSaveIdentity, merge?: EditorSlideMergeWrite, layoutRepair?: CompetingLayoutSave, preserve = captureEditorSaveRecovery(_event.sender, outlinePath, content)) {
+  let saved = false
+  try {
+    const result = await attemptEditorOutlineSave(_event, outlinePath, content, expectedDiskHash, identity, merge, layoutRepair)
+    saved = !!result && result.ok
+    return result
+  } finally {
+    if (!saved) await preserve?.()
+  }
+}
+
+async function attemptEditorOutlineSave(_event: Electron.IpcMainInvokeEvent, outlinePath: string, content: string, expectedDiskHash?: string, identity?: OutlineSaveIdentity, merge?: EditorSlideMergeWrite, layoutRepair?: CompetingLayoutSave) {
   renewEstablishedGalleryClaims()
   const saveEpoch = galleryEpoch
   const saveOwner = editorWindows.get(_event.sender.id)
   const saveOwnerPath = saveOwner?.outlinePath
   const retiredAtStart = retiredMovePaths.get(_event.sender.id)?.has(outlinePath)
   const saveClaim = establishedGalleryClaims.get(_event.sender.id)
+  const unavailable = { ok: false as const, refused: 'ownership-unavailable' as const }
+  let authorizationRefusal: 'ownership' | 'ownership-unavailable' | undefined
   const authorize = () => {
+    authorizationRefusal = 'ownership'
     if (retiredAtStart || retiredMovePaths.get(_event.sender.id)?.has(outlinePath)) throw new Error('Retired moved editor cannot save.')
     const pendingMove = movedEditorReceipts.get(_event.sender.id)
     if (pendingMove && (!pendingMove.settled || outlinePath !== pendingMove.to)) throw new Error('Moved talk must be recovered before saving.')
     renewEstablishedGalleryClaims()
     const established = establishedGalleryClaims.get(_event.sender.id)
     const current = editorWindows.get(_event.sender.id)
-    if (established !== saveClaim || established?.revoked || _event.sender.isDestroyed() || current !== saveOwner || current?.outlinePath !== saveOwnerPath || (!saveClaim && galleryEpoch !== saveEpoch) ||
-        galleryReservations.has(_event.sender.id) ||
-        (galleryClaimEpochs.has(_event.sender.id) && galleryClaimEpochs.get(_event.sender.id) !== galleryEpoch) ||
-        (current?.outlinePath && outlineIdentity(current.outlinePath).key !== outlineIdentity(outlinePath).key) ||
+    if (established !== saveClaim || established?.revoked || _event.sender.isDestroyed() || current !== saveOwner || current?.outlinePath !== saveOwnerPath || galleryReservations.has(_event.sender.id) ||
+        (!saveClaim && galleryClaimEpochs.has(_event.sender.id) && galleryClaimEpochs.get(_event.sender.id) !== galleryEpoch) ||
+        (saveClaim && !current)) throw new Error('Talk ownership changed; nothing was saved')
+    if (established?.unavailable || galleryEpoch !== saveEpoch) {
+      authorizationRefusal = 'ownership-unavailable'
+      throw new Error('Talk editing access is temporarily unavailable; nothing was saved')
+    }
+    if ((current?.outlinePath && outlineIdentity(current.outlinePath).key !== outlineIdentity(outlinePath).key) ||
         otherEditorHolding(outlinePath, current?.win)) throw new Error('Talk ownership changed; nothing was saved')
+    authorizationRefusal = undefined
   }
   const claimEpoch = galleryClaimEpochs.get(_event.sender.id)
   const owner = editorWindows.get(_event.sender.id)
-  if (establishedGalleryClaims.get(_event.sender.id)?.revoked || (claimEpoch !== undefined && claimEpoch !== galleryEpoch) ||
+  if (saveClaim?.revoked || _event.sender.isDestroyed()) return {ok:false as const, refused:'ownership' as const}
+  if (saveClaim?.unavailable) {
+    void checkVaultAvailability().catch(() => false)
+    return unavailable
+  }
+  if (claimEpoch !== undefined && claimEpoch !== galleryEpoch && saveClaim && !galleryReservations.has(_event.sender.id)) return unavailable
+  if ((claimEpoch !== undefined && claimEpoch !== galleryEpoch) ||
       (owner?.outlinePath && outlineIdentity(owner.outlinePath).key !== outlineIdentity(outlinePath).key) ||
       otherEditorHolding(outlinePath, owner?.win)) return {ok:false as const, refused:'ownership' as const}
   // An outline outside the current vault (a window still holding a talk from a previous vault):
   // nothing is written, and the editor is told in the same shape as the empty-write backstop.
-  const saveRefusal = outlineSaveRefusal(vaultRootFor(outlinePath), outlinePath)
+  const saveRoot = vaultRootFor(outlinePath)
+  if (!saveRoot) {
+    const vault = vaultRegistry.resolve(outlinePath)?.vault
+    if (vault?.open && vaultAvailability.isUnavailable(vault.id)) {
+      void checkVaultAvailability().catch(() => false)
+      return unavailable
+    }
+  }
+  const saveRefusal = outlineSaveRefusal(saveRoot, outlinePath)
   if (saveRefusal) return saveRefusal
   const repairRefusal = (error: string) => ({ ok: false as const, refused: 'layout-repair' as const, error })
   const staleRepair = 'The talk’s file no longer matches the reviewed text. Save or reload the talk, then review the fix again.'
@@ -4635,7 +4703,7 @@ async function writeOutlineFromEditor(_event: Electron.IpcMainInvokeEvent, outli
   if (layoutRepair) {
     // Rebuild the bounded edit before writing. This checks the reviewed bytes outside the slide
     // and checks for any change the save would still make, including slide IDs.
-    const plan = planCompetingLayoutRepair(layoutRepair.before, layoutRepair.headingLine)
+    const plan = planCompetingLayoutRepair(layoutRepair.before, layoutRepair.headingLine, layoutRepair.kind)
     if (!plan.ok) return repairRefusal(plan.error)
     if (plan.text !== content) return repairRefusal('The text to save differs from the reviewed fix. Review it again.')
     const acknowledged = outlineDiskGuard.acknowledged(String(_event.sender.id), outlinePath)
@@ -4654,7 +4722,7 @@ async function writeOutlineFromEditor(_event: Electron.IpcMainInvokeEvent, outli
   // targets and any structurally-valid write pass straight through, so no legitimate save is blocked.
   if (isStructurallyEmptyOutline(content)) {
     let existing = ''
-    try { existing = readFileSync(outlinePath, 'utf8') } catch { /* absent = nothing to protect */ }
+    try { existing = await readFileAsync(outlinePath, 'utf8') } catch { /* absent = nothing to protect */ }
     if (existing.trim() !== '') {
       const error = emptyOverNonemptyMessage(outlinePath, content, existing)
       console.warn(error)
@@ -4682,7 +4750,7 @@ async function writeOutlineFromEditor(_event: Electron.IpcMainInvokeEvent, outli
       const mod = await import(pathToFileURL(join(compilerDir, 'lib/12-outline-edit.mjs')).href)
       let preferred: Map<string, string> | null = null
       if (!identity || (!identity.replay && identity.ids.length === 0)) {
-        try { preferred = mod.preferredIdsFromText(readFileSync(outlinePath, 'utf8')) } catch { /* new file: nothing to reuse */ }
+        try { preferred = mod.preferredIdsFromText(await readFileAsync(outlinePath, 'utf8')) } catch { /* new file: nothing to reuse */ }
       }
       const stamped = mod.stampMissingIds(content, undefined, { preferred, identity })
       if (stamped?.text && stamped.stamped?.length) {
@@ -4697,6 +4765,7 @@ async function writeOutlineFromEditor(_event: Electron.IpcMainInvokeEvent, outli
     authorize: merge ? () => { authorize(); merge.authorize() } : authorize,
     expectedDiskHash: expectedDiskHash ?? repairDisk?.hash, observedDisk: merge?.disk ?? repairDisk,
   })
+  if (!written.ok && authorizationRefusal) return { ok: false as const, refused: authorizationRefusal }
   if (layoutRepair && !written.ok && written.staleDisk) {
     void outlineDiskGuard.check(outlinePath).catch(() => undefined)
     return repairRefusal(staleRepair)
@@ -4707,29 +4776,23 @@ async function writeOutlineFromEditor(_event: Electron.IpcMainInvokeEvent, outli
     if (written.staleDisk) void outlineDiskGuard.check(outlinePath).catch(() => undefined)
     return false
   }
-  if (!written.ok && written.changedOnDisk) {
-    // External-change guard: the file differs from what the editor holds. Nothing was written; the
-    // renderer shows the bar (the change is named by the path this window uses). The editor's text is
-    // kept in a recovery copy meanwhile, so a forced quit or a crash before the choice loses nothing.
-    lastUnsavedText.set(canonicalOutlinePath(outlinePath), toWrite)
-    await outlineRecovery.save(canonicalOutlinePath(outlinePath), toWrite).catch((e) => console.error('[outline-recovery] save', e))
-    return { ok: false as const, refused: 'changed-on-disk' as const, change: { ...written.changedOnDisk, outlinePath } }
-  }
   if (!written.ok) {
-    const real = canonicalOutlinePath(outlinePath)
-    if (outlineDiskGuard.tracks(real)) {
-      // Any failed save of a guarded (open) talk keeps the editor's text in a recovery copy.
-      lastUnsavedText.set(real, toWrite)
-      await outlineRecovery.save(real, toWrite).catch((e) => console.error('[outline-recovery] save', e))
-      // The person chose (Keep mine / Save it again) and that save failed: the bar stays, saying why.
-      const pending = outlineDiskGuard.pending(outlinePath)
-      if (pending) return { ok: false as const, refused: 'changed-on-disk' as const, change: { ...pending, outlinePath, saveError: written.error } }
+    if (written.changedOnDisk) {
+      return { ok: false as const, refused: 'changed-on-disk' as const, change: { ...written.changedOnDisk, outlinePath } }
     }
+    const pending = outlineDiskGuard.pending(outlinePath)
+    if (pending) return { ok: false as const, refused: 'changed-on-disk' as const, change: { ...pending, outlinePath, saveError: written.error } }
     return false
   }
   // Saved: an older recovery copy of this talk is no longer needed.
-  lastUnsavedText.delete(canonicalOutlinePath(outlinePath))
-  await outlineRecovery.clear(canonicalOutlinePath(outlinePath)).catch(() => undefined)
+  const savedPath = canonicalOutlinePath(outlinePath)
+  const journalSource = editorJournalSources.get(_event.sender.id)
+  if (journalSource?.realPath === savedPath) {
+    journalSource.baseDiskHash = journalSource.acknowledgedSaveHash = editorTextHash(written.text)
+  }
+  try { editorJournal.acknowledge(savedPath, written.text, content) } catch (error) { console.error('[editor-journal] acknowledge', error) }
+  lastUnsavedText.delete(savedPath)
+  await outlineRecovery.clear(savedPath).catch(() => undefined)
   notifyPathwaysChanged(outlinePath)
   // Share for comments: a shared talk pushes this save in the background (switch 1). Returns at
   // once and never throws — a push failure lands on the share, never on the save.
@@ -5266,7 +5329,7 @@ ipcMain.handle('ledger:version-thumbnails', async (_event, id: string) => {
     const slides = rows.map((r, i) => ({
       key: keyByRowIndex.get(i) ?? r.render_hash ?? r.content_hash ?? `row-${i}`
     }))
-    const rendered = await renderThumbnails({ fullHtml: prepared.model.fullHtml as string, preview: prepared.preview, slides, cacheDir })
+    const rendered = await renderThumbnails({ fullHtml: prepared.model.fullHtml as string, slides, cacheDir })
 
     const out: Record<string, string> = {}
     versions.forEach((v, vi) => {
@@ -5416,6 +5479,7 @@ const saveLivePageCapture = createLivePageCaptureSaver({
 // Every open deck and Capture embed window of the talk is told its slide's saved views as the talk's
 // text has them now (live-page-saved-views.ts): after an editor save, a placed view, a removed one.
 function refreshLivePageSavedViews(outlinePath: string): void {
+  if (!livePageTalks.size) return
   let canonical = ''
   try { canonical = canonicalOutlinePath(outlinePath) } catch { return }
   for (const [id, talk] of livePageTalks) {
@@ -5587,7 +5651,7 @@ ipcMain.handle('window:take-open-request', (event) => openRequests.take(event.se
 // Same-talk guard (block-and-focus). The renderer calls this before switching a window to `outlinePath`.
 // If ANOTHER editor window already has that talk active, focus it and refuse (the renderer keeps its
 // current talk); otherwise record it as this window's active talk. null releases (window has no talk).
-function claimTalkForWindow(senderId:number, outlinePath:string|null) {
+function claimTalkForWindow(senderId:number, outlinePath:string|null, { pendingGallery = false } = {}) {
   if ((movedEditorReceipts.has(senderId) && !movedEditorReceipts.get(senderId)!.settled) || [...managementMutations.values()].some(m => m.owner === senderId) || (outlinePath && mutationBlocks(outlinePath))) return {ok:false, reason:'mutation-pending'}
   const entry = editorWindows.get(senderId)
   openRequests.claimed(senderId) // any claim attempt ends this window's "starting" state
@@ -5612,6 +5676,7 @@ function claimTalkForWindow(senderId:number, outlinePath:string|null) {
     }
     if (entry.outlinePath && entry.outlinePath !== outlinePath) outlineDiskGuard.release(String(senderId))
     editorWindows.set(senderId, {...entry, outlinePath})
+    if (!pendingGallery && !galleryReservations.has(senderId)) openTalks.set(senderId, outlinePath)
     if (outlinePath) retiredMovePaths.get(senderId)?.delete(outlinePath)
   }
   return { ok: true }
@@ -5649,6 +5714,7 @@ ipcMain.handle('window:retire-moved-talk', async (event, from:string, text:strin
   paths.add(receipt.from); paths.add(receipt.to)
   retiredMovePaths.set(event.sender.id, paths)
   entry.outlinePath = null
+  openTalks.set(event.sender.id, null)
   receipt.retired = true
   receipt.settled = true
   return {ok:true}
@@ -7553,7 +7619,7 @@ interface ThumbnailRequest {
 
 const latestThumbnailRequest = createLatestThumbnailRequestHandler(
   ({ outlinePath, content, mediaOptions }: ThumbnailRequest) =>
-    prepareTalk(outlinePath, content, undefined, mediaOptions),
+    prepareTalk(outlinePath, content, undefined, mediaOptions, 'live', undefined, { editor: true }),
   async (input, prepared, owner, isCurrent): Promise<Record<string, string> | null> => {
     if (!prepared) return null
     const { slug, model } = prepared
@@ -7578,8 +7644,9 @@ const latestThumbnailRequest = createLatestThumbnailRequestHandler(
       // (supersedeThumbnailRender below), which lets the capture under way finish and be cached; a
       // closed window or a switched talk still cancels it at once (cancelEditorThumbnails).
       rendered = await renderThumbnails({
-        fullHtml, deckKey: prepared.previewKey, preview: prepared.preview, slides, cacheDir, requestKey: `editor:${owner}`,
+        fullHtml, deckKey: prepared.previewKey, slides, cacheDir, requestKey: `editor:${owner}`,
         yieldToVariants: input.lane === '',
+        prune: input.lane === '' ? 'deck' : undefined,
         onProgress: input.progress ? (pictures) => {
           if (!isCurrent()) return
           const map: Record<string, string> = {}
@@ -7588,12 +7655,9 @@ const latestThumbnailRequest = createLatestThumbnailRequestHandler(
         } : undefined
       })
     } finally {
-      // The background sweep has no follow-up request for this deck, so nothing may keep its
-      // (possibly 200MB+) model alive once the render is done — including the cache's "one
-      // oversized current document" retention. The editor lane keeps its entry: compile ->
-      // thumbnails on the same model is exactly what that retention is for. (2026-09-15 OOM.)
+      // The background sweep has no follow-up request for this document.
       if (input.lane === BROWSER_THUMBNAIL_LANE) {
-        preparedTalkCache.evict(preparedTalkGroup(input.outlinePath, undefined, input.mediaOptions))
+        preparedTalkCache.evict(preparedTalkGroup(input.outlinePath, undefined, { ...input.mediaOptions, allowedAssetRoots: assetRootsFor(input.outlinePath) }) + '\0editor')
         logThumbnails(
           `${slug}: rendered ${Object.keys(rendered).length} of ${slides.length} slides, ` +
           `prepared model evicted, heap at ${heapGuardDecision(process.memoryUsage().heapUsed).heapMb} MB`
@@ -8132,7 +8196,24 @@ function editorWindowForOutline(outlinePath: string): { win: BrowserWindow; outl
 // External-change guard (shared-talk ticket 01, outline-disk-guard.ts): watches each open talk's folder
 // (the same watcher registry as TalkText) and tells the window when its outline changed behind it.
 const outlineDiskWatchers = createDirectoryWatcherRegistry((directory, onChange) => watchDirectory(directory, {}, onChange))
-const outlineRecovery = createOutlineRecovery(join(app.getPath('userData'), 'recovery'))
+const editorJournal = createEditorJournal(join(app.getPath('userData'), 'recovery', 'journal'))
+const outlineRecovery = createOutlineRecovery(join(app.getPath('userData'), 'recovery'), Date.now, {
+  preserveMoveCollision: (target, copy) => editorJournal.freeze(target, copy),
+})
+// The app's own rename or move carries the editor journal's drafts and offers with the talk, beside
+// the outline recovery copy (vault-ipc.ts calls outlineRecovery.rekey for every such move).
+{
+  const rekeyRecoveryCopy = outlineRecovery.rekey
+  outlineRecovery.rekey = async (from, to, opts) => {
+    try { editorJournal.rekey(from, to, opts) } catch (error) { console.error('[editor-journal] rekey', error) }
+    await rekeyRecoveryCopy(from, to, opts)
+  }
+}
+const editorJournalSources = new Map<number, {
+  outlinePath: string; realPath: string; baseDiskHash: string
+  acknowledgedSaveHash?: string; journalSequence?: number
+}>()
+
 // Windows whose close the person confirmed (the close sheet), and whether ⌘Q is under way.
 const closeConfirmed = new Set<number>()
 // A close held for the person's choice, until the renderer acknowledges it (the 5-second fallback).
@@ -8236,7 +8317,7 @@ configureTalkWriter({
     return editor ? editorOutlineDocument(editor.win, editor.outlinePath) : null
   },
   trace({ outlinePath, origin, result }) {
-    if (PUBLISH_ARGS || (origin === 'editor' && result.ok)) return
+    if (PUBLISH_ARGS || TALK_ARGS || (origin === 'editor' && result.ok)) return
     console.log(`[talk-writer] ${origin} ${outlinePath}: ${result.ok ? `${result.changed ? 'written' : 'unchanged'} via ${result.via}` : `refused: ${result.error}`}`)
   },
 })
@@ -8459,18 +8540,15 @@ function renameSlugFiles(dir: string, oldSlug: string, newSlug: string): void {
 }
 // Both edit the talk's current text through the one writer (talk-writer.ts): the open editor's
 // buffer when a window has the talk, else the file.
-async function retitleOutline(outlinePath: string, newTitle: string, authorize?: () => void): Promise<void> {
+async function retitleOutline(outlinePath: string, newTitle: string, authorize?: () => void, subtitle?: string): Promise<void> {
   if (!existsSync(outlinePath)) return
-  const line = `title: "${newTitle.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`
-  const written = await writeTalkOutline(outlinePath, (text) => {
-    const fm = text.match(/^---\r?\n([\s\S]*?)\r?\n---/)
-    if (fm && /^\s*title:/m.test(fm[1])) {
-      return text.slice(0, fm.index! + fm[0].length).replace(/^\s*title:.*$/m, line) + text.slice(fm.index! + fm[0].length)
-    } else if (fm) {
-      return text.replace(/^---\r?\n/, `---\n${line}\n`)
-    }
-    return `---\n${line}\n---\n\n${text}`
-  }, 'retitle', { authorize })
+  // Rename and Duplicate have always written the title as a double-quoted scalar.
+  const edits: FrontmatterEdit[] = [{ key: 'title', value: JSON.stringify(newTitle), raw: true }]
+  if (subtitle !== undefined) {
+    if (typeof subtitle !== 'string' || /[\r\n\0]/.test(subtitle)) throw new Error('Invalid subtitle')
+    edits.push({ key: 'subtitle', value: subtitle || null })
+  }
+  const written = await writeTalkOutline(outlinePath, text => editFrontmatterText(text, edits), 'retitle', { authorize })
   if (!written.ok) throw new Error(written.error)
 }
 // A clone is NOT published — drop handout_url so it doesn't inherit the original's live link.
@@ -8506,18 +8584,26 @@ function talkInfoFor(talkDir: string): TalkInfo | null {
 
 
 
-function transferMovedEditor(senderId: number, source: string, destination: string): void {
+function transferMovedEditor(senderId: number, source: string): ((destination: string) => void) | undefined {
   const entry = editorWindows.get(senderId)
   if (!entry?.outlinePath) return
   const previous = entry.outlinePath
-  if (previous !== source && !previous.startsWith(source + pathSep)) return
-  entry.outlinePath = destination + previous.slice(source.length)
-  const root = writableRootFor(entry.outlinePath)
-  if (!root) throw new Error('Moved talk root unavailable')
-  movedEditorReceipts.set(senderId, {from:previous,to:entry.outlinePath,root,rootKey:outlineIdentity(root).key,fileKey:outlineIdentity(entry.outlinePath).key,epoch:galleryEpoch,settled:false,movedText:readFileSync(entry.outlinePath, 'utf8')})
-  establishedGalleryClaims.delete(senderId)
-  galleryClaimEpochs.delete(senderId)
-  try { outlineDiskGuard.release(String(senderId)) } catch (error) { console.error('[move notification]',error) }
+  // Capture before rename, while the old paths still resolve through case and symlink aliases.
+  const real = canonicalOutlinePath(previous)
+  if (real !== source && !real.startsWith(source + pathSep)) return
+  const suffix = real.slice(source.length)
+  return destination => {
+    if (editorWindows.get(senderId) !== entry || entry.outlinePath !== previous) return
+    entry.outlinePath = destination + suffix
+    if (entry.outlinePath !== previous) editorJournalSources.delete(senderId)
+    openTalks.set(senderId, entry.outlinePath)
+    const root = writableRootFor(entry.outlinePath)
+    if (!root) throw new Error('Moved talk root unavailable')
+    movedEditorReceipts.set(senderId, {from:previous,to:entry.outlinePath,root,rootKey:outlineIdentity(root).key,fileKey:outlineIdentity(entry.outlinePath).key,epoch:galleryEpoch,settled:false,movedText:readFileSync(entry.outlinePath, 'utf8')})
+    establishedGalleryClaims.delete(senderId)
+    galleryClaimEpochs.delete(senderId)
+    try { outlineDiskGuard.release(String(senderId)) } catch (error) { console.error('[move notification]',error) }
+  }
 }
 
 // Vault-relative path of an absolute path (forward-slashed), or '' when it is the root itself.
@@ -9070,7 +9156,7 @@ function vaultIpcHost() {
     establishedGalleryClaims, exampleVault, findOutlineIn, galleryAdmission, galleryCatalogue,
     galleryClaimEpochs, galleryFacts, galleryHandoutSites, galleryReservations, invalidateTalkCache,
     invalidateVaultCaches, metadataDefaults, mkdirInVault, movedEditorReceipts, mutationBlocks,
-    otherEditorHolding, otherEditorUnder, outlineDiskGuard, outlineRecovery, primaryVault,
+    openTalks, otherEditorHolding, otherEditorUnder, outlineDiskGuard, outlineRecovery, primaryVault,
     publishSiteDir, readHandoutRegistry, renameSlugFiles, reserveManagementMutation, resolveGalleryTalk,
     retitleOutline, revokeGalleryReads, rootFs, rootOfVault, scheduleVaultWarm, searchCache, shell,
     slugifyTalk, stripPublishedFields, surfacedWarningCount, talkCache, talkInfoFor, transferMovedEditor,
@@ -9088,8 +9174,8 @@ function talkIpcHost() {
   return {
     ipcMain, BrowserWindow, E2E, TAKES_ENABLED, app, assetRootsFor, attachLivePageHost, attachLiveWindow,
     browserThumbnailMediaOptions, buildHandoutPagesOffThread, buildTalkPresentFile, buildVaultAssetIndex,
-    cancelQuitAttempt, checkEmbedUrl, crossVaultTools, currentVaultRoot, deckWindowOpenOpts,
-    editorRevisions, editorWindows, extractDeckEmbeds, findTalks, getCompilerPath, getConfig, guideLearn,
+    cancelQuitAttempt, checkEmbedUrl, crossVaultTools, currentVaultRoot, deckWindowOpenOpts, dialog,
+    editorJournal, editorJournalSources, editorRevisions, editorWindows, extractDeckEmbeds, findTalks, getCompilerPath, getConfig, guideLearn,
     handoutPublishing, htmlPageRunImport, invalidateVaultCaches, lastSaveFailed, lastUnsavedText,
     latestThumbnailRequest, ledgerSeal, livePageAllowance, livePageHosts, livePresenterContexts,
     localHandoutWorkerBaseUrl, logThumbnails, maybeOfferOutlineMigration, metadataDefaults, mkdirInVault,
@@ -9101,7 +9187,7 @@ function talkIpcHost() {
     resolvePooledRefs, rootFs, screen, shell, talkActivity, talkThumbCacheDir, thumbNamespaceDir,
     thumbnailDocumentId, thumbnailTalkOwner, timerSettings, vaultAvailable, vaultIdOf, vaultNameOf,
     variantMedia, vaultRegistry, vaultRootFor, verifiedRunSource, writableRootFor, writableTalkRoot, writableVaultRoot,
-    writeHandoutRegistry, writeOutlineFromEditor,
+    captureEditorSaveRecovery, writeHandoutRegistry, writeOutlineFromEditor,
     captureOfflinePage, clearThumbnailFocus, guardDeckWindowTree, offlineSource, parseRetake,
     recordingAudioArmed, registerRecordingContext, renderThumbnails, sendRecordingCloseOffer,
     setThumbnailFocus, setupRecordingPermissions, shouldOfferRunSave, supersedeThumbnailRender,
@@ -9171,24 +9257,44 @@ async function runLocalPublish(args: string[], cwd: string, io: AgentCliIO, sign
 }
 
 let closePublishSocket: (() => void) | undefined
-async function runPublishCommand(args: string[]): Promise<void> {
-  const controller = new AbortController()
-  const cancel = () => controller.abort()
-  process.on('SIGINT', cancel)
-  const io = {
-    stdout: (value: string) => process.stdout.write(value),
-    stderr: (value: string) => process.stderr.write(value),
+async function runHeadlessCommand(run: (io: AgentCliIO) => Promise<number>, failure: string): Promise<void> {
+  let code = 1
+  let outputFailed = false
+  const write = (stream: NodeJS.WriteStream, value: string): void => {
+    try { stream.write(value, error => { if (error) outputFailed = true }) }
+    catch { outputFailed = true }
   }
-  const cwd = process.cwd()
-  const result = publishNeedsLock && !holdsInstanceLock
-    ? await forwardPublish(app.getPath('userData'), { args, cwd }, io, controller.signal)
-    : await runLocalPublish(args, cwd, io, controller.signal)
-  const code = typeof result === 'number' ? result : publishConnectionFailure(args, io, result)
-  await Promise.all([process.stdout, process.stderr].map(stream => new Promise<void>(done => {
-    try { stream.write('', () => done()) } catch { done() }
-  })))
-  process.removeListener('SIGINT', cancel)
-  app.exit(code)
+  const io = {
+    stdout: (value: string) => write(process.stdout, value),
+    stderr: (value: string) => write(process.stderr, value),
+  }
+  try { code = await run(io) }
+  catch { io.stderr(failure + '\n') }
+  finally {
+    // app.exit does not flush pipes. A trailing callback waits for queued output.
+    await Promise.all([process.stdout, process.stderr].map(stream => new Promise<void>(done => {
+      try { stream.write('', error => { if (error) outputFailed = true; done() }) }
+      catch { outputFailed = true; done() }
+    })))
+    app.exit(outputFailed ? 1 : code)
+  }
+}
+
+function runPublishCommand(args: string[]): Promise<void> {
+  return runHeadlessCommand(async io => {
+    const controller = new AbortController()
+    const cancel = () => controller.abort()
+    process.on('SIGINT', cancel)
+    try {
+      const cwd = process.cwd()
+      const result = publishNeedsLock && !holdsInstanceLock
+        ? await forwardPublish(app.getPath('userData'), { args, cwd }, io, controller.signal)
+        : await runLocalPublish(args, cwd, io, controller.signal)
+      return typeof result === 'number' ? result : publishConnectionFailure(args, io, result)
+    } finally {
+      process.removeListener('SIGINT', cancel)
+    }
+  }, 'The publish command could not run.')
 }
 
 // Keep app.name unchanged: userData and the Keychain entry depend on it.
@@ -9198,6 +9304,25 @@ app.whenReady().then(async () => {
   // A setup refused because the app is open has already exited (app.exit above); one holding the
   // lock runs its command and exits.
   if (PUBLISH_ARGS) { await runPublishCommand(PUBLISH_ARGS); return }
+  if (TALK_ARGS) {
+    const args = TALK_ARGS
+    if (args[0] === 'status') {
+      await runHeadlessCommand(async io => runTalkStatusCli(args, { cwd: process.cwd(), registryPath: openTalkRegistryPath, io }),
+        'The status command could not run.')
+      return
+    }
+    await runHeadlessCommand(io => runTalkMetadataCli(args, {
+      cwd: process.cwd(),
+      mayWrite: holdsInstanceLock,
+      vaultFor: (path, writing) => {
+        const hit = vaultRegistry.resolve(path) ?? resolveByRealRoot(vaultRegistry.list().filter(vault => vault.open), path, p => realpathSync(p))
+        if (!hit?.rel || !vaultAvailable(hit.vault)) return null
+        return writing ? writableRoot(hit.vault.root, rootFs) : hit.vault.root
+      },
+      io
+    }), 'The metadata command could not run.')
+    return
+  }
   if (SETTINGS_ARGS) {
     let code = 1
     try {
@@ -9235,6 +9360,9 @@ app.whenReady().then(async () => {
   if (SETUP_ARGS) { if (holdsInstanceLock) await runSetupCommand(SETUP_ARGS); return }
   // A second instance on this user-data folder is quitting (the lock above): it starts nothing.
   if (!holdsInstanceLock) return
+  openTalks.reset()
+  try { editorJournal.prune() } catch (error) { console.error('[editor-journal] prune', error) }
+  if (vaultProbeTrigger) watchTestVaultProbeTrigger(vaultProbeTrigger)
   sweepTranscriptionTemps()
   // The agent skill: decide once whether this is a first run (before any vault exists), then refresh the
   // copies the person installed when the running version differs from the stored one. Never awaited by the
@@ -9553,20 +9681,22 @@ app.whenReady().then(async () => {
         const html = previewId == null ? undefined : slidePreviewStore.get(previewId) ?? authoringPreviewStore.get(previewId) ?? scratchpadPreviewStore.get(previewId)
         const notFound = (): Response => new Response('Preview not found', { status: 404, headers: { 'content-type': 'text/plain; charset=utf-8' } })
         if (html == null) return notFound()
-        if (typeof html !== 'string') {
-          // A preview variant on disk (preview-variant.ts): a regular file in the trusted folder, opened
-          // without following a link. Gone (pruned) or refused: not found.
-          const variant = html.variant as PreviewVariant | undefined
-          let body = variant && previewVariantFiles().check() ? await openPreviewVariant(variant) : null
-          // The same key written again since (a fresh file each write): serve the newest noted write.
-          if (!body && variant) {
-            const current = previewVariantFiles().current(variant.key)
-            if (current) body = await openPreviewVariant(current)
+        if (typeof html !== 'string') return notFound()
+        // Stream the same way as a file body, without keeping an encoded deck-sized copy
+        // in the main process or asking Chromium to accept a single large body chunk.
+        const encoder = new TextEncoder()
+        let offset = 0
+        const body = new ReadableStream({
+          pull(controller) {
+            let end = Math.min(html.length, offset + 128 * 1024)
+            const last = html.charCodeAt(end - 1)
+            if (end < html.length && last >= 0xd800 && last <= 0xdbff) end -= 1
+            if (end > offset) controller.enqueue(encoder.encode(html.slice(offset, end)))
+            offset = end
+            if (offset === html.length) controller.close()
           }
-          if (!body) return notFound()
-          return new Response(body, { status: 200, headers: { 'content-type': 'text/html; charset=utf-8' } })
-        }
-        return new Response(html, { status: 200, headers: { 'content-type': 'text/html; charset=utf-8' } })
+        })
+        return new Response(body, { status: 200, headers: { 'content-type': 'text/html; charset=utf-8' } })
       }
       const slug = decodeURIComponent(url.hostname)
       const talk = talkBySlug(slug)
@@ -9620,7 +9750,7 @@ app.whenReady().then(async () => {
   // is instant. Once the text index is warm, prerender only changed/new talks (or talks whose
   // thumbnail directory is missing); the persisted prerender ledger skips compilation entirely
   // for unchanged talks while keeping cross-Talk search backed by rendered slides (ADR-0019).
-  loadSearchIndexFromDisk()
+  await loadSearchIndexFromDisk()
   // Temp files an interrupted config write left behind (config-file.ts), older than a minute.
   configFile().sweepStaleTemps(60_000)
   // SCALE (2026-07-20, Dominik): a vault can now hold thousands of imported slides. The old startup
@@ -9661,19 +9791,13 @@ app.whenReady().then(async () => {
     if (!first || first.isVisible()) armLaunchBackup()
     else first.once('ready-to-show', armLaunchBackup)
   }
-  // Orphaned thumbnail namespaces (a profile held 56 of them, 52 GB): one async sweep per
-  // session, 90s after the first window so launch and the backup pass (30s) run first. Never the
-  // live namespace, never one with activity in the last 7 days (thumbnail-cache-gc.ts).
-  {
-    const first = BrowserWindow.getAllWindows()[0]
-    const armThumbSweep = (): void => {
-      setTimeout(() => {
-        sweepOrphanedThumbCaches(app.getPath('userData'), thumbCacheRoot(), { log: (m) => console.log(m) })
-          .catch((e) => console.error('[thumbnails] cache sweep failed', e))
-      }, 90_000)
-    }
-    if (!first || first.isVisible()) armThumbSweep()
-    else first.once('ready-to-show', armThumbSweep)
+  // The app holds the profile's instance lock. Clean generated caches after startup,
+  // with one asynchronous filesystem operation at a time.
+  if (holdsInstanceLock) {
+    void createPreviewVariantFiles(join(app.getPath('userData'), 'preview-variants')).ready
+    void sweepStaleSearchIndexTemps(searchIndexFile())
+    void sweepOrphanedThumbCaches(app.getPath('userData'), thumbCacheRoot(), { graceMs: 24 * 60 * 60 * 1000, log: console.log })
+      .catch((error) => console.error('[thumbnails] cache sweep failed', error))
   }
 })
 
@@ -9712,7 +9836,7 @@ quitSequence.add({ name: 'Stop publish and setup tools', stage: 'will-quit', tim
 
 app.on('activate', () => {
   // A headless command may own the instance lock without opening an editor.
-  if (SETUP_ARGS || PUBLISH_ARGS || !holdsInstanceLock) return
+  if (SETUP_ARGS || PUBLISH_ARGS || TALK_ARGS || !holdsInstanceLock) return
   // Settings and hidden utility windows are not editors. createWindow keeps E2E runs hidden.
   if (!targetEditorFor(null)) createWindow()
 })

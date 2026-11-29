@@ -3,12 +3,13 @@ import { readOutlineObjectRegions } from './objects/outline-object-regions.ts'
 import { blockAt, pasteSlides } from './slide-handling/slide-block-ops.ts'
 import { slideAround } from './objects/notes-planner.ts'
 
-export function newTalkSource(title: string, slideId: string | null): string {
-  return ['---', 'title: ' + JSON.stringify(title), 'outline_version: 2', 'defaults:', '  title: top',
-    '---', '', ...(slideId === null ? [] : [`### {id=${slideId}}`, '{list}', '', ''])].join('\n')
+export function newTalkSource(title: string, slideId: string | null, subtitle?: string): string {
+  return ['---', 'title: ' + JSON.stringify(title),
+    ...(subtitle ? ['subtitle: ' + JSON.stringify(subtitle)] : []), 'outline_version: 2', 'defaults:', '  title: top',
+    '---', '', ...(slideId === null ? [] : [`### {id=${slideId}}`, '', ''])].join('\n')
 }
 
-/** The authoring preview treats the identity, starting layout and an empty point as blank. */
+/** An identity and empty point are blank, including older slides with the starter list tag. */
 export function isEmptyAuthoringSlide(source: string): boolean {
   return /^#{2,6}[ \t]+\{id=[^}\r\n]+\}\s*(?:\{list\}\s*)?(?:-[ \t]*)?$/u.test(source.trimEnd())
 }
@@ -21,7 +22,7 @@ export function placePictures(
 }
 
 export function placeBlankSlide(text: string, line: number | null, child: boolean, newId: string): string | null {
-  return placeContent(text, line, '', child, ['{list}'], newId)
+  return placeContent(text, line, '', child, [], newId)
 }
 
 /** Finish the typed slide heading in place, preserving the body that follows it. */
@@ -33,7 +34,7 @@ export function completeBlankSlide(text: string, from: number, newId: string): s
   if (tail && !/^\r?\n/.test(tail)) return null
   const eol = (tail ? tail.startsWith('\r\n') : text.includes('\r\n')) ? '\r\n' : '\n'
   // Leave a space for the title before the identity chip.
-  return text.slice(0, end) + ` {id=${newId}}${eol}{list}` + (tail || eol)
+  return text.slice(0, end) + ` {id=${newId}}` + (tail || eol)
 }
 
 function placeContent(text: string, line: number | null, title: string | null, child: boolean, body: readonly string[], newId: string): string | null {

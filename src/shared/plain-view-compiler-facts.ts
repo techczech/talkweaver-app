@@ -29,6 +29,7 @@ import { hasExplicitFrameImage } from '../../compiler/scripts/lib/11-frame.mjs'
 import { headingBraceGroups, parseHeadingAttrs } from '../../compiler/scripts/lib/02-triggers-layout.mjs'
 import { tokenizeTriggerBody } from '../../compiler/scripts/lib/trigger-tokenizer.mjs'
 import { parseSimpleYaml } from '../../compiler/scripts/lib/simple-yaml.mjs'
+import { readNodeHeading } from '../../compiler/scripts/lib/outline-regions.mjs'
 import { outlineCompilerBody } from './slide-source-text.ts'
 import { memoByText } from './memo-by-text.ts'
 
@@ -250,10 +251,10 @@ function slideLayoutFacts(
   const whole = (line: number): boolean => (writtenLines[line] ?? '').replace(/\r$/, '') === bodyLines[line]
   const tokens: SlideToken[] = []
   const heading = bodyLines[headingLine] ?? ''
-  const titled = heading.match(/^(#{2,6})\s+(.+)/)
+  const titled = readNodeHeading(heading, bodyLines, headingLine)?.title
   if (titled) {
-    const offset = heading.length - titled[2].length
-    for (const group of headingBraceGroups(titled[2])) tokens.push(...tokensOfGroup(headingLine, offset + group.start, group.inner, true, whole(headingLine)))
+    const offset = heading.length - titled.length
+    for (const group of headingBraceGroups(titled)) tokens.push(...tokensOfGroup(headingLine, offset + group.start, group.inner, true, whole(headingLine)))
   }
   for (const line of lines) {
     for (const group of (bodyLines[line] ?? '').matchAll(/\{([^}]*)\}/g)) tokens.push(...tokensOfGroup(line, group.index, group[1], false, whole(line)))

@@ -74,7 +74,10 @@ import {
 import { isKeyTyped } from './keyTypedMark.ts'
 import { focusRangeForSlideLine } from '../components/slideFocusModel.ts'
 import { headingBraceGroups } from '../../../shared/plain-view-icon-tokens.ts'
+import { headingLine } from '../../../shared/plain-view-heading-line.ts'
+import { headingTail } from '../../../shared/plain-view-heading-tail.ts'
 import { readOutlineLinesOf } from '../../../shared/plain-view-outline-lines.ts'
+import { logicalTriggerBlockAfterHeading } from '../../../shared/trigger-line.ts'
 
 // Absolute document offsets bounding a focused slide's block. `from` inclusive, `to` the upper edge
 // (an insertion at `to` grows the block — see changesTouchOutside).
@@ -168,11 +171,10 @@ function withBegunEmptyLines(doc: Text, range: FocusRange | null): FocusRange | 
   return range
 }
 
-const TITLE_MARK = /^#{1,6}\s/
 const HASH_MARK = /^#{1,6}(?=\s|$)/
 
 function isScopeHeading(doc: Text, line: ReturnType<Text['lineAt']>): boolean {
-  return TITLE_MARK.test(line.text) && readOutlineLinesOf(doc.toString()).kinds[line.number - 1] === 'outline'
+  return HASH_MARK.test(line.text) && readOutlineLinesOf(doc.toString()).compilerHeading[line.number - 1]
 }
 
 // `range` with a `to` that a change left at the very start of a title line put at the end of the line
@@ -280,8 +282,22 @@ function extendSlideTextAfterCommand(tr: Transaction, before: FocusRange, mapped
 // The [lo, hi] positions the caret may occupy: start of the first visible line to end of the last.
 function bandBounds(doc: Text, range: FocusRange, slideText = false): { lo: number; hi: number } {
   const { startLine, endLine } = bandLines(doc, range)
-  const marker = slideText ? TITLE_MARK.exec(startLine.text)?.[0].length ?? 0 : 0
-  return { lo: startLine.from + marker, hi: endLine.to }
+  return { lo: slideText ? titleWording(startLine).from : startLine.from, hi: endLine.to }
+}
+
+function titleWording(title: ReturnType<Text['lineAt']>): { from: number; to: number } {
+  return {
+    from: title.from + (headingLine(title.text)?.textFrom ?? (/^#{2,4}[ \t]*$/.test(title.text) ? title.length : 0)),
+    // Keep the separator editable while typing a title in front of an inline ID. The
+    // brace group itself stays out of the selection.
+    to: headingTail(title.from, title.text)?.groups[0].from ?? title.to
+  }
+}
+
+function slideTextBodyStart(doc: Text, title: ReturnType<Text['lineAt']>, hi: number): number {
+  const trigger = logicalTriggerBlockAfterHeading(doc.sliceString(title.from, hi).split('\n'), 0)
+  const first = title.number + (trigger?.end ?? 1)
+  return first <= doc.lines ? Math.min(hi, doc.line(first).from) : hi
 }
 
 // A zero-height block widget that swallows the lines it replaces. One instance, reused.
@@ -390,6 +406,36 @@ export function inSlideTextPanel(state: EditorState): boolean {
   return state.facet(slideTextInput) && currentFocusRange(state) !== null
 }
 
+/** The editable title of the one slide in the panel, including an untitled heading. */
+export function slideTextTitleAt(state: EditorState): ReturnType<Text['lineAt']> | undefined {
+  if (!inSlideTextPanel(state)) return
+  const range = currentFocusRange(state)!
+  const title = state.doc.lineAt(range.from)
+  const selection = state.selection.main
+  if (selection.from >= title.from && selection.to <= title.to) return title
+}
+
+export function selectSlideTextContents(view: EditorView): boolean {
+  if (!inSlideTextPanel(view.state)) return false
+  const { doc, selection } = view.state
+  const range = currentFocusRange(view.state)!
+  const title = doc.lineAt(range.from)
+  const { hi } = bandBounds(doc, range, true)
+  const bounds = selection.main.anchor <= title.to
+    ? titleWording(title)
+    : { from: slideTextBodyStart(doc, title, hi), to: hi }
+  view.dispatch({ selection: EditorSelection.range(bounds.from, bounds.to) })
+  return true
+}
+
+export function atSlideTextTitleBoundary(state: EditorState, backwards: boolean): boolean {
+  const title = slideTextTitleAt(state)
+  const selection = state.selection.main
+  if (!title || !selection.empty) return false
+  const wording = titleWording(title)
+  return backwards ? selection.head <= wording.from : selection.head >= wording.to
+}
+
 function slideTextHeadingEscapes(tr: Transaction, range: FocusRange): ChangeSpec[] | null {
   if (!tr.docChanged ||
       !(tr.isUserEvent('input') || tr.isUserEvent('delete') || tr.isUserEvent('move') || isKeyTyped(tr)) ||
@@ -397,24 +443,49 @@ function slideTextHeadingEscapes(tr: Transaction, range: FocusRange): ChangeSpec
 
   const doc = tr.newDoc
   const title = tr.startState.doc.lineAt(range.from)
-  const titleMark = TITLE_MARK.exec(title.text)?.[0]
+  const titleMark = HASH_MARK.exec(title.text)?.[0]
+  const mapped = tr.changes.mapPos(title.from, -1)
+  const after = doc.lineAt(mapped)
+  // The buffer is the writer's input. Keyboard, paste and IME transactions must keep the
+  // same heading marker and cannot split its wording into a new line.
+  if (titleMark && (after.from !== mapped || HASH_MARK.exec(after.text)?.[0] !== titleMark)) return null
   const candidateLines = new Set<number>()
-  let editsTitleMark = false
-  tr.changes.iterChangedRanges((fromA, _toA, fromB, toB) => {
-    // Its first line already names the slide. Only the wording of that line is editable here.
-    if (titleMark && fromA < title.from + titleMark.length) editsTitleMark = true
+  const wording = titleWording(title)
+  let editsProtectedTitle = false
+  tr.changes.iterChangedRanges((fromA, toA, fromB, toB) => {
+    // Return opens a body line after the whole title, including an inline ID.
+    const opensBody = fromA === title.to && toA === title.to && isKeyTyped(tr) && /^\n(?:- )?$/.test(doc.sliceString(fromB, toB))
+    if (titleMark && !opensBody && fromA <= title.to && (fromA < wording.from || toA > wording.to ||
+      (fromA < title.to && doc.lineAt(fromB).number < doc.lineAt(toB).number))) editsProtectedTitle = true
     for (let n = doc.lineAt(fromB).number; n <= doc.lineAt(toB).number; n += 1) {
       const line = doc.line(n)
       if (line.from > title.from && HASH_MARK.test(line.text)) candidateLines.add(n)
     }
   })
-  if (editsTitleMark) return null
-  if (candidateLines.size === 0) return []
-  const { kinds } = readOutlineLinesOf(doc.toString())
+  if (editsProtectedTitle) return null
   const changes: ChangeSpec[] = []
-  for (const n of candidateLines) {
-    if (kinds[n - 1] === 'outline') changes.push({ from: doc.line(n).from, insert: '\\' })
+  if (candidateLines.size) {
+    const { kinds } = readOutlineLinesOf(doc.toString())
+    for (const n of candidateLines) {
+      if (kinds[n - 1] === 'outline') changes.push({ from: doc.line(n).from, insert: '\\' })
+    }
   }
+  // Check the writer's final input, including literal hashes escaped in the body. An edit
+  // that swallows a heading (including via a new fence or comment) is never a whole-slide command.
+  const before = tr.startState.doc
+  const escaped = ChangeSet.of(changes, doc.length)
+  const finalDoc = changes.length ? escaped.apply(doc) : doc
+  const previous = readOutlineLinesOf(before.toString()).compilerHeading
+  const next = readOutlineLinesOf(finalDoc.toString()).compilerHeading
+  let surviving = 0
+  for (let i = 0; i < previous.length; i += 1) {
+    if (!previous[i]) continue
+    const from = escaped.mapPos(tr.changes.mapPos(before.line(i + 1).from, -1), -1)
+    const mapped = finalDoc.lineAt(from)
+    if (mapped.from !== from || !next[mapped.number - 1]) return null
+    surviving += 1
+  }
+  if (next.filter(Boolean).length !== surviving) return null
   return changes
 }
 
@@ -447,7 +518,7 @@ function makeGuard(field: StateField<ScopeState>): Extension {
     // sanctioned whole-slide removal and is exempted like idProtect's own guards.
     if (startRange && tr.docChanged) {
       const interactive =
-        tr.isUserEvent('input') || tr.isUserEvent('delete') || tr.isUserEvent('move')
+        tr.isUserEvent('input') || tr.isUserEvent('delete') || tr.isUserEvent('move') || (slideText && isKeyTyped(tr))
       if (interactive && !tr.isUserEvent('delete.slide')) {
         const spans: ChangeSpan[] = []
         tr.changes.iterChangedRanges((fromA, toA) => spans.push({ fromA, toA }))
@@ -470,8 +541,20 @@ function makeGuard(field: StateField<ScopeState>): Extension {
       const sel = tr.newSelection
       let changed = false
       const ranges = sel.ranges.map((r) => {
-        const anchor = clampNum(r.anchor, lo, hi)
-        const head = clampNum(r.head, lo, hi)
+        let anchor = clampNum(r.anchor, lo, hi)
+        let head = clampNum(r.head, lo, hi)
+        if (slideText) {
+          const title = tr.newDoc.lineAt(postRange.from)
+          if (anchor <= title.to) {
+            const wording = titleWording(title)
+            anchor = Math.min(anchor, wording.to)
+            head = Math.min(head, wording.to)
+          } else {
+            const first = slideTextBodyStart(tr.newDoc, title, hi)
+            anchor = Math.max(anchor, first)
+            head = Math.max(head, first)
+          }
+        }
         if (anchor === r.anchor && head === r.head) return r
         changed = true
         return EditorSelection.range(anchor, head)

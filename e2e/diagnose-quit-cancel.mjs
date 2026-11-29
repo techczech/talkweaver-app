@@ -96,11 +96,20 @@ try {
             if (!page.isClosed()) console.log('Restart closed the native window before Playwright received page close.')
           })(),
         ])
-        // Stand in for a native installer that enters before-quit but leaves the process alive.
-        await app.evaluate(({ app }) => { app.once('before-quit', event => event.preventDefault()) })
+        // Stand in for a native installer that enters before-quit but leaves the process alive. The veto holds
+        // for the whole attempt: the quit sequence may defer the first before-quit for an async step (the
+        // search-index flush) and replay app.quit(), and a one-shot veto would let that replay really quit.
+        await app.evaluate(({ app }) => {
+          globalThis.installerVeto = event => event.preventDefault()
+          app.on('before-quit', globalThis.installerVeto)
+        })
         stage('native Quit after restart closed editors')
         await quit()
+        // Let any deferred replay of before-quit reach the veto before the restart is called off.
+        await until(() => app.evaluate(() => globalThis.quitEvents >= 2 || globalThis.quitTestAllowed()), 'the vetoed native quit never settled', 5000)
+        record.quitEvents = await app.evaluate(() => globalThis.quitEvents)
         stage('abandon restart')
+        await app.evaluate(({ app }) => { app.removeListener('before-quit', globalThis.installerVeto) })
         await app.evaluate(() => globalThis.quitTestPorts.restartAbandoned())
         record.gateAfterAbandon = await app.evaluate(() => globalThis.quitTestAllowed())
         assert.equal(record.gateAfterAbandon, true, 'native Quit and restart share one released hold')

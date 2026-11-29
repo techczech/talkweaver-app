@@ -101,9 +101,20 @@ for (const { slug, path, example } of sources) {
   const sections = findSlideSections(model.fullHtml)
     .map(({ html }) => withoutLaterSlideStamps(withoutClosingTreatment(html), referenceOptions))
   sectionsOf[slug] = sections
+  let referenceSections = sections
+  if (!record && DECK_DEFAULTS.slice(0, 3).includes(slug)) {
+    // The historical reference ignored the item pin. Check the rest of that slide
+    // against it, then check the automatic icon drawing separately below.
+    const unpinned = referenceText.replace('- Bikes that are there {icon=lucide:bike}', '- Bikes that are there')
+    const plain = await prepareSource(path, inClassicLook(unpinned), slug, statSync(path))
+    const list = findSlideSections(plain.fullHtml).find(({ html }) => html.includes('data-id="d-list"'))
+    if (!list) throw new Error(`${slug}: expected the historical list slide`)
+    referenceSections = sections.map(html => html.includes('data-id="d-list"')
+      ? withoutLaterSlideStamps(list.html, referenceOptions) : html)
+  }
   actual[slug] = {
     slides: sections.length,
-    sha256: createHash('sha256').update(sections.join('\n')).digest('hex')
+    sha256: createHash('sha256').update(referenceSections.join('\n')).digest('hex')
   }
 }
 
@@ -165,6 +176,13 @@ if (!record) {
     const withIcon = sectionsOf[slug].filter((html) => /title-with-icon|class="fl-icon title-icon"|data-para-icon/.test(html))
     if (withIcon.length) { console.error(`FAIL: ${slug}: ${withIcon.length} slide(s) draw a title or paragraph icon nothing in the talk asks for`); failures += 1 }
     if (sectionsOf[slug].length < 7) { console.error(`FAIL: ${slug}: expected the fixture's slides, got ${sectionsOf[slug].length}`); failures += 1 }
+    if (slug !== 'deck-default-list-icon-style') {
+      const list = sectionsOf[slug].find(html => html.includes('data-id="d-list"'))
+      if (!list?.includes('fl-iconlist-list') || (list.match(/class="fl-icon"/g) ?? []).length !== 1) {
+        console.error(`FAIL: ${slug}: the one pinned item should paint its icon in an automatic icon list`)
+        failures += 1
+      }
+    }
   }
 }
 if (failures) process.exit(1)

@@ -2,6 +2,7 @@ import { crossIconSvg, iconBaseKey, iconIsCrossed, withIconCross } from "./icon-
 import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { scriptDir, escapeHtml } from "./01-cli-utils.mjs";
+import { plainListForcedIcons } from "./11-frame.mjs";
 
 // =============================================================================
 // 5. Icon System v3 — Vendored Lucide + svgl brands + extra supplementary set +
@@ -1393,6 +1394,15 @@ export function classifyFeatureList(items, ordered = false) {
 //   simply not consulted; pass a vocabulary from renderModelSlides for real consistency.)
 // `overrides` (optional, Layer 2 hook): array aligned to items; a non-empty entry is an explicit
 //   icon key ({icon=name} per item or a deck `icons:` block) that WINS over the algorithmic pick.
+export function automaticListStyle(slide, block) {
+  if (slide.explicitLayout || !["list", "list-visual", "copy-visual"].includes(slide.layout) ||
+      block?.type !== "feature-list" || block.liststyle || block.sublist === "aside" ||
+      plainListForcedIcons(slide.frame?.icons)) return "";
+  const pins = block.iconOverrides;
+  if (!pins?.some(Boolean)) return "";
+  return pins.every(key => key?.startsWith("svgl:")) ? "logos" : "icons";
+}
+
 export function decideFeatureListStyle(items, ordered = false, vocab = null, forceStyle = "", overrides = null) {
   const lex = vocab && vocab.byConcept ? vocab : null; // only a real vocabulary is consulted
   const iconFallback = () => ordered && Array.isArray(items) && items.length
@@ -2088,7 +2098,7 @@ export function collectIconSuggestions(slides) {
       for (const b of bks) {
         if (!b) continue;
         if ((b.type === "feature-list" || b.type === "list") && Array.isArray(b.items)) {
-          if (!b.liststyle) {
+          if (!b.liststyle && !automaticListStyle(slide, b)) {
             const { kind } = classifyFeatureList(b.items, b.ordered);
             // "icons" or "icon-resolvable" = the heuristic thinks icons fit. "numbers" is the
             // ordered-list case (auto-applied, no suggestion needed); "plain" = no opinion.

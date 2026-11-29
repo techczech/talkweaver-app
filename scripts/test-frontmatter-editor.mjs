@@ -1,4 +1,6 @@
 import { strict as assert } from 'node:assert'
+import { parseSimpleYaml } from '../compiler/scripts/lib/simple-yaml.mjs'
+import { splitTalkTitle } from '../src/shared/title-subtitle.ts'
 import { editFrontmatterText, locateFrontmatter, parseFrontmatterPairs } from '../src/shared/frontmatter-editor.ts'
 
 const source = `---\r
@@ -80,3 +82,33 @@ for (const spelling of ['font: inter\ntypeface: geist','typeface: geist\nfont: i
 }
 
 assert.equal(editFrontmatterText('Body',[{key:'font',value:'inter'},{key:'typeface',value:'geist'}]),'---\nfont: inter\n---\n\nBody');
+
+const quotedTitle = String.raw`The "teachers'" folder C:\slides: a field guide`
+const quotedSubtitle = String.raw`"Next: what's new" in C:\rehearsal`
+const inputs = [{ key: 'title', value: quotedTitle }, { key: 'subtitle', value: quotedSubtitle }]
+const quotedOutline = editFrontmatterText(source, inputs)
+assert.equal(editFrontmatterText(quotedOutline, parseFrontmatterPairs(quotedOutline).filter(pair => pair.key === 'title' || pair.key === 'subtitle')), quotedOutline)
+assert.deepEqual(parseFrontmatterPairs(quotedOutline).filter(pair => pair.key === 'title' || pair.key === 'subtitle'), inputs)
+const block = locateFrontmatter(quotedOutline)
+const compiled = parseSimpleYaml(quotedOutline.slice(block.contentFrom, block.contentTo))
+assert.equal(compiled.title, quotedTitle)
+assert.equal(compiled.subtitle, quotedSubtitle)
+
+for (const value of ['2024', '01', 'true', 'FALSE', 'null', 'yes', 'no', 'on', '1e3', '0x10']) {
+  const text = editFrontmatterText('# Heading', [{ key: 'title', value }, { key: 'subtitle', value }])
+  assert.ok(text.includes(`title: "${value}"`) && text.includes(`subtitle: "${value}"`), value)
+  assert.deepEqual(parseSimpleYaml(text), { title: value, subtitle: value })
+}
+assert.equal(editFrontmatterText(source, [{ key: 'auto_title_slide', value: 'false' }]).includes('auto_title_slide: false'), true)
+
+const code = 'Use ``a:b ` c:d`` at 10:30'
+const url = 'https://example.test:8080/archive'
+assert.deepEqual(splitTalkTitle(`${code}: a practical guide: part two`), {
+  title: code, subtitle: 'a practical guide: part two'
+})
+assert.deepEqual(splitTalkTitle(`Start with ${url}: a practical guide`), {
+  title: `Start with ${url}`, subtitle: 'a practical guide'
+})
+assert.equal(splitTalkTitle('10:30, a 4:3 ratio and `config:value`'), null)
+assert.equal(splitTalkTitle('sftp://example.test'), null)
+assert.deepEqual(splitTalkTitle('A ` stray marker: subtitle'), { title: 'A ` stray marker', subtitle: 'subtitle' })

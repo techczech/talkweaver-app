@@ -178,7 +178,7 @@ export default function GalleryManagement({ management: m, vaultId, folder, sele
       </div></>, panel)}
     </span> : null}
     </>}
-    {prompt && <ManagementLayer onDismiss={() => setPrompt(null)}><PromptModal {...prompt} onCancel={() => setPrompt(null)} onSubmit={value => { if (!value.trim()) return; const fn = prompt.onSubmit; if (run(async () => { await fn(value.trim()) })) setPrompt(null) }} /></ManagementLayer>}
+    {prompt && <ManagementLayer onDismiss={() => setPrompt(null)}><PromptModal {...prompt} onCancel={() => setPrompt(null)} onSubmit={(value, subtitle) => { if (!value.trim()) return; const fn = prompt.onSubmit; if (run(async () => { await fn(value.trim(), subtitle) })) setPrompt(null) }} /></ManagementLayer>}
     {confirm && <ManagementLayer onDismiss={() => setConfirm(null)}><ConfirmModal {...confirm} onCancel={() => setConfirm(null)} onConfirm={() => { const fn = confirm.onConfirm; if (run(async () => { await fn() })) setConfirm(null) }} /></ManagementLayer>}
     {/* SCAN_IGNORE: Escape dismisses the local move dialog. */}
     {moving && <ManagementLayer onDismiss={() => setMoving(null)}><div role="dialog" aria-modal="true" aria-label="Move talk within this vault" className="vg-sheet" onKeyDown={e => { if (e.key === 'Escape') { e.stopPropagation(); setMoving(null) } }}>

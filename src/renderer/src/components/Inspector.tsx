@@ -49,6 +49,7 @@ interface Props {
   talk: TalkInfo
   compiledSlides: ProjectionRow[] | null
   outlineContent: string
+  currentPicture?: string
   triggerFindings: readonly LayoutDoctorFinding[]
   activeIndex: number
   headingLine: number | null
@@ -113,7 +114,7 @@ function triggerLineOf(outline: string, headingLine: number | null): string {
 }
 
 export default function Inspector({
-  talk, compiledSlides, outlineContent, triggerFindings, activeIndex, headingLine,
+  talk, compiledSlides, outlineContent, currentPicture, triggerFindings, activeIndex, headingLine,
   onPrev, onNext, navigationShortcuts, onEdit, onExplain, onOpenLayoutDoctor, onCaptureEmbed, onSaveOffline, offlineSaving, onRemoveSavedView, videoMarkers, onCommitOption, onBoardEdit, picker = null,
   long = false, centrePreview = false, layoutGallery, multiCount = 0, gridSelection = false, preview, applied, onTry, onKeep, onUndo, onTalk, onCopy, onIcon, onMarkdown, structure,
   onCropPicture, onReplacePicture, onRemovePicture, page, onPageChange
@@ -168,7 +169,7 @@ export default function Inspector({
     }))
   const { previewUrl, compiling, previewErr } = useLiveSlidePreview(
     talk.outlinePath, (centrePreview && !picker) || multiCount > 1 ? '' : picker?.tryOutline ?? preview?.text ?? outlineContent,
-    slideId, 'detail', { headingLine }
+    slideId, 'detail', { headingLine, immediate: !!(preview || applied || picker?.tryOutline) }
   )
   const iframeRef = useRef<HTMLIFrameElement>(null)
   const [fallbackStep, setFallbackStep] = useState(0)
@@ -209,6 +210,10 @@ export default function Inspector({
     inspectorRef.current?.focus({ preventScroll: true })
   }
   const [litSection, setLitSection] = useState<string | null>(null)
+  const litFrame = useRef<number | null>(null)
+  useLayoutEffect(() => () => {
+    if (litFrame.current !== null) cancelAnimationFrame(litFrame.current)
+  }, [])
 
   const paneNodes = (pane: HTMLElement): PaneNode[] => {
     const origin = pane.getBoundingClientRect().top - pane.scrollTop
@@ -221,7 +226,13 @@ export default function Inspector({
     .filter((node) => node.key.startsWith('section:'))
     .map((node) => ({ id: node.key.slice('section:'.length), top: node.top }))
   const readLitSection = (pane: HTMLElement, nodes: readonly PaneNode[]): void => {
-    setLitSection(sectionIdAtScrollTop(sectionTops(nodes), pane.scrollTop + 2))
+    if (litFrame.current !== null) cancelAnimationFrame(litFrame.current)
+    const next = sectionIdAtScrollTop(sectionTops(nodes), pane.scrollTop + 2)
+    // A card can resize the pane during commit. Publish the chip outside the layout effect.
+    litFrame.current = next === litSection ? null : requestAnimationFrame(() => {
+      litFrame.current = null
+      setLitSection(next)
+    })
   }
   const sizeTail = (pane: HTMLElement): void => {
     const tail = tailRef.current
@@ -430,7 +441,9 @@ export default function Inspector({
     void window.tw.icons.hasBrandPoints(labels).then(found => { if (current) setBrands({ block, found }) }).catch(() => {})
     return () => { current = false }
   }, [block, points])
-  const hasBrands = brands?.block === block && brands.found
+  const hasBrands = row?.automatic_list_style === 'logos' ||
+    points.some(point => /\{\s*icon\s*=\s*svgl:/i.test(point.text)) ||
+    (brands?.block === block && brands.found)
   const designs = useMemo((): Design[] => {
     if (!pictureSlide || !row || model.unresolved || titleSlide) return []
     try {
@@ -439,9 +452,9 @@ export default function Inspector({
     } catch { return [] }
   }, [outlineContent, slideKey, row, model, block, section, structure?.carousel, structure?.childCount, titleSlide, triggerLine, hasBrands, layout, pictureSide]) // eslint-disable-line react-hooks/exhaustive-deps
   const showDesigns = !picker && multiCount <= 1 && (long || !pageInfo)
-  const designCount = section ? designs.length : centrePreview ? 4 : 2
+  const designCount = section ? designs.length : (row?.bullet_count ?? 0) >= 4 ? 10 : 6
   const ready = designs.filter(design => !design.unavailable && !design.check && !design.structure).length
-  const checkedPictures = useCheckedDesignPictures(surface, designs, showDesigns ? Math.max(0, designCount - ready) : 0, !!layoutGallery?.target)
+  const { marks: checkedPictures, pictures: retainedPictures } = useCheckedDesignPictures(surface, designs, showDesigns ? Math.max(0, designCount - ready) : 0, !!layoutGallery?.target)
   const pageGroups = (id: string, omit: readonly string[] = []): React.ReactNode =>
     bindings.filter(binding => pageForBinding(binding, own, table) === id && !omit.includes(binding.group.key))
       .map(binding => {
@@ -514,7 +527,8 @@ export default function Inspector({
           ) : (
             /* twpresent gives trusted app-generated output its own origin; a sandbox would only
                disable capabilities the deck runtime legitimately needs. */
-            <FixedDeckPreview iframeRef={iframeRef} onRevealStep={setRevealed} title="Inspector live preview" src={previewUrl ?? undefined} />
+            <FixedDeckPreview keepFrame iframeRef={iframeRef} onRevealStep={setRevealed} title="Inspector live preview" src={previewUrl ?? undefined}
+              trying={picker ? undefined : preview} applying={applied} compiling={compiling} />
           )}
           <div
             className="tw-inspector-stage-hit"
@@ -574,6 +588,7 @@ export default function Inspector({
           {showDesigns && <section className="tw-inspector-section" data-section="designs"
             ref={element => { if (element) sectionRefs.current.set('designs', element); else sectionRefs.current.delete('designs') }}>
             <DesignsBlock key={slideKey} surface={surface} designs={designs} checkedPictures={checkedPictures}
+              retainedPictures={retainedPictures} currentPicture={currentPicture}
               count={designCount} section={section} hasSubslides={!!structure?.hasSubslides} />
           </section>}
           {layoutGallery && <button type="button" className="toolbar-btn tw-more-layouts"
@@ -581,6 +596,7 @@ export default function Inspector({
             onClick={event => layoutGallery.toggle(event.currentTarget)}><LayoutGrid size={14} />More layouts</button>}
           {layoutGallery?.open && layoutGallery.target && createPortal(
             <LayoutGallery key={slideKey} surface={surface} designs={designs} marks={checkedPictures}
+              retainedPictures={retainedPictures} currentPicture={currentPicture}
               headingLine={headingLine} preview={preview} section={section} onClose={layoutGallery.close} />, layoutGallery.target)}
           {!long && !pageInfo && <AdjustRows pages={pages} choose={changePage} />}
           {pages.filter(item => showPage(item.id)).map(item => <section key={item.id} data-section={item.id}

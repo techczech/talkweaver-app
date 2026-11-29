@@ -1,7 +1,10 @@
+import { editorTextHash, type EditorUndoSnapshot } from './editor-journal'
+import { normalizePositions } from '../shared/outline-normalize'
 import { TAKES_OFF_ERROR } from '../shared/recording-takes'
+import { slideKindPreservesOtherRoles } from '../shared/slide-text-kind'
 import { saveOfflinePage } from './offline-page'
 import type { MediaPublishChoice } from '../shared/publish-status'
-import type { CompetingLayoutSave } from '../shared/competing-layout-repair'
+import { planCompetingLayoutRepair, type CompetingLayoutSave } from '../shared/competing-layout-repair'
 import { parseOutlineSaveIdentity } from '../shared/outline-save-identity'
 import type { SlideMergeChoices } from '../shared/outline-merge'
 import { join, basename, dirname, extname } from 'path'
@@ -52,7 +55,9 @@ function readLayoutRepair(value: unknown): CompetingLayoutSave | null {
   const { before, headingLine } = value
   if (typeof before !== 'string' || typeof headingLine !== 'number' ||
       !Number.isSafeInteger(headingLine) || headingLine < 1) return null
-  return { before, headingLine }
+  const kind = 'kind' in value ? value.kind : undefined
+  if (kind !== undefined && kind !== 'list-without-points') return null
+  return { before, headingLine, ...(kind ? { kind } : {}) }
 }
 
 /** Registers talk channels on the app's already guarded IPC object. */
@@ -60,8 +65,8 @@ export function registerTalkIpc(host: TalkIpcHost): void {
   const {
     ipcMain, BrowserWindow, E2E, TAKES_ENABLED, app, assetRootsFor, attachLivePageHost, attachLiveWindow,
     browserThumbnailMediaOptions, buildTalkPresentFile, buildVaultAssetIndex,
-    cancelQuitAttempt, checkEmbedUrl, crossVaultTools, currentVaultRoot, deckWindowOpenOpts,
-    editorRevisions, editorWindows, extractDeckEmbeds, findTalks, getCompilerPath, getConfig, guideLearn,
+    cancelQuitAttempt, checkEmbedUrl, crossVaultTools, currentVaultRoot, deckWindowOpenOpts, dialog,
+    editorJournal, editorJournalSources, editorRevisions, editorWindows, extractDeckEmbeds, findTalks, getCompilerPath, getConfig, guideLearn,
     htmlPageRunImport, invalidateVaultCaches, lastSaveFailed, lastUnsavedText,
     latestThumbnailRequest, ledgerSeal, livePageAllowance, livePageHosts, livePresenterContexts,
     localHandoutWorkerBaseUrl, logThumbnails, maybeOfferOutlineMigration, metadataDefaults, mkdirInVault,
@@ -72,7 +77,7 @@ export function registerTalkIpc(host: TalkIpcHost): void {
     resolvePooledRefs, rootFs, screen, shell, talkActivity, talkThumbCacheDir, thumbNamespaceDir,
     thumbnailDocumentId, thumbnailTalkOwner, timerSettings, vaultAvailable, vaultIdOf, vaultNameOf,
     variantMedia, vaultRegistry, vaultRootFor, verifiedRunSource, writableRootFor, writableTalkRoot, writableVaultRoot,
-    writeOutlineFromEditor,
+    captureEditorSaveRecovery, writeOutlineFromEditor,
     captureOfflinePage, clearThumbnailFocus, guardDeckWindowTree, offlineSource, parseRetake,
     recordingAudioArmed, registerRecordingContext, renderThumbnails, sendRecordingCloseOffer,
     setThumbnailFocus, setupRecordingPermissions, shouldOfferRunSave, supersedeThumbnailRender,
@@ -103,7 +108,7 @@ export function registerTalkIpc(host: TalkIpcHost): void {
   // renderer ignores (a newer reply for the same talk is on its way). Nothing else is ever dropped.
   ipcMain.handle('talk:compile', async (event, outlinePath: string, content: string) => {
     try {
-      const prepared = await prepareTalk(outlinePath, content, undefined, undefined, 'live', `${event.sender.id}\0${outlinePath}`)
+      const prepared = await prepareTalk(outlinePath, content, undefined, undefined, 'live', `${event.sender.id}\0${outlinePath}`, { editor: true })
       return prepared?.rows ?? null
     } catch (e) {
       if (isSuperseded(e)) return { superseded: true as const }
@@ -112,10 +117,15 @@ export function registerTalkIpc(host: TalkIpcHost): void {
     }
   })
 
-  ipcMain.handle('talk:verify-layout-repair', async (event, outlinePath: string, before: string, after: string): Promise<boolean | null> => {
+  ipcMain.handle('talk:verify-layout-repair', async (event, outlinePath: string, before: string, after: string, headingLine?: number): Promise<boolean | null> => {
     const isOpen = () => editorWindows.get(event.sender.id)?.outlinePath === outlinePath && !outlineRefused(outlinePath)
     if (typeof outlinePath !== 'string' || typeof before !== 'string' || typeof after !== 'string' || !isOpen()) return null
     try {
+      if (headingLine !== undefined) {
+        if (!Number.isSafeInteger(headingLine) || headingLine < 1) return null
+        const plan = planCompetingLayoutRepair(before, headingLine, 'list-without-points')
+        if (!plan.ok || plan.text !== after) return false
+      }
       const compilerDir = getCompilerPath()
       if (!compilerDir) return null
       const signature = await loadCompiledSlidesSignature(compilerDir)
@@ -124,13 +134,32 @@ export function registerTalkIpc(host: TalkIpcHost): void {
       // any preview files. Retain only the compiled signature between the two passes.
       const read = async (text: string) => {
         const build = await prepareTalk(outlinePath, text, undefined, undefined, 'variant', undefined, { preview: false })
-        return build ? signature(build.model) : null
+        if (!build) return null
+        if (headingLine === undefined) return signature(build.model)
+        const index = build.rows?.findIndex(row => row.source_line === headingLine) ?? -1
+        const id = build.rows?.[index]?.slide_id
+        return typeof id === 'string' ? signature(build.model, { index, id }) : null
       }
       const original = await read(before)
       if (original === null || !isOpen()) return null
       const repaired = await read(after)
       if (repaired === null || !isOpen()) return null
       return original === repaired
+    } catch {
+      return null
+    }
+  })
+
+  ipcMain.handle('talk:verify-slide-kind', async (event, outlinePath: string, before: string, after: string, slideId: string): Promise<boolean | null> => {
+    const isOpen = () => editorWindows.get(event.sender.id)?.outlinePath === outlinePath && !outlineRefused(outlinePath)
+    if ([outlinePath, before, after, slideId].some(value => typeof value !== 'string') || !isOpen()) return null
+    try {
+      const read = async (text: string) => (await prepareTalk(outlinePath, text, undefined,
+        { projectionsOnly: true }, 'variant', undefined, { preview: false }))?.rows
+      const original = await read(before)
+      if (!original || !isOpen()) return null
+      const changed = await read(after)
+      return changed && isOpen() ? slideKindPreservesOtherRoles(original, changed, slideId) : null
     } catch {
       return null
     }
@@ -148,7 +177,7 @@ export function registerTalkIpc(host: TalkIpcHost): void {
       const selected = selectedThumbnailSlide(prepared.rows, String(slideId), documentId)
       if (!selected) return null
       const cacheDir = talkThumbCacheDir(outlinePath, prepared.slug)
-      const rendered = await renderThumbnails({ fullHtml, deckKey: prepared.previewKey, preview: prepared.preview, slides: [selected], cacheDir })
+      const rendered = await renderThumbnails({ fullHtml, deckKey: prepared.previewKey, slides: [selected], cacheDir })
       const renderedPath = rendered[selected.key]
       return renderedPath
         ? { slideId: String(slideId), url: thumbUrl(prepared.slug, basename(renderedPath, '.png'), vaultIdOf(outlinePath)) }
@@ -269,9 +298,39 @@ export function registerTalkIpc(host: TalkIpcHost): void {
       const loaded = await maybeOfferOutlineMigration(outlinePath, text)
       if (opts?.forEditor === true && typeof loaded === 'string') {
         // Only the window that has claimed this talk (window:claim-talk) becomes its guard owner.
-        const claimed = editorWindows.get(event.sender.id)?.outlinePath
+        const openingEditor = editorWindows.get(event.sender.id)
+        const claimed = openingEditor?.outlinePath
         if (claimed && outlineIdentity(claimed).key === outlineIdentity(outlinePath).key) {
-          outlineDiskGuard.track(String(event.sender.id), outlinePath, loaded, loaded === text ? savedAt : statSync(outlinePath, { throwIfNoEntry: false })?.mtimeMs)
+          const mtime = loaded === text ? savedAt : statSync(outlinePath, { throwIfNoEntry: false })?.mtimeMs
+          const realPath = canonicalOutlinePath(outlinePath)
+          const baseDiskHash = editorTextHash(loaded)
+          // Freeze before returning the file to an editor that can immediately type and autosave.
+          const compilerDir = getCompilerPath()
+          const edit = compilerDir
+            ? await import(pathToFileURL(join(compilerDir, 'lib/12-outline-edit.mjs')).href).catch(() => null)
+            : null
+          const equivalent = (text: string): boolean => {
+            if (text === loaded) return true
+            try {
+              const submitted = normalizePositions(text)
+              return submitted === loaded || !!edit && edit.stampMissingIds(submitted, undefined, {
+                preferred: edit.preferredIdsFromText(loaded),
+              }).text === loaded
+            } catch { return false }
+          }
+          try { editorJournal.resumeMoves() } catch (error) { console.error('[editor-journal] resume move', error) }
+          try {
+            editorJournal.freezeCurrent(realPath, equivalent)
+            await outlineRecovery.take(realPath, copy => {
+              if (!equivalent(copy.text)) editorJournal.freeze(realPath, copy)
+            })
+          } catch (error) {
+            console.error('[editor-journal] could not preserve the previous draft', error)
+            return null
+          }
+          if (editorWindows.get(event.sender.id) !== openingEditor || openingEditor?.win.isDestroyed()) return null
+          outlineDiskGuard.track(String(event.sender.id), outlinePath, loaded, mtime)
+          editorJournalSources.set(event.sender.id, { outlinePath, realPath, baseDiskHash })
           // The text loaded is the file's, at the editor's revision now (editor-revisions.ts).
           editorRevisions.loaded(event.sender.id, opts.revision)
         } else {
@@ -326,7 +385,7 @@ export function registerTalkIpc(host: TalkIpcHost): void {
         return typeof line === 'number' && wanted.has(line) ? [{ ...slide, line }] : []
       })
       const rendered = await renderThumbnails({
-        fullHtml, deckKey: prepared.previewKey, preview: prepared.preview, slides,
+        fullHtml, deckKey: prepared.previewKey, slides,
         cacheDir: talkThumbCacheDir(path, prepared.slug), requestKey: `merge:${event.sender.id}:${side}`,
       })
       return Object.fromEntries(slides.flatMap(slide => {
@@ -353,6 +412,10 @@ export function registerTalkIpc(host: TalkIpcHost): void {
         return { ok: false, change: null, error: 'The talk was closed or reloaded before acceptance finished, so nothing was acknowledged.' }
       }
       const revision = opts?.revision
+      if (accepted.ok && /^[a-f0-9]{64}$/.test(hash)) {
+        const source = journalSource(event.sender.id, outlinePath)
+        if (source) source.baseDiskHash = hash
+      }
       if (accepted.ok && opts?.keepPending !== true && typeof revision === 'number' && Number.isSafeInteger(revision) && revision >= 0) {
         editorRevisions.loaded(event.sender.id, revision)
         lastSaveFailed.delete(event.sender.id)
@@ -390,14 +453,80 @@ export function registerTalkIpc(host: TalkIpcHost): void {
     } catch { return null }
   })
 
-  ipcMain.handle('talk:outline-recovery', async (event, outlinePath: unknown) => {
-    if (typeof outlinePath !== 'string' || !outlinePath || !outlineDiskGuard.owns(String(event.sender.id), outlinePath)) return null
-    try { return await outlineRecovery.read(canonicalOutlinePath(outlinePath)) } catch { return null }
+  ipcMain.handle('talk:save-outline-copy', async (event, outlinePath: unknown, text: unknown) => {
+    const editor = editorWindows.get(event.sender.id)
+    if (!editor || editor.win.isDestroyed() || typeof outlinePath !== 'string' ||
+        editor.outlinePath !== outlinePath || typeof text !== 'string') return { ok: false }
+    const slug = basename(outlinePath).replace(/(?:-outline)?\.md$/i, '').slice(0, 120)
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-')
+    const choice = await dialog.showSaveDialog(editor.win, {
+      title: 'Save a copy of the talk',
+      defaultPath: join(dirname(outlinePath), `${slug}-unsaved-${stamp}.md`),
+      filters: [{ name: 'Markdown', extensions: ['md'] }]
+    })
+    if (choice.canceled || !choice.filePath) return null
+    try {
+      await writeNewFile(choice.filePath, Buffer.from(text, 'utf8'))
+      return { ok: true }
+    } catch { return { ok: false } }
   })
 
-  ipcMain.handle('talk:outline-recovery-discard', async (event, outlinePath: unknown) => {
+  // Admission uses the editor's last load. A blocked vault must not be probed on this path.
+  const journalSource = (senderId: number, outlinePath: unknown) => {
+    const editor = editorWindows.get(senderId)
+    const source = editorJournalSources.get(senderId)
+    return editor && !editor.win.isDestroyed() && source?.outlinePath === outlinePath &&
+      editor.outlinePath === outlinePath ? source : undefined
+  }
+  ipcMain.handle('talk:journal', async (event, outlinePath: unknown, text: unknown, undo?: EditorUndoSnapshot) => {
+    const source = journalSource(event.sender.id, outlinePath)
+    if (!source || typeof text !== 'string') return false
+    const sequence = source.journalSequence = (source.journalSequence ?? 0) + 1
+    try {
+      const textHash = editorTextHash(text)
+      if (undo?.dirty === false || textHash === source.baseDiskHash) {
+        // A clean flag alone cannot retire earlier text. A successful write covers a lagging
+        // journal, and undo to the loaded text can be confirmed against the file itself.
+        if (textHash === source.acknowledgedSaveHash) editorJournal.discard(source.realPath)
+        else if (editorJournal.read(source.realPath)) {
+          const disk = await readFileAsync(source.realPath, 'utf8').catch(() => null)
+          if (journalSource(event.sender.id, outlinePath) !== source || sequence !== source.journalSequence) return false
+          editorJournal.freezeCurrent(source.realPath, draft => disk === text || disk === draft)
+        }
+      } else {
+        editorJournal.save({ outlinePath: source.realPath, baseDiskHash: source.baseDiskHash, appVersion: app.getVersion() }, text)
+      }
+      if (undo && typeof undo.history === 'object' && undo.history !== null)
+        editorJournal.saveUndo(source.realPath, text, undo.history)
+      return true
+    } catch (error) { console.error('[editor-journal] save', error); return false }
+  })
+  ipcMain.handle('talk:editor-history', (event, outlinePath: unknown, text: unknown) => {
+    const source = journalSource(event.sender.id, outlinePath)
+    return source && typeof text === 'string' ? editorJournal.readUndo(source.realPath, text) : null
+  })
+
+  ipcMain.handle('talk:outline-recovery', (event, outlinePath: unknown, offerId?: unknown) => {
+    if (typeof outlinePath !== 'string' || !outlineDiskGuard.owns(String(event.sender.id), outlinePath) ||
+        (offerId !== undefined && typeof offerId !== 'string')) return null
+    const source = journalSource(event.sender.id, outlinePath)
+    if (!source) return null
+    try { return editorJournal.offered(source.realPath, source.baseDiskHash, offerId) }
+    catch (error) { console.error('[editor-journal] read offer', error); return null }
+  })
+
+  ipcMain.handle('talk:outline-recovery-discard', async (event, outlinePath: unknown, offerId?: unknown) => {
     if (typeof outlinePath !== 'string' || !outlinePath || !outlineDiskGuard.owns(String(event.sender.id), outlinePath)) return false
-    try { await outlineRecovery.clear(canonicalOutlinePath(outlinePath)); return true } catch { return false }
+    try {
+      if (offerId !== undefined) {
+        const source = journalSource(event.sender.id, outlinePath)
+        return !!source && typeof offerId === 'string' && editorJournal.dismissOffer(source.realPath, offerId)
+      }
+      const real = canonicalOutlinePath(outlinePath)
+      editorJournal.discard(real)
+      await outlineRecovery.clear(real)
+      return true
+    } catch { return false }
   })
 
   // The talk was removed on disk and the person chose Discard: the window lets the talk go without
@@ -406,6 +535,7 @@ export function registerTalkIpc(host: TalkIpcHost): void {
   ipcMain.handle('talk:outline-discard', async (event, outlinePath: unknown) => {
     if (typeof outlinePath !== 'string' || !outlinePath || !outlineDiskGuard.owns(String(event.sender.id), outlinePath)) return false
     editorRevisions.discarded(event.sender.id)
+    try { editorJournal.discard(canonicalOutlinePath(outlinePath)) } catch { /* best effort */ }
     try { await outlineRecovery.clear(canonicalOutlinePath(outlinePath)) } catch { /* best effort */ }
     return true
   })
@@ -430,6 +560,8 @@ export function registerTalkIpc(host: TalkIpcHost): void {
   // Each save carries the revision of the text it sent (editor-revisions.ts): what a close confirms against.
   ipcMain.handle('talk:write-outline', async (event, outlinePath: string, content: string, opts?: { revision?: unknown; expectedDiskHash?: unknown; identity?: unknown; slideMergeGeneration?: unknown; layoutRepair?: unknown }) => {
     const finished = editorRevisions.writeStarted(event.sender.id, opts?.revision)
+    const preserve = captureEditorSaveRecovery(event.sender, outlinePath, content)
+    let writerStarted = false
     try {
       await updateTestSaveDelay() // the update-test flavour's slow save, and a test run's from source; nothing in a release
       if (opts?.expectedDiskHash !== undefined && (typeof opts.expectedDiskHash !== 'string' || !/^[a-f0-9]{64}$/.test(opts.expectedDiskHash))) { lastSaveFailed.add(event.sender.id); finished(false); return { ok: false as const, refused: 'ownership' as const } }
@@ -446,7 +578,9 @@ export function registerTalkIpc(host: TalkIpcHost): void {
         ? outlineSlideMerge.takeWrite(String(event.sender.id), outlinePath, generation, content) : null
       if (generation !== undefined && !merge) { finished(false); return { ok: false as const, refused: 'ownership' as const } }
       try {
-        const result = await writeOutlineFromEditor(event, outlinePath, merge?.text ?? content, opts?.expectedDiskHash as string | undefined, identity, merge ?? undefined, repair)
+        writerStarted = true
+        const result = await writeOutlineFromEditor(event, outlinePath, merge?.text ?? content,
+          opts?.expectedDiskHash as string | undefined, identity, merge ?? undefined, repair, preserve)
         const ok = !!result && typeof result === 'object' && result.ok === true
         if (ok) lastSaveFailed.delete(event.sender.id)
         else lastSaveFailed.add(event.sender.id)
@@ -455,7 +589,9 @@ export function registerTalkIpc(host: TalkIpcHost): void {
       } finally {
         merge?.finish({ ok: false, error: 'The editor no longer has permission to save this merge.' })
       }
-    } catch (error) { lastSaveFailed.add(event.sender.id); finished(false); throw error }
+    } catch (error) { lastSaveFailed.add(event.sender.id); finished(false); throw error } finally {
+      if (!writerStarted) await preserve?.()
+    }
   })
 
   ipcMain.handle('talk:present', async (event, outlinePath: string, content: string, mode?: string, startSlideId?: string, pathwayId?: string, plannedRunId?: string, retakeRequest?: unknown, fromEditor?: boolean) => {

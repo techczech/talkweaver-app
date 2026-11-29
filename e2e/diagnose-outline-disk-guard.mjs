@@ -9,7 +9,9 @@
 //   (G) a rename-replace disk write raises the notice in Grid view;
 //   (W) switching stays blocked during a conflict and succeeds after resolving it;
 //   (C) closing stays blocked during a conflict and succeeds after resolving it;
-//   (X) a refused save leaves a recovery copy, offered on reopen after a forced kill;
+//   (X) a refused save leaves a recovery copy, offered on reopen after a forced kill; the file changed on disk
+//       meanwhile, so the offer is copy-only and every kept draft is saved beside the talk;
+//   (X2) a failed write with the file unchanged, then a forced kill: reopening offers Restore, which saves it;
 //   (N) renaming stays blocked during a conflict and succeeds after resolving it;
 //   (F) renaming the folder that holds the open talk re-selects the talk at its new path: typing then
 //       saves there (the old folder is not recreated), and the talk is guarded there (an outside change
@@ -23,7 +25,7 @@ import { createAppScratch, launchApp } from './lib/launch-app.mjs'
 import { openTalkByTitle, showTalkView, waitForTalkList } from './lib/talklist.mjs'
 import { fileURLToPath } from 'url'
 import { dirname, join } from 'path'
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'fs'
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from 'fs'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
 const REPO = join(__dirname, '..')
@@ -316,14 +318,86 @@ try {
   await sleep(800)
   await launch()
   await openTalk(TITLE)
-  const offer = await waitFor(async () => (await barVisible()) && /Restore my unsaved text/.test(await barText()), 4000)
+  // The kept text was typed against the file as it was before DISKCRASH landed, so its base no longer matches
+  // the file on disk. Restoring it would overwrite the outside edit; the offer is copy-only (spec D, PR 586):
+  // the text is saved to a new file beside the talk and the outline keeps the outside version.
+  const diskAtReopen = disk()
+  const offer = await waitFor(async () => (await barVisible()) && /Unsaved text from .* was kept/.test(await barText()), 4000)
   const offerText = await barText()
-  await page.locator(BAR).getByRole('button', { name: 'Restore my unsaved text' }).click()
-  const restored = await waitFor(async () => (await editorText())?.includes('CRASHMARK'), 3000)
-  const saved = await waitFor(async () => disk().includes('CRASHMARK') && recoveryCopies().length === 0, 5000)
-  record('after a forced kill, reopening offers "Restore my unsaved text"; it restores and saves, and the copy is deleted',
-    copyOk && offer !== null && restored !== null && saved !== null && !(await barVisible()),
-    `copy=${JSON.stringify(copies)} ok=${copyOk}, offer=${offer}ms "${offerText}", restored=${restored !== null}, saved=${saved !== null}, copies after=${recoveryCopies().length}`)
+  const copyOnly = /file has changed/.test(offerText) &&
+    await page.locator(BAR).getByRole('button', { name: 'Restore my unsaved text' }).count() === 0
+  // One loss can leave more than one kept draft (the refused save's copy and the editor journal's last draft);
+  // each is offered in turn. Save every one as a copy; none may be dropped.
+  const copiesDir = join(tempRoot, 'saved-copies')
+  mkdirSync(copiesDir, { recursive: true })
+  await app.evaluate(({ dialog }, dir) => {
+    let n = 0
+    dialog.showSaveDialog = async () => ({ canceled: false, filePath: `${dir}/guard-talk-unsaved-${++n}.md` })
+  }, copiesDir)
+  const savedCopies = () => readdirSync(copiesDir).sort().map(f => readFileSync(join(copiesDir, f), 'utf8'))
+  let offersSaved = 0
+  while (offersSaved < 4 && /Unsaved text from/.test(await barText())) {
+    await page.locator(BAR).getByRole('button', { name: 'Save my text as a copy' }).click()
+    if (await waitFor(async () => savedCopies().length > offersSaved, 5000) === null) break
+    offersSaved++
+    await waitFor(async () => recoveryCopies().length === 0 && !/Unsaved text from/.test(await barText()), 1500)
+  }
+  const keptCopies = savedCopies()
+  const savedCopy = keptCopies.some(text => text.includes('CRASHMARK')) ? offersSaved : null
+  const cleared = await waitFor(async () => recoveryCopies().length === 0 && !/Unsaved text from/.test(await barText()), 5000)
+  const outlineKept = disk() === diskAtReopen && disk().includes('DISKCRASH') && !disk().includes('CRASHMARK')
+  record('after a forced kill, reopening offers the kept text; the file changed on disk, so it is copy-only: Save my text as a copy writes it beside the talk, the outline keeps the outside edit, and the offer is cleared',
+    copyOk && offer !== null && copyOnly && savedCopy !== null && cleared !== null && outlineKept,
+    `copy=${JSON.stringify(copies)} ok=${copyOk}, offer=${offer}ms "${offerText}", copyOnly=${copyOnly}, saved copies=${keptCopies.length} (with CRASHMARK ${keptCopies.filter(t => t.includes('CRASHMARK')).length}, distinct ${new Set(keptCopies).size}), cleared=${cleared !== null}, outline kept=${outlineKept}, copies after=${recoveryCopies().length}, bar after="${await barText()}"`)
+
+  // (X2) A failed write with the file unchanged on disk, then a forced kill: the kept text still matches its base,
+  // so reopening offers "Restore my unsaved text", which restores it and saves it into the talk.
+  const talkDir = dirname(OUTLINE_PATH)
+  const unlockTalk = () => { try { chmodSync(talkDir, 0o755); chmodSync(OUTLINE_PATH, 0o644) } catch { /* already open */ } }
+  let failedCopy = null, restoreOffer = null, restoreText = '', restoredText = null, restoredSave = null
+  const diskBeforeFailure = disk()
+  try {
+    chmodSync(OUTLINE_PATH, 0o444); chmodSync(talkDir, 0o555)
+    await typeAtDocumentLineEnd('First slide body text.', ' PERMMARK')
+    failedCopy = await waitFor(async () => recoveryCopies().some(f => readFileSync(join(recoveryDir, f), 'utf8').includes('PERMMARK')), 10_000)
+  } finally { unlockTalk() }
+  const unchangedOnDisk = disk() === diskBeforeFailure
+  app.process().kill('SIGKILL')
+  app = null
+  await sleep(800)
+  await launch()
+  await openTalk(TITLE)
+  restoreOffer = await waitFor(async () => (await barVisible()) && /Restore my unsaved text/.test(await barText()), 4000)
+  restoreText = await barText()
+  if (restoreOffer !== null) {
+    await page.locator(BAR).getByRole('button', { name: 'Restore my unsaved text' }).click()
+    restoredText = await waitFor(async () => (await editorText())?.includes('PERMMARK'), 3000)
+    restoredSave = await waitFor(async () => disk().includes('PERMMARK') && recoveryCopies().length === 0, 5000)
+  }
+  // A later journal draft of the same typing may be offered next (the file has now changed, so copy-only).
+  // It must hold the same typing; save it as a copy so nothing is dropped.
+  const laterDrafts = []
+  const laterDir = join(tempRoot, 'saved-copies-x2')
+  mkdirSync(laterDir, { recursive: true })
+  await app.evaluate(({ dialog }, dir) => {
+    let n = 0
+    dialog.showSaveDialog = async () => ({ canceled: false, filePath: `${dir}/guard-talk-later-${++n}.md` })
+  }, laterDir)
+  while (laterDrafts.length < 4 && /Unsaved text from/.test(await barText())) {
+    const offered = await page.evaluate(async paths => {
+      for (const path of paths) { const offer = await window.tw.talk.outlineRecovery(path); if (offer) return offer.text }
+      return null
+    }, [OUTLINE_PATH, realpathSync(OUTLINE_PATH)])
+    laterDrafts.push(offered ?? '')
+    await page.locator(BAR).getByRole('button', { name: 'Save my text as a copy' }).click()
+    if (await waitFor(async () => readdirSync(laterDir).length >= laterDrafts.length, 5000) === null) break
+    await waitFor(async () => !/Unsaved text from/.test(await barText()), 1500)
+  }
+  const laterKept = laterDrafts.every(text => text.includes('PERMMARK')) &&
+    readdirSync(laterDir).every(f => readFileSync(join(laterDir, f), 'utf8').includes('PERMMARK'))
+  record('a failed write with the file unchanged, then a forced kill: reopening offers "Restore my unsaved text"; it restores and saves, and the copy is deleted',
+    failedCopy !== null && unchangedOnDisk && restoreOffer !== null && restoredText !== null && restoredSave !== null && laterKept && !(await barVisible()),
+    `kept=${failedCopy !== null}, disk unchanged=${unchangedOnDisk}, offer=${restoreOffer}ms "${restoreText}", restored=${restoredText !== null}, saved=${restoredSave !== null}, later drafts=${laterDrafts.length} (all hold the typing: ${laterKept}), copies after=${recoveryCopies().length}, bar after="${await barText()}"`)
 
   // (N) Rename the open talk with the bar up: the leave check runs before the folder moves.
   const renameConflict = await stageConflict('RENAMEMARK', 'DISKRENAME')
@@ -332,8 +406,11 @@ try {
   const NEW_PATH = join(vault, 'guard-talk-renamed', 'guard-talk-renamed-outline.md')
   async function askRename() {
     await waitForTalkList(page)
-    await page.locator(`aside.talk-list.tl-panel .tl-tree [data-talk-title="${TITLE}"]`).first().click()
-    await page.keyboard.press('F2')
+    // Since talks open in Grid from the sidebar (PR 573), a click on the open talk's row leaves the keyboard
+    // focus off the row, so F2 has no row to act on; ask through the row's own Actions here menu instead.
+    await page.locator(`aside.talk-list.tl-panel .tl-tree [data-talk-title="${TITLE}"]`).first().click({ button: 'right' })
+    await page.getByRole('dialog', { name: 'Actions here' })
+      .locator('[data-actions-here-row="browser.rename"]').click({ timeout: 5000 })
     const input = page.locator(`[role="dialog"][aria-label^="Rename"] input`).first()
     await input.fill(NEW_TITLE)
     await input.press('Enter')

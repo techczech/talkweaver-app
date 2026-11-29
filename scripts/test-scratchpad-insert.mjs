@@ -215,6 +215,7 @@ try {
     assert.equal(atCaretBlock('a\n\n\n\nb', 3, '![](x)'), '![](x)', 'on an empty line between blank lines')
     assert.equal(atCaretBlock('a\n\nb', 4, '![](x)'), '\n\n![](x)', 'at the end of the talk\'s last line')
     assert.equal(visualSlide('Chart {id=x}', '![](img-1234567)\n'), '### Chart id=x\n\n![](img-1234567)')
+    assert.equal(visualSlide('Web page', '[Embed: https://example.org/page]'), '### Web page\n\n[Embed: https://example.org/page]')
   })
 
   // ── Visuals in a snapshot ──────────────────────────────────────────────────────────────────────

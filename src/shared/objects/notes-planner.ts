@@ -11,7 +11,6 @@ import { outlineCompilerBody } from '../slide-source-text.ts'
 import { readOutlineObjectRegions, type OutlineObjectRegions } from './outline-object-regions.ts'
 import { notesBodyRefusal } from './notes-body.ts'
 
-const HEADING_RE = /^#{1,6}\s/
 
 /** The 0-based lines the compiler reads as notes (markers included). */
 export function compilerNotesLines(text: string): Set<number> {
@@ -25,20 +24,16 @@ export type NotesPlan =
 const lineOf = (regions: OutlineObjectRegions, text: string, line: number): string =>
   text.slice(regions.lineStarts[line], regions.lineStarts[line + 1] - 1)
 
-function isHeadingLine(regions: OutlineObjectRegions, text: string, line: number): boolean {
-  return regions.kinds[line] === 'outline' && !regions.inFence[line] && HEADING_RE.test(lineOf(regions, text, line))
-}
-
 /** The slide the 0-based `line` lies in: its heading line and the line its next heading is on. */
 export function slideAround(text: string, line: number, regions = readOutlineObjectRegions(text)): { heading: number; end: number } | null {
   let heading = -1
   for (let i = Math.min(line, regions.kinds.length - 1); i >= regions.frontmatterLines; i -= 1) {
-    if (isHeadingLine(regions, text, i)) { heading = i; break }
+    if (regions.headingLevels[i]) { heading = i; break }
   }
   if (heading < 0) return null
   let end = regions.kinds.length
   for (let i = heading + 1; i < regions.kinds.length; i += 1) {
-    if (isHeadingLine(regions, text, i)) { end = i; break }
+    if (regions.headingLevels[i]) { end = i; break }
   }
   return { heading, end }
 }

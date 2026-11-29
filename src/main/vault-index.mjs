@@ -1,3 +1,4 @@
+import { readYamlScalarText } from '../../compiler/scripts/lib/simple-yaml.mjs'
 // Persisted talk index, one snapshot per vault (several-vaults ticket 02; design:
 // docs/design/2026-09-29-multi-vault/architecture.md, "Impact surface → Vault index").
 //
@@ -35,7 +36,7 @@ function parseFrontmatter(head, fallback) {
   const block = end === -1 ? head.slice(3) : head.slice(3, end)
   for (const key of ['title', 'subtitle', 'event']) {
     const match = block.match(new RegExp(`^${key}:[ \\t]*(.+)$`, 'm'))
-    const value = match?.[1]?.trim().replace(/^["']|["']$/g, '').trim()
+    const value = match ? readYamlScalarText(match[1]).trim() : ''
     if (value) values[key] = value
   }
   return values
@@ -124,7 +125,8 @@ export function createVaultIndex({ dir, legacyCachePath = null, batchSize = 32, 
     let sentFirst = false
 
     async function emitPending(done = false) {
-      if (pending.length === 0 && !(done && !sentFirst)) return
+      // The final call always reports completion, even when the scan ended on a full batch.
+      if (pending.length === 0 && !done) return
       const batch = pending.map(publicTalk)
       pending = []
       onBatch(batch, !sentFirst, done)

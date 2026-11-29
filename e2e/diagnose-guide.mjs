@@ -5,7 +5,7 @@
 import { _electron as electron } from 'playwright'
 import { openSettingsWindow, closeSettingsWindow } from './lib/settings-window.mjs'
 import { ensureFreshBuild } from './lib/ensure-fresh-build.mjs'
-import { ensureTalksMode, openTalkByTitle } from './lib/talklist.mjs'
+import { showSlidesSidebar, ensureTalksMode, openTalkByTitle } from './lib/talklist.mjs'
 import { fileURLToPath } from 'url'
 import { dirname, join } from 'path'
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'fs'
@@ -62,7 +62,7 @@ try {
   await ensureTalksMode(page)
   record('the Talks footer has both Add vault… and Guide',
     (await page.locator('[data-add-vault]').count()) === 1 && await button.isVisible())
-  await page.getByRole('tab', { name: 'Slides', exact: true }).click()
+  await showSlidesSidebar(page)
 
   await button.click()
   await page.waitForSelector('[data-guide]', { timeout: 4000 })

@@ -21,7 +21,6 @@ const listSlide = {
 const md1 = oldSlideMarkdown(listSlide, {})
 assert.equal(md1, [
   '### Three layers of AI literacy',
-  '{list}',
   '',
   '- Knowing what it is good at',
   '- Knowing when to check',
@@ -30,7 +29,7 @@ assert.equal(md1, [
   ':::notes',
   'Ask the room which layer they find hardest.',
   ':::'
-].join('\n'), 'title, bullets, notes; the title line is not repeated as a bullet')
+].join('\n'), 'title, implicit list of bullets, and notes; the title line is not repeated as a bullet')
 assert.ok(!/\{id=/.test(md1), 'no id: the talk mints its own')
 assert.ok(md1.startsWith('### Three layers of AI literacy\n'))
 assert.ok(!md1.includes('- Three layers'))

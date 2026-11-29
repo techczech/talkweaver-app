@@ -40,9 +40,12 @@ try {
     assert.deepEqual(await index.cached(A), [])
     assert.deepEqual(await index.cachedState(A), { hit: false, talks: [] })
     const batches = []
-    const first = await index.refresh(A, (batch) => batches.push(batch))
+    const dones = []
+    const first = await index.refresh(A, (batch, _reset, done) => { batches.push(batch); dones.push(done) })
     assert.equal(first.length, 2)
-    assert.equal(batches.length, 2, 'scan results stream in bounded batches')
+    assert.equal(batches.filter((b) => b.length).length, 2, 'scan results stream in bounded batches')
+    assert.equal(dones.at(-1), true, 'a scan ending on a full batch still reports completion')
+    assert.equal(dones.filter(Boolean).length, 1, 'completion is reported once')
     assert.equal(first[0].title, 'Alpha: real title')
   })
 

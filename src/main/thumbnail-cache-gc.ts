@@ -17,7 +17,7 @@
 import { promises as fsp } from 'fs'
 import { join } from 'path'
 
-const NAMESPACE_RE = /^thumb-cache-v\d+-[0-9a-z]+$/
+const NAMESPACE_RE = /^thumb-cache-v\d+(?:-[0-9a-z]+)?$/
 
 export interface ThumbCacheSweepOptions {
   /** Keep any namespace whose newest activity is within this window. Default 7 days. */
@@ -86,8 +86,10 @@ export async function sweepOrphanedThumbCaches(
   const now = opts.now ?? Date.now()
   const log = opts.log ?? (() => {})
   const report: ThumbCacheSweepReport = { removed: [], kept: [] }
+  if (!NAMESPACE_RE.test(liveNamespace) || liveNamespace.endsWith('-base')) return report
   let names: string[]
   try {
+    if (!(await fsp.lstat(userDataDir)).isDirectory()) return report
     names = await fsp.readdir(userDataDir)
   } catch {
     return report
@@ -102,8 +104,10 @@ export async function sweepOrphanedThumbCaches(
       }
     } catch { continue }
     if (name === liveNamespace) { report.kept.push({ name, reason: 'live' }); continue }
-    const activity = await newestActivityMs(dir)
-    if (now - activity < graceMs) { report.kept.push({ name, reason: 'recent' }); continue }
+    if (graceMs > 0 && now - await newestActivityMs(dir) < graceMs) {
+      report.kept.push({ name, reason: 'recent' })
+      continue
+    }
     const tally = { files: 0, bytes: 0 }
     await removeTreeCounting(dir, tally)
     report.removed.push({ name, ...tally })

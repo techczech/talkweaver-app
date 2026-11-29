@@ -4,7 +4,7 @@
 // of it: a thumbnail URL of that slide rendered from the modified outline text, or why there is none.
 // Nothing is written to the outline.
 //
-// Cost control (a variant is a full-deck compile plus a render):
+// Cost control (one prepared slide and one capture at a time):
 //   - Jobs run one at a time here, so the shared render queue holds at most one variant, and that one
 //     is marked `background` so the editor strip and the Slide Browser go ahead of it.
 //   - The queue is bounded. Requests carry a `requestKey` (the asking surface); a newer request with
@@ -49,12 +49,13 @@ export interface VariantThumbnailRequest {
   /** Main's window id and the panel's batch id. A request without a batch stays wanted until answered. */
   batchScope?: string
   check?: LayoutPreviewCheck
+  memoryOnly?: boolean
 }
 
 export type { VariantThumbnail }
 
 export interface VariantThumbnailDeps {
-  prepareTalk(outlinePath: string, content: string): Promise<{
+  prepareTalk(outlinePath: string, content: string, target: { slideId: string; headingLine?: number; memoryOnly?: boolean }): Promise<{
     slug: string
     model: { fullHtml?: unknown }
     rows: Array<{ [k: string]: unknown }> | null
@@ -63,7 +64,7 @@ export interface VariantThumbnailDeps {
     /** sha256 of the marked deck, worked out where it was compiled: the document id without a pass here. */
     previewKey?: string
   } | null>
-  render(opts: { fullHtml: string; preview?: PreviewVariant; slides: IndexedThumbnailSlide[]; cacheDir: string; background?: boolean; onRevealSteps?: (count: number) => void; inspect?: { check: LayoutPreviewCheck; accepts: (evidence: LayoutPreviewEvidence) => boolean } }): Promise<Record<string, string>>
+  render(opts: { fullHtml: string; preview?: PreviewVariant; slides: IndexedThumbnailSlide[]; cacheDir: string; background?: boolean; memoryOnly?: boolean; onRevealSteps?: (count: number) => void; inspect?: { check: LayoutPreviewCheck; accepts: (evidence: LayoutPreviewEvidence) => boolean } }): Promise<Record<string, string>>
   cacheDirFor(outlinePath: string, slug: string): string
   urlFor(slug: string, cacheName: string, outlinePath: string): string
   /** Document identity for the cache key (the deck's compiled HTML; `previewKey` saves hashing it). */
@@ -94,16 +95,19 @@ export function createVariantThumbnailRenderer(deps: VariantThumbnailDeps, limit
   const { maxPending, maxPendingPerKey, maxMemoryEntries } = { ...DEFAULT_LIMITS, ...limits }
   const fileExists = deps.fileExists ?? existsSync
   const fingerprint = deps.inputsFingerprint ?? ((outlinePath: string, outline: string) => mediaFingerprint(outlinePath, outline))
-  type Served = { url: string; png: string; reveal?: true; revealSteps?: number } | { reason: string }
+  type Served = { url: string; png?: string; reveal?: true; revealSteps?: number } | { reason: string }
   const served = new Map<string, Served>()
+  const examples = new Map<string, Served>()
 
-  function remember(hash: string, result: Served): void {
-    served.delete(hash)
-    served.set(hash, result)
-    while (served.size > maxMemoryEntries) {
-      const oldest = served.keys().next().value
+  function remember(request: VariantThumbnailRequest, hash: string, result: Served): void {
+    const cache = request.memoryOnly ? examples : served
+    cache.delete(hash)
+    cache.set(hash, result)
+    const limit = request.memoryOnly ? 24 : maxMemoryEntries
+    while (cache.size > limit) {
+      const oldest = cache.keys().next().value
       if (oldest === undefined) break
-      served.delete(oldest)
+      cache.delete(oldest)
     }
   }
 
@@ -160,14 +164,15 @@ export function createVariantThumbnailRenderer(deps: VariantThumbnailDeps, limit
       .update(request.outlinePath).update('\0').update(modified).update('\0').update(slideId)
       .update('\0').update(fingerprint(request.outlinePath, modified))
       .update('\0').update(JSON.stringify(request.check ?? null))
+      .update(request.memoryOnly ? '\0talk-design' : '')
       .digest('hex')
-    const hit = served.get(hash)
+    const hit = (request.memoryOnly ? examples : served).get(hash)
     if (hit && 'reason' in hit) {
-      remember(hash, hit)
+      remember(request, hash, hit)
       return { status: 'cannot-take', slideId, reason: hit.reason }
     }
-    if (hit && fileExists(hit.png)) {
-      remember(hash, hit)
+    if (hit && (hit.png === undefined || fileExists(hit.png))) {
+      remember(request, hash, hit)
       return { status: 'ok', slideId, url: hit.url, cached: true, ...(hit.reveal ? { reveal: true, revealSteps: hit.revealSteps } : {}) }
     }
     // The same try asked twice at once (a row and its neighbour) shares one job.
@@ -181,8 +186,8 @@ export function createVariantThumbnailRenderer(deps: VariantThumbnailDeps, limit
     // A newer request from the same surface for the same slide: jobs queued from older text are stale.
     for (const old of queued.filter((job) => job.scope === scope && job.source !== request.outline)) drop(old)
     // A surface's request for another slide of the same talk: the author left the slide those were for.
-    if (request.requestKey) {
-      for (const old of queued.filter((job) => job.request.requestKey && job.request.outlinePath === request.outlinePath && job.request.slideId !== slideId)) drop(old)
+    if (request.requestKey && !request.memoryOnly) {
+      for (const old of queued.filter((job) => !job.request.memoryOnly && job.request.requestKey && job.request.outlinePath === request.outlinePath && job.request.slideId !== slideId)) drop(old)
     }
     // Bounded: over a cap the newest request is refused; the jobs already waiting keep their turn.
     if (queued.length >= maxPending || queued.filter((candidate) => candidate.scope === scope).length >= maxPendingPerKey) {
@@ -200,7 +205,7 @@ export function createVariantThumbnailRenderer(deps: VariantThumbnailDeps, limit
   async function renderVariant(job: Job): Promise<VariantThumbnail> {
     const { request, modified, hash } = job
     const failed: VariantThumbnail = { status: 'failed', slideId: request.slideId }
-    const prepared = await deps.prepareTalk(request.outlinePath, modified)
+    const prepared = await deps.prepareTalk(request.outlinePath, modified, request)
     const fullHtml = prepared?.model.fullHtml
     if (!prepared || typeof fullHtml !== 'string' || !prepared.rows) return failed
     const rows = prepared.rows as ThumbnailProjectionRow[]
@@ -208,7 +213,7 @@ export function createVariantThumbnailRenderer(deps: VariantThumbnailDeps, limit
       ? selectedThumbnailSlideAtLine(rows, request.headingLine, deps.documentId(fullHtml, prepared.previewKey))
       : selectedThumbnailSlide(rows, request.slideId, deps.documentId(fullHtml, prepared.previewKey))
     if (!selected) return failed
-    const cacheDir = deps.cacheDirFor(request.outlinePath, prepared.slug)
+    const cacheDir = request.memoryOnly ? '' : deps.cacheDirFor(request.outlinePath, prepared.slug)
     const reveal = rows[selected.index]?.reveal_enabled
     let revealSteps: number | undefined
     let refusal: string | undefined
@@ -223,21 +228,21 @@ export function createVariantThumbnailRenderer(deps: VariantThumbnailDeps, limit
       }
     } : undefined
     const rendered = await deps.render({
-      fullHtml, preview: prepared.preview, slides: [selected], cacheDir, background: true, inspect,
+      fullHtml, preview: prepared.preview, slides: [selected], cacheDir, background: true, inspect, memoryOnly: request.memoryOnly,
       onRevealSteps: reveal ? count => { revealSteps = count } : undefined
     })
     if (refusal) {
       // A measured refusal is as specific to these inputs as a successful picture. A render
       // failure or an uninspected slide still follows the caller's retry policy.
-      remember(hash, { reason: refusal })
+      remember(request, hash, { reason: refusal })
       return { status: 'cannot-take', slideId: request.slideId, reason: refusal }
     }
     if (inspect && !inspected) return failed
     const png = rendered[selected.key]
     if (!png) return failed
-    const url = deps.urlFor(prepared.slug, pngName(png), request.outlinePath)
+    const url = request.memoryOnly ? png : deps.urlFor(prepared.slug, pngName(png), request.outlinePath)
     const preview = reveal ? { reveal, revealSteps } : {}
-    remember(hash, { url, png, ...preview })
+    remember(request, hash, { url, png: request.memoryOnly ? undefined : png, ...preview })
     return { status: 'ok', slideId: request.slideId, url, cached: false, ...preview }
   }
 
@@ -301,6 +306,10 @@ export function createVariantThumbnailHandler(
       return { status: 'invalid', slideId: id, reason: 'outline, slide and layout are required' }
     }
     if (check !== undefined && !isPreviewCheck(check)) return { status: 'invalid', slideId: id, reason: 'Invalid preview check' }
+    const memoryOnly = typeof requestKey === 'string' && /^talk-design-(?:theme|titles)-[0-5]$/.test(requestKey)
+    if (memoryOnly && (outline.length > 16_384 || layout !== '' || options !== undefined || check !== undefined)) {
+      return { status: 'invalid', slideId: id, reason: 'Invalid Talk Design sample' }
+    }
     try {
       return await renderVariant({
         outlinePath: outlinePath as string,
@@ -311,7 +320,7 @@ export function createVariantThumbnailHandler(
         options: options as readonly LayoutOptionChoice[] | undefined,
         requestKey: typeof requestKey === 'string' && REQUEST_KEY_RE.test(requestKey) ? requestKey : undefined,
         batchScope: variantThumbnailBatchScope(event?.sender?.id, batchId),
-        check
+        check, ...(memoryOnly ? { memoryOnly } : {})
       })
     } catch (error) {
       log(error)

@@ -1,4 +1,5 @@
-import type { ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
+import { SplitTalkTitleButton } from '../SplitTalkTitleButton'
 import { ConfirmCard, NameCard } from '../cards'
 
 // The talk list's name prompt and destructive confirm (Electron blocks window.prompt/confirm). Both are
@@ -12,6 +13,7 @@ export function PromptModal({
   mode,
   initial,
   cta,
+  splitTitle,
   onCancel,
   onSubmit
 }: {
@@ -23,8 +25,11 @@ export function PromptModal({
   initial: string
   cta: string
   onCancel: () => void
-  onSubmit: (value: string) => void
+  splitTitle?: boolean
+  onSubmit: (value: string, subtitle?: string) => void
 }) {
+  const [value, setValue] = useState(initial)
+  const [splitSubtitle, setSplitSubtitle] = useState<string>()
   return (
     <NameCard
       kind={kind ?? label}
@@ -33,8 +38,14 @@ export function PromptModal({
       initial={initial}
       cta={cta}
       onCancel={onCancel}
-      onSubmit={onSubmit}
-    />
+      value={splitTitle ? value : undefined}
+      onChange={splitTitle ? setValue : undefined}
+      onSubmit={name => onSubmit(name, splitSubtitle)}
+    >
+      {splitTitle && <SplitTalkTitleButton title={value} subtitle={splitSubtitle}
+        onSplit={(title, subtitle) => { setValue(title); setSplitSubtitle(subtitle) }} />}
+      {splitSubtitle && <span>Subtitle · {splitSubtitle}. This replaces any existing subtitle when you save.</span>}
+    </NameCard>
   )
 }
 

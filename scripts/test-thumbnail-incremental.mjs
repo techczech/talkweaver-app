@@ -16,6 +16,9 @@ const before = await compile(source)
 const after = await compile(source.replace('Body 80\n', 'Edited body 80\n'))
 assert.ok(before.every(r => /^[a-f0-9]{64}$/.test(r.thumbnail_hash)), 'each compiled slide has a picture fingerprint')
 assert.equal(after.filter((r, i) => r.thumbnail_hash !== before[i].thumbnail_hash).length, 1, 'editing one of 160 slides invalidates only that picture')
+const withNote = await compile(source.replace('Body 80\n', 'Body 80\n\n:::notes\nPrivate note for Slide 80.\n:::\n'))
+assert.deepEqual(withNote.map(row => [row.render_hash, row.thumbnail_hash]), before.map(row => [row.render_hash, row.thumbnail_hash]),
+  'private notes do not repaint any slide thumbnail')
 // Reordering independent slides must preserve each unchanged picture. Keep absolute capture indices.
 const blocks = source.slice(source.indexOf('### Slide 0')).trimEnd().split('\n\n### ').map((b, i) => i ? '### ' + b : b)
 const reordered = await compile(source.slice(0, source.indexOf('### Slide 0')) + [blocks[1], blocks[0], ...blocks.slice(2)].join('\n\n') + '\n')
@@ -24,6 +27,10 @@ const invalidated = reordered.filter(r => r.thumbnail_hash !== byId.get(r.slide_
 console.log(`reorder invalidated: ${invalidated}/${before.length}`)
 assert.equal(invalidated, 0, 'a flat-deck reorder preserves picture fingerprints by slide identity')
 assert.ok(reordered.filter(r => r.render_hash !== byId.get(r.slide_id)?.render_hash).length <= 2, 'source-line movement does not invalidate all model keys (opening heuristic may change)')
+const removed = await compile(source.slice(0, source.indexOf('### Slide 0')) + blocks.filter((_, index) => index !== 80).join('\n\n') + '\n')
+assert.equal(removed.length, before.length - 1)
+assert.deepEqual(removed.filter(row => row.thumbnail_hash !== byId.get(row.slide_id)?.thumbnail_hash).map(row => row.slide_id), [],
+  'deleting one ordinary slide preserves every surviving picture fingerprint')
 // The same size deck with ordinary bullet lists exercises icon-suggestion work on every compile.
 const listStarted = performance.now()
 const listRows = await compile(source.replace(/Body (\d+)/g, '- Body $1\n- Second point'))
@@ -39,6 +46,12 @@ assert.notEqual(plain.find(r=>r.slide_id==='two').thumbnail_hash, coloured.find(
 // Contextual navigation keeps its whole-sequence dependency, even when the slide markup is unchanged.
 const context = await prepareSource('/tmp/context-outline.md', sections.replace('## First', '## First\n{grid-zoom}'), 'context', statSync('package.json'))
 assert.ok(context.beats.some(b => b.kind !== 'slide'), 'the conservative probe has contextual beats')
+const mixed = sections.replace('## First', '## First\n{grid-zoom}')
+const mixedBefore = await compile(mixed + '\n### Three {#three}\n\nAnother observation\n')
+const mixedAfter = await compile(mixed)
+const mixedHashes = new Map(mixedBefore.map(row => [row.slide_id, row.thumbnail_hash]))
+assert.ok(mixedAfter.every(row => row.thumbnail_hash === mixedHashes.get(row.slide_id)),
+  'deleting an ordinary slide outside a contextual sequence reuses surviving pictures')
 const contextBefore = [...context.thumbnailHashes]
 context.beats = [...context.beats].reverse()
 await buildDeckHtmlFromModel(context)

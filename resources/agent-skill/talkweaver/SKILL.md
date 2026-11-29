@@ -14,7 +14,7 @@ Markdown outline = canonical source. Slides and exported decks are projections. 
 
 - Command: `talkweaver <command>`. Installed with this skill by the app (a small script in `~/.local/bin`; add that folder to `PATH` if the command is not found).
 - Fallback: the app's own binary with the same arguments: `/Applications/TalkWeaver.app/Contents/MacOS/TalkWeaver <command>`.
-- See [CLI](references/cli.md) for `publish` (Talk handouts), `setup` (Cloudflare, live service, recording storage, transcription), `settings` (preferences and shortcuts) and `agent` (this skill's install state).
+- See [CLI](references/cli.md) for `talk status` (open editors), `talk metadata` (title and subtitle), `publish` (Talk handouts), `setup` (Cloudflare, live service, recording storage, transcription), `settings` (preferences and shortcuts) and `agent` (this skill's install state).
 - Publish only when the owner asks.
 - Use `talkweaver publish <talk path or id>` for that Talk and its configured site. Use `--dry-run` to build and check before sending and `--status` to read previous attempts and diagnostics.
 - Check before acting: `talkweaver setup status --json`, `talkweaver settings list --json`. Do only what the states call for.
@@ -65,6 +65,7 @@ What this skill does require of any plan:
 - Revised ideas or wording: precise source edits. Move whole slide blocks with notes, triggers and assets. Do not renumber IDs after a move or title change.
 - Before building a custom HTML widget or diagram image, choose a native layout or object from the [layout and object chooser](references/layout-and-object-chooser.md): every registered trigger by content shape, with syntax, an example and how often it is used. Native slides stay editable by the author; a widget is for interaction a slide cannot show.
 - Sketch or Scratchpad request: follow [Sketches and the Slide Scratchpad](references/sketches-and-scratchpad.md). Work in the named Scratchpad file and leave the talk outline intact.
+- Put the subtitle in the `subtitle:` front-matter field (CLI: `--subtitle`), never as “Title: subtitle”.
 - New content: a draft outline. Use registered layout and object syntax; do not invent triggers from their English names.
 - AI chat or terminal slide (a chat or shell transcript drawn as a slide): `{chat}`, `{chat-lanes}`, `{terminal}`, `{terminal-agent}` per [AI chat and terminal slides](references/talkweaver-ai-chat-and-terminal-slides.md). Strip secrets and personal data first.
 - Cross out an icon with `{icon=lucide:phone!}`. Keep `!` inside the braces, immediately after the icon name.
@@ -82,7 +83,9 @@ These workflows use the current app contracts. Older standalone conversion, hand
 
 ## File-only workflow
 
-Read and draft with ordinary file tools. Apply requested edits only within the authorised content scope, against freshly read bytes. With a running TalkWeaver that supports on-disk edit merging, edit the Markdown outline directly: clean editors reload, independent edits merge, and overlapping edits ask the author to choose or edit the conflicting slides. Do not resolve those choices on the author’s behalf. With an older or unverified app, prepare a separate patch/revision if an open unsaved buffer cannot be ruled out. This merge support covers outlines only; keep the same concurrent-edit safeguards for manifests. Preserve unrelated keys and bytes.
+Before editing a Markdown outline, run `talkweaver talk status "<outline>"`. From the vault, check its Git history for edits in the last two hours (`git log -1 --since="2 hours ago" --follow -- "<outline>"`). The status command checks this computer. Use the Git history to check for recent edits on any computer.
+
+If the talk is open, the history shows a recent edit, or you cannot verify its status, put the changes in `<talk>/scratchpad/agent-proposal-<time>.md` and tell the owner where to find them. Keep the outline untouched in those cases. Otherwise apply authorised edits to a fresh read and preserve unrelated keys and bytes.
 
 Do not edit the slide ledger or manufacture app-save receipts. External edits cannot be described as app-saved, ledgered or undoable without evidence from the app.
 

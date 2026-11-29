@@ -2,8 +2,10 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { EditorState } from '@codemirror/state'
 import { history, undo } from '@codemirror/commands'
+import { detachSlideId, duplicateSlideWithLineage } from '../compiler/scripts/lib/12-outline-edit.mjs'
 import { listSlideBlocks } from '../compiler/scripts/lib/slide-blocks.mjs'
 import { resolveSlideId } from '../compiler/scripts/lib/slide-id.mjs'
+import { slideRefForLine } from '../src/renderer/src/components/slideFocusModel.ts'
 import { replaceDocTransaction } from '../src/renderer/src/lib/replaceDocTransaction.ts'
 import { applySlideMerge, planSlideMerge } from '../src/shared/outline-merge.ts'
 
@@ -94,6 +96,32 @@ test('byte-exact word diff includes punctuation and never includes neighbouring 
   assert.equal(diff.filter(x => x.kind !== 'removed').map(x => x.text).join(''), block('a', 'A green word! today.'))
   assert.deepEqual(diff.filter(x => x.kind === 'removed').map(x => x.text), ['blue', ','])
   assert.deepEqual(diff.filter(x => x.kind === 'added').map(x => x.text), ['green', '!'])
+})
+
+test('a stamped empty title owns its text and merge choices independently of the preceding slide', () => {
+  const a = '### A {id=a}\n\nA body\n\n:::notes\n### \n{id=note-example}\n:::\n\n~~~md\n### \n{id=code-example}\n~~~\n\n'
+  const x = block('x', 'X body', '')
+  const base = a + x
+  const windowA = a.replace('A body', 'Window A')
+  const diskA = a.replace('A body', 'Disk A')
+  const windowX = x.replace('X body', 'Window X')
+  const diskX = x.replace('X body', 'Disk X')
+  assert.deepEqual(idsIn(base), ['a', 'x'])
+  assert.deepEqual(listSlideBlocks(base).map(({ title }) => title), ['A {id=a}', ''])
+
+  const plan = planFor(base, windowA + windowX, diskA + diskX)
+  assert.deepEqual(plan.rows.map(row => row.key), ['id:a', 'id:x'])
+  assert.equal(plan.rows[1].mine.text, windowX)
+  assert.equal(apply(plan, { 'id:a': 'mine', 'id:x': 'disk' }), intro + windowA + diskX)
+
+  const duplicate = duplicateSlideWithLineage(base, { heading: '### A {id=a}', occurrence: 1 }, () => 0.123456789)
+  assert.deepEqual(idsIn(duplicate.text), ['a', duplicate.minted.newId, 'x'])
+  assert.equal(duplicate.text.match(/\{id=x\}/g).length, 1)
+  const ref = slideRefForLine(base, a.split('\n').length)
+  assert.deepEqual(ref, { heading: '### ', occurrence: 1 })
+  const fork = detachSlideId(base, ref, () => 0.123456789)
+  assert.equal(fork.oldId, 'x')
+  assert.equal(fork.text, a + x.replace('{id=x}', `{id=${fork.newId}}`))
 })
 
 test('Keep both puts the disk slide directly after the window slide and gives it a fresh ID', () => {

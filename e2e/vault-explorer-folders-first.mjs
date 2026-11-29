@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { closeApp, hardLimit, launch, REPO, tempDir } from '../scripts/journeys/lib.mjs'
+import { openVaultExplorer } from './lib/vault-storage.mjs'
 import { ensureFreshBuild } from './lib/ensure-fresh-build.mjs'
 
 hardLimit(120000, 'vault-explorer')
@@ -39,8 +40,7 @@ try {
   await page.getByTitle('Talk menu', { exact: true }).getByText('The pond survey', { exact: true }).waitFor()
   console.log('PASS browse through two folder cards and open the real talk')
 
-  await page.getByRole('button', { name: 'Vault Explorer', exact: true }).click()
-  const explorer = page.getByRole('dialog', { name: 'Vault Explorer' })
+  const explorer = await openVaultExplorer(page)
   const search = explorer.getByRole('combobox', { name: 'Search talks' })
   const talkMenu = page.getByTitle('Talk menu', { exact: true })
   const slideCrumb = page.locator('[data-view="slide"] .workspace-slide-crumb strong')
@@ -54,24 +54,28 @@ try {
     await talkMenu.getByText('The pond survey', { exact: true }).waitFor()
     await slideCrumb.filter({ hasText: new RegExp('^Slide ' + number + ' of ') }).waitFor()
   }
+  await explorer.getByRole('heading', { name: 'Talks in Field notes' }).waitFor()
   await search.fill('volunteer briefing')
+  await explorer.getByRole('button', { name: 'Search all vaults', exact: true }).click()
   await explorer.getByRole('button', { name: 'Volunteer briefing', exact: true }).waitFor()
   assert.match(await explorer.getByRole('group', { name: 'Search results' }).innerText(), /School talks.*Teaching/s)
   await search.press('Enter')
   await explorer.waitFor({ state: 'hidden' })
   await talkMenu.getByText('Volunteer briefing', { exact: true }).waitFor()
-  await page.getByRole('button', { name: 'Vault Explorer', exact: true }).click()
+  await openVaultExplorer(page)
   await explorer.getByRole('button', { name: 'Slide content', exact: true }).click()
   await search.fill('amphibian transect')
+  const widen = explorer.getByRole('button', { name: 'Search all vaults', exact: true })
+  if (await widen.isVisible()) await widen.click()
   await openSlideHit(explorer.getByRole('button', { name: /The pond survey.*Target slide/ }), 'Enter')
   console.log('PASS title search, indexed slide-content search, and Enter jumps to the matching slide')
 
-  await page.getByRole('button', { name: 'Vault Explorer', exact: true }).click()
+  await openVaultExplorer(page)
   await search.fill('quiet pond introduction')
   await openSlideHit(explorer.getByRole('button', { name: /The pond survey.*First slide/ }), 'ControlOrMeta+Enter')
   console.log('PASS opening a slide hit for the current talk brings its editor to that slide')
 
-  await page.getByRole('button', { name: 'Vault Explorer', exact: true }).click()
+  await openVaultExplorer(page)
   await explorer.getByRole('button', { name: 'New talk', exact: true }).click()
   await explorer.getByRole('button', { name: 'Change save location' }).click()
   await explorer.getByRole('button', { name: 'School talks', exact: true }).click()

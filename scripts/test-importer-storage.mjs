@@ -126,6 +126,10 @@ assert.match(decisions[2].candidateMarkdown, /assets\/source-image\.png/)
 assert.equal(decisions[3].status, 'fallback')
 assert.equal(decisions[3].representation, 'fallback')
 assert.match(decisions[3].fallbackMarkdown, /assets\/original-004\.png/)
+for (const decision of decisions) {
+  assert.doesNotMatch(decision.candidateMarkdown, /\{(?:list|statement|copy-visual|media)\}/)
+  assert.doesNotMatch(decision.fallbackMarkdown, /\{media\}/)
+}
 const punctuationDecision = classifySlide(punctuationSlide, context)
 assert.match(punctuationDecision.candidateMarkdown, /last week\. But I have been using Codex every day!/)
 assert.doesNotMatch(punctuationDecision.candidateMarkdown, /last week\\\.|day\\!/)
@@ -143,11 +147,12 @@ assert.match(layeredImagesDecision.candidateMarkdown, /assets\/tweet\.png/)
 const timelineDecision = classifySlide(timelineSlide, context)
 assert.equal(timelineDecision.layout, 'timeline=compact')
 assert.equal(timelineDecision.status, 'converted')
-assert.match(timelineDecision.candidateMarkdown, /\{timeline=compact\}/)
+assert.doesNotMatch(timelineDecision.candidateMarkdown, /\{timeline=compact\}/)
 assert.match(timelineDecision.candidateMarkdown, /- 1950s\n  - Setting out AI vision/)
 const sidebarMediaDecision = classifySlide(sidebarMediaSlide, context)
 assert.equal(sidebarMediaDecision.layout, 'media')
-assert.match(sidebarMediaDecision.candidateMarkdown, /\{media\} \{sidebar\}/)
+assert.match(sidebarMediaDecision.candidateMarkdown, /\{sidebar\}/)
+assert.doesNotMatch(sidebarMediaDecision.candidateMarkdown, /\{media\}/)
 
 const now = '2026-07-18T12:00:00.000Z'
 const manifest = {

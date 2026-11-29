@@ -37,13 +37,18 @@ try {
   // The existing generated Deck menu now navigates in the editor window.
   await page.getByTitle('Talk menu', { exact: true }).click()
   await page.getByRole('menuitem', { name:/Pathways/ }).click()
-  await page.locator('[data-pathway-dock]').waitFor()
+  const dock = page.locator('[data-pathway-dock]')
+  await dock.waitFor()
   assert.equal((await app.windows()).length, oldCount); pass('Deck Pathways opens the dock in the same window')
-  await page.getByTestId('grid-toggle').click()
+  const leavePathwaysForGrid = async () => {
+    await dock.getByRole('button', { name: /^Back to / }).click()
+    await dock.waitFor({ state: 'detached' })
+    await page.getByTestId('grid-toggle').click()
+  }
+  await leavePathwaysForGrid()
   await page.keyboard.press('Meta+Alt+p')
   await page.locator('[data-pathway-dock]').waitFor()
   assert.equal((await app.windows()).length,oldCount); pass('default open-Pathways key selects the main-window view')
-  const dock = page.locator('[data-pathway-dock]')
   await dock.getByRole('button', { name:'New', exact:true }).click()
   await page.getByRole('dialog', { name:'New pathway', exact:true }).getByLabel('Pathway name', { exact:true }).fill('Short probe')
   await page.getByRole('button', { name:'Create', exact:true }).click()
@@ -54,7 +59,7 @@ try {
     assert.deepEqual(manifest().pathways[0].slideIds, ids)
   }
   await page.waitForFunction(()=>document.querySelector('[data-pathway-dock] select')?.textContent.includes('Short probe'))
-  await page.getByRole('tab', {name:'Talks',exact:true}).click()
+  await page.getByRole('navigation', { name: 'Talk location' }).getByRole('button', { name: 'Vault', exact: true }).click()
   const badge=page.getByRole('button',{name:'Open pathways for Garden notes',exact:true})
   await badge.waitFor()
   assert.equal(await badge.textContent(),'1'); pass('pathway mutation pushes the talk badge count')
@@ -80,8 +85,9 @@ try {
   assert.deepEqual(await page.locator('[data-pathway-badge]').allTextContents(),['1','2','3','4'])
   assert.equal(await page.locator('.grid-cell[data-search-dim="true"]').count(),0)
   pass('only members are numbered; non-members stay undimmed')
-  await page.getByTestId('grid-toggle').click()
-  await dock.waitFor({state:'detached'})
+  await page.locator('[data-batch-action="clear"]').click()
+  await page.locator('[data-batch-action="clear"]').waitFor({ state: 'hidden' })
+  await leavePathwaysForGrid()
   const beforePlainPresent=(await app.windows()).length
   await page.keyboard.press('Meta+Alt+Enter')
   await dock.waitFor()
@@ -91,8 +97,7 @@ try {
   assert.equal(existsSync(join(vault,slug,`${slug}-pathway-${manifest().pathways[0].id}-present.html`)),false)
   assert.deepEqual(manifest().pathways[0].slideIds,ids)
   pass('Present in plain Grid opens Pathways with a notice and never invokes presentation')
-  await page.getByTestId('grid-toggle').click()
-  await dock.waitFor({state:'detached'})
+  await leavePathwaysForGrid()
   await page.keyboard.press('Meta+Alt+a')
   await dock.waitFor()
   await page.getByText('Choose a pathway, then Present this pathway.',{exact:true}).waitFor()
@@ -104,7 +109,6 @@ try {
   const reordered = ['g1','g2','s14','s15']
   await waitIds(reordered)
   sameOutline(); pass('command-up changes pathway order immediately without editing the outline')
-  await page.locator('[data-batch-action="clear"]').click()
   // Move a real outline slide using GridView's existing drag path, while the dock remains open.
   const source = await card('Where the plot is').elementHandle()
   const target = await card('Seedlings in May').elementHandle()

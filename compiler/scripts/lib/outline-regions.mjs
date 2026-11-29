@@ -11,6 +11,7 @@
 //              `lang = rawInfo.toLowerCase()` does (03-markdown-lexer-core.mjs takeFence):
 //              ```svg foo is a code panel, not a figure.
 import { SIM_FENCE_LANGS } from "./simulation-fences.mjs";
+import { parseTriggerLine } from "./02-triggers-layout.mjs";
 
 /** The saved-views marker line (live-page-capture-markup.mjs re-exports it): exactly this, alone on its line. */
 export const CAPTURE_VIEWS_MARKER = "<!-- saved views {capture} -->";
@@ -28,6 +29,21 @@ export function isNotesCloseLine(line) {
 /** The compiler's slide heading (`##`-`######` then whitespace): it ends an unclosed notes block. */
 export function isNodeHeadingLine(line) {
   return /^(#{2,6})\s+\S/.test(String(line ?? "").replace(/\r$/, ""));
+}
+
+/** Read a slide heading after the caller has excluded fenced/comment text. */
+export function readNodeHeading(line, lines, index, inNotes = false) {
+  const written = String(line ?? "").replace(/\r$/, "");
+  if (isNodeHeadingLine(written)) {
+    const [, marks, title] = /^(#{2,6})\s+(.+)/.exec(written);
+    return { level: marks.length, title };
+  }
+  const empty = /^(#{2,4})[ \t]*$/.exec(written);
+  if (!empty || inNotes) return null;
+  let next = index + 1;
+  while (next < lines.length && !lines[next].trim()) next += 1;
+  const id = next < lines.length ? parseTriggerLine(lines[next])?.attrs.id : undefined;
+  return typeof id === "string" && /^[A-Za-z0-9_-]+$/.test(id) ? { level: empty[1].length, title: "" } : null;
 }
 
 const COMMENT_RE = /<!--[\s\S]*?-->/g;

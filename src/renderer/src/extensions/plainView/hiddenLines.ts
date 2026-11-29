@@ -287,7 +287,9 @@ export function computeHidden(doc: Text, sel: readonly SelRange[], focus: FocusR
       // last hidden line's END, not after its line break: a block replace that ends at the start of
       // the next line makes CM put the first typed character on the line after it when that line is empty.
       const prevTo = first === 0 ? r.aboveTo : r.lines[first - 1].to
-      const prevEmpty = first === 0 ? r.aboveTo === r.aboveFrom : r.lines[first - 1].to === r.lines[first - 1].from
+      const prevEmpty = first === 0
+        ? r.aboveTo === r.aboveFrom || (hideCodes && focus !== null && /^#{2,4}[ \t]*$/.test(doc.sliceString(r.aboveFrom, r.aboveTo)))
+        : r.lines[first - 1].to === r.lines[first - 1].from
       const from = prevTo
       const to = r.lines[last].to
       if (to <= from) return

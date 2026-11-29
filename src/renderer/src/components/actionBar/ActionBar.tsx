@@ -5,7 +5,7 @@ import { planButtonOverflow } from './overflow'
 import type { ActionBarSection, ResolvedActionBarItem } from './model'
 
 /** `lead`: the compact control that opens the editor's toolbar (the Plain / Markdown switch, R1), kept before the buttons whatever their count. */
-export type ActionBarProps = { sections: ActionBarSection[]; lead?: ReactNode }
+export type ActionBarProps = { sections: ActionBarSection[]; lead?: ReactNode; tail?: ReactNode }
 type TokenIsIconName = ToolbarIconToken extends IconName ? true : false
 const tokenVocabularyIsCovered: TokenIsIconName = true
 void tokenVocabularyIsCovered
@@ -13,9 +13,13 @@ const iconFor = (token: ToolbarIconToken): IconName => token
 
 type BarItem = { item: ResolvedActionBarItem; section: number }
 
-export default function ActionBar({ sections, lead }: ActionBarProps): ReactElement {
-  const barRef = useRef<HTMLDivElement | null>(null)
-  const leadRef = useRef<HTMLDivElement | null>(null)
+function actionsExceedFit(fit: HTMLDivElement): boolean {
+  const last = fit.lastElementChild
+  return last !== null && last.getBoundingClientRect().right > fit.getBoundingClientRect().right + 0.5
+}
+
+export default function ActionBar({ sections, lead, tail }: ActionBarProps): ReactElement {
+  const fitRef = useRef<HTMLDivElement | null>(null)
   const measureRef = useRef<HTMLDivElement | null>(null)
   const menuRef = useRef<HTMLDivElement | null>(null)
   const overflowButtonRef = useRef<HTMLButtonElement | null>(null)
@@ -30,9 +34,9 @@ export default function ActionBar({ sections, lead }: ActionBarProps): ReactElem
   // the Slide Browser above included (0.7 s per replan with its full grid drawn).
   const layoutKey = sections.map((s) => s.items.map((i) => `${i.commandId}\u0001${i.label}\u0001${i.icon}\u0001${i.keys ?? ''}`).join('\u0002')).join('\u0003')
   useLayoutEffect(() => {
-    const bar = barRef.current
+    const fit = fitRef.current
     const measure = measureRef.current
-    if (!bar || !measure) return
+    if (!fit || !measure) return
     const replan = (): void => {
       const buttons = [...measure.querySelectorAll<HTMLElement>('[data-measure-button]')]
       if (!buttons.length) return
@@ -40,21 +44,24 @@ export default function ActionBar({ sections, lead }: ActionBarProps): ReactElem
       const widths = buttons.map((node) => node.getBoundingClientRect().right - left)
       const lastRight = left + widths[widths.length - 1]
       const overflowRight = measure.querySelector<HTMLElement>('[data-measure-overflow]')?.getBoundingClientRect().right ?? lastRight
-      const style = getComputedStyle(bar)
-      const leadElement = leadRef.current
-      const leadMargins = leadElement && getComputedStyle(leadElement)
-      const leadWidth = leadElement && leadMargins
-        ? leadElement.getBoundingClientRect().width + parseFloat(leadMargins.marginLeft) + parseFloat(leadMargins.marginRight) + parseFloat(style.columnGap)
-        : 0
-      const available = bar.getBoundingClientRect().width - parseFloat(style.paddingLeft || '0') - parseFloat(style.paddingRight || '0') - leadWidth
-      setVisibleCount(planButtonOverflow({ available, prefixWidths: widths, overflowChunk: overflowRight - lastRight, tailChunk: 0 }).visible)
+      const available = fit.getBoundingClientRect().width
+      const planned = planButtonOverflow({ available, prefixWidths: widths, overflowChunk: overflowRight - lastRight, tailChunk: 0 }).visible
+      const overflowing = actionsExceedFit(fit)
+      setVisibleCount(current => planned === current && overflowing && current > 0 ? current - 1 : planned)
     }
     replan()
     const observer = new ResizeObserver(replan)
-    observer.observe(bar)
-    if (leadRef.current) observer.observe(leadRef.current)
+    observer.observe(fit)
     return () => observer.disconnect()
   }, [layoutKey])
+
+  // The live controls are the final authority on fit. A font or fractional layout change
+  // can leave the last button over the view switch even after planning from the hidden row.
+  useLayoutEffect(() => {
+    const fit = fitRef.current
+    if (!fit || visibleCount <= 0 || !actionsExceedFit(fit)) return
+    setVisibleCount(current => current === visibleCount ? current - 1 : current)
+  }, [visibleCount, layoutKey])
 
   useLayoutEffect(() => {
     if (!tip || !tipRef.current) return
@@ -100,30 +107,33 @@ export default function ActionBar({ sections, lead }: ActionBarProps): ReactElem
   )
 
   return (
-    <div className="tw-action-bar" role="toolbar" aria-label="Action bar" ref={barRef} onMouseLeave={() => setTip(null)}>
-      {lead && <div className="tw-action-bar-lead" ref={leadRef}>{lead}</div>}
-      {shown.map((entry, index) => (
-        <Fragment key={entry.item.commandId}>
-          {index > 0 && entry.section !== shown[index - 1].section && <span className="tw-action-bar-sep" aria-hidden="true" />}
-          {button(entry)}
-        </Fragment>
-      ))}
-      {overflowed.length > 0 && (
-        <div className="tw-action-bar-tail">
-          <span className="tw-action-bar-sep" aria-hidden="true" />
-          <button
-            type="button" ref={overflowButtonRef} className={`tw-action-bar-btn${menuOpen ? ' is-open' : ''}`}
-            aria-haspopup="menu" aria-expanded={menuOpen} aria-label="More actions" onMouseDown={keepCaret}
-            onMouseEnter={(event) => showTip(event.currentTarget, 'More actions')}
-            onFocus={(event) => { if (event.currentTarget.matches(':focus-visible')) showTip(event.currentTarget, 'More actions') }}
-            onClick={(event) => {
-              setTip(null)
-              setMenuOpen(!menuOpen)
-              if (event.detail === 0 && !menuOpen) requestAnimationFrame(() => menuRef.current?.querySelector<HTMLButtonElement>('button')?.focus())
-            }}
-          ><Icon name="more" size={16} /></button>
-        </div>
-      )}
+    <div className="tw-action-bar" role="toolbar" aria-label="Action bar" onMouseLeave={() => setTip(null)}>
+      {lead && <div className="tw-action-bar-lead">{lead}</div>}
+      <div className="tw-action-bar-fit" ref={fitRef}>
+        {shown.map((entry, index) => (
+          <Fragment key={entry.item.commandId}>
+            {index > 0 && entry.section !== shown[index - 1].section && <span className="tw-action-bar-sep" aria-hidden="true" />}
+            {button(entry)}
+          </Fragment>
+        ))}
+        {overflowed.length > 0 && (
+          <div className="tw-action-bar-tail">
+            <span className="tw-action-bar-sep" aria-hidden="true" />
+            <button
+              type="button" ref={overflowButtonRef} className={`tw-action-bar-btn${menuOpen ? ' is-open' : ''}`}
+              aria-haspopup="menu" aria-expanded={menuOpen} aria-label="More actions" onMouseDown={keepCaret}
+              onMouseEnter={(event) => showTip(event.currentTarget, 'More actions')}
+              onFocus={(event) => { if (event.currentTarget.matches(':focus-visible')) showTip(event.currentTarget, 'More actions') }}
+              onClick={(event) => {
+                setTip(null)
+                setMenuOpen(!menuOpen)
+                if (event.detail === 0 && !menuOpen) requestAnimationFrame(() => menuRef.current?.querySelector<HTMLButtonElement>('button')?.focus())
+              }}
+            ><Icon name="more" size={16} /></button>
+          </div>
+        )}
+      </div>
+      {tail && <div className="tw-action-bar-end">{tail}</div>}
       {menuOpen && overflowed.length > 0 && (
         <div className="tw-action-bar-menu" role="menu" aria-label="More actions" ref={menuRef}
           onKeyDown={(event) => {

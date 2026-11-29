@@ -2,6 +2,8 @@
 export function parseHeadingAttrs(rawTitle: string): { title: string; attrs: Record<string, unknown>; warnings: string[] }
 export function parseTriggerLine(line: string): { attrs: Record<string, unknown>; warnings: string[] } | null
 export function applyQuoteTitleAttribution(blocks: unknown, title: unknown): number
+export function hasDoubleQuotedText(text: string): boolean
+export function quoteFromQuotedParagraph(text: string, extendedMarks?: boolean): { text: string; cite: string } | null
 /** The trailing `{…}` groups of a heading as parseHeadingAttrs peels them, with their positions in `raw`. */
 export function headingBraceGroups(raw: string): Array<{ start: number; end: number; inner: string; authored: boolean }>
 export function isBareUrl(text: unknown): boolean

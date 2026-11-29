@@ -1,3 +1,5 @@
+import { readYamlScalarText } from '../../compiler/scripts/lib/simple-yaml.mjs'
+
 export interface FrontmatterPair {
   key: string
   /** Unquoted scalar text, or raw continuation text beginning with a newline for maps. */
@@ -72,7 +74,7 @@ export function parseFrontmatterPairs(text: string): FrontmatterPair[] {
       continuation.push(lines[end])
       end += 1
     }
-    const scalar = match[2].trim().replace(/^["']|["']$/g, '').trim()
+    const scalar = readYamlScalarText(match[2])
     pairs.push({
       key: match[1],
       value: continuation.length > 0 ? `${match[2] ? match[2] : ''}\n${continuation.join('\n')}` : scalar
@@ -82,7 +84,13 @@ export function parseFrontmatterPairs(text: string): FrontmatterPair[] {
   return pairs
 }
 
-function serializeYamlValue(value: string): string {
+function serializeYamlValue(value: string, key: string): string {
+  if (key === 'title' || key === 'subtitle') {
+    // These are text fields even when their spelling looks like an implicit YAML scalar.
+    const implicitWord = /^(?:null|~|true|false|y|yes|n|no|on|off|[+-]?\.(?:inf|nan))$/i
+    const numeric = /^(?:[+-]?(?:\d[\d_]*(?:\.[\d_]*)?|\.[\d_]+)(?:e[+-]?\d+)?|[+-]?0(?:x[\da-f_]+|o[0-7_]+|b[01_]+)|\d{4}-\d{2}-\d{2})$/i
+    if (implicitWord.test(value) || numeric.test(value)) return JSON.stringify(value)
+  }
   if (value === 'true' || value === 'false' || /^-?\d+(\.\d+)?$/.test(value)) return value
   if (value === '') return '""'
   if (/[:#"'{}[\]]/.test(value) || /^\s|\s$/.test(value)) {
@@ -111,7 +119,7 @@ export function editFrontmatterText(text: string, edits: FrontmatterEdit[]): str
     if (sets.length === 0) return text
     const block = sets.flatMap((edit) => edit.raw
       ? rawLines(edit.key, edit.value as string, '\n')
-      : [`${edit.key}: ${serializeYamlValue(edit.value as string)}`]
+      : [`${edit.key}: ${serializeYamlValue(edit.value as string, edit.key)}`]
     ).join('\n')
     return `---\n${block}\n---\n\n${text}`
   }
@@ -129,7 +137,7 @@ export function editFrontmatterText(text: string, edits: FrontmatterEdit[]): str
         } else kept.push(lines[at])
       }
       lines = kept
-      if (edit.value !== null) lines.push(`font: ${serializeYamlValue(edit.value)}`)
+      if (edit.value !== null) lines.push(`font: ${serializeYamlValue(edit.value, edit.key)}`)
       continue
     }
     const index = lines.findIndex((line) => {
@@ -147,7 +155,7 @@ export function editFrontmatterText(text: string, edits: FrontmatterEdit[]): str
       : edit.key
     const replacement = edit.raw
       ? rawLines(spelledKey, edit.value, eol)
-      : [`${spelledKey}: ${serializeYamlValue(edit.value)}`]
+      : [`${spelledKey}: ${serializeYamlValue(edit.value, edit.key)}`]
     if (index >= 0) lines = [...lines.slice(0, index), ...replacement, ...lines.slice(end)]
     else lines.push(...replacement)
   }

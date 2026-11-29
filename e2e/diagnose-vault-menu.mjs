@@ -115,7 +115,7 @@ try {
   record('choosing a vault scopes the panel: its talk shows, the other vaults are one line each', await hasTalk('Marking with rubrics') && !(await hasTalk('Metaphor talk 2026')) && await page.locator('[data-vault-compact="true"]').count() === 3)
   record('the control takes the vault name and shows a clear button', (await showBtn().innerText()).includes('Oxford AICC') && await page.locator('[data-show-clear]').count() === 1)
   record('one-line rows say how many talks are hidden', (await page.locator('[data-vault-header][data-vault-name="Personal"]').innerText()).includes('1 hidden'))
-  record('Recent narrows to the shown vault', JSON.stringify(await page.locator('.tl-recent-name').allInnerTexts().catch(() => [])) === '[]' || (await page.locator('.tl-recent-name').allInnerTexts()).every((n) => n === 'Marking with rubrics'))
+  record('Recent narrows to the shown vault', JSON.stringify(await page.locator('.tl-vault-recent-title').allInnerTexts().catch(() => [])) === '[]' || (await page.locator('.tl-vault-recent-title').allInnerTexts()).every((n) => n === 'Marking with rubrics'))
   await shot('show-one-vault')
   const stored = await page.evaluate(() => localStorage.getItem('tw-talks-show-vault'))
   record('the choice is remembered', stored === oxfordId)
@@ -237,13 +237,13 @@ try {
   // the panel's New talk with the unavailable vault's header focused
   await header('Personal').click()
   await page.waitForTimeout(200)
-  const newTalkBtn = page.locator('button[aria-label="New talk"], button[title^="New talk"]').first()
-  if (await newTalkBtn.count()) {
-    await newTalkBtn.click()
-    await page.waitForTimeout(500)
-    if (await page.locator('.dialog-card').count()) { await page.keyboard.press('Escape'); await page.waitForTimeout(300) }
-  }
-  record('the panel New talk with the unavailable header focused does not re-create its folder', !existsSync(personal), `button=${await newTalkBtn.count()}`)
+  const panelActions = page.locator('aside[aria-label="Vault browser"] .tl-vault-tools')
+  await panelActions.locator('summary').click()
+  await panelActions.getByRole('button', { name: 'New talk', exact: true }).click()
+  await page.waitForTimeout(500)
+  if (await page.locator('.dialog-card').count()) { await page.keyboard.press('Escape'); await page.waitForTimeout(300) }
+  if (await panelActions.getAttribute('open') !== null) await panelActions.locator('summary').click()
+  record('the panel New talk with the unavailable header focused does not re-create its folder', !existsSync(personal))
   // Enter on the note
   const pNote = page.locator(`[data-vault-unavailable-note="${personalId}"]`)
   if (await pNote.count() === 0) { await header('Personal').click(); await page.waitForTimeout(200) }
@@ -318,8 +318,8 @@ try {
   const before = (await vaultList()).map((v) => v.id).sort().join()
   const rootBefore = await page.evaluate(() => window.tw.vault.getRoot())
   await ensureTalksMode(page)
-  const btn = page.locator('button[aria-label="Add vault"]')
-  record('the toolbar button is labelled Add vault…', await btn.count() === 1 && (await btn.getAttribute('title')) === 'Add vault…')
+  const btn = page.locator('.tl-vault-footer').getByRole('button', { name: 'Add vault…', exact: true })
+  record('the Vault sidebar offers Add vault…', await btn.isVisible())
   const pick = (p) => app.evaluate(({ dialog }, folder) => { const original = dialog.showOpenDialog; dialog.showOpenDialog = async () => { dialog.showOpenDialog = original; return { canceled: false, filePaths: [folder] } } }, p)
   await pick(personal) // a folder that is already a vault
   await btn.click()

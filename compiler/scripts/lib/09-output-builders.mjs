@@ -1,3 +1,4 @@
+import { mindmapRenderOptions } from "./mindmap-renderer.mjs";
 import { escapeHtml, qrGeneratorSource, overviewRuntimeSource, slideFitRuntimeSource, pollExtendedStyles, markmapVendorSource, mermaidVendorSource, boardScreenRuntimeSource } from "./01-cli-utils.mjs";
 import { withoutScripts } from "./04-html-extraction.mjs";
 import { plainInlineText } from "./00-inline-render.mjs";
@@ -2136,7 +2137,7 @@ ${hasMermaid ? mermaidVendorSource : ""}
   // host has a non-zero box (active slide, never display:none), guarded by data-mm-done so it renders
   // once. Branch colours rotate the section palette to start from this slide's accent; node text
   // inherits the deck --sans via the extracted stylesheet's --markmap-font rule.
-  const MM_ACCENTS = ["#0f4bd8", "#0a7a5c", "#c2410c"];
+  ${mindmapRenderOptions.toString()}
   // markmap's fit() sizes the map to the svg's getBoundingClientRect(), which is in screen pixels; the slide is a
   // canvas scaled to the screen, so the map came out scaled by the canvas scale (too large on a large screen, too small
   // on a small one). The same fit in the svg's own canvas pixels (clientWidth, clientHeight).
@@ -2193,13 +2194,10 @@ ${hasMermaid ? mermaidVendorSource : ""}
       const slide = host.closest(".slide");
       let accent = "";
       try { accent = slide.ownerDocument.defaultView.getComputedStyle(slide).getPropertyValue("--sec-accent").trim().toLowerCase(); } catch (e) { /* noop */ }
-      let start = MM_ACCENTS.findIndex((c) => c.toLowerCase() === accent);
-      if (start < 0) start = 0;
-      const colors = [0, 1, 2].map((i) => MM_ACCENTS[(start + i) % MM_ACCENTS.length]);
       const svg = host.ownerDocument.createElementNS("http://www.w3.org/2000/svg", "svg");
       host.appendChild(svg);
       try {
-        const opts = mm.deriveOptions({ colorFreezeLevel: 2, maxWidth: 340, color: colors, fitRatio: 0.92 });
+        const opts = mm.deriveOptions(mindmapRenderOptions(accent));
         opts.maxInitialScale = 6;
         // Markmap.create, keeping its drawing's promise (a slide drawn ahead of time waits for it).
         // Drawn ahead of time (its slide not on screen) it draws without animation, then takes the

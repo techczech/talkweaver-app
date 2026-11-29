@@ -24,6 +24,7 @@ interface Props {
   lastSaved?: Date | null
   /** Unsaved edits pending (autosave debounce) or a save was refused/failed. */
   dirty?: boolean
+  saveStalled?: boolean
   compiling?: boolean
   buildStatus?: 'idle' | 'building' | 'done' | 'error'
   buildPath?: string | null
@@ -73,6 +74,7 @@ export default function StatusBar({
   wordCount = 0,
   lastSaved = null,
   dirty = false,
+  saveStalled = false,
   compiling = false,
   buildStatus = 'idle',
   buildPath = null,
@@ -210,7 +212,7 @@ export default function StatusBar({
               </>
             )}
             <span style={styles.sep}>|</span>
-            <span style={styles.truncatedItem} title={savedLabel} data-status-saved>{savedLabel}</span>
+            <span style={styles.truncatedItem} title={savedLabel} data-status-saved data-save-stalled={dirty && saveStalled ? true : undefined}>{savedLabel}</span>
           </>
         )}
       </div>

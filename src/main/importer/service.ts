@@ -152,10 +152,11 @@ function copyOriginalAssets(talkDir: string, sourceHash: string, runDir: string,
   return mapped
 }
 
-function placeholderOutline(title: string, runId: string, sourceName: string): string {
+function placeholderOutline(title: string, subtitle: string | undefined, runId: string, sourceName: string): string {
   return [
     '---',
     `title: ${JSON.stringify(title)}`,
+    ...(subtitle ? [`subtitle: ${JSON.stringify(subtitle)}`] : []),
     'outline_version: 2',
     'import_status: extracting',
     `import_run: ${runId}`,
@@ -365,7 +366,7 @@ export async function startImport(input: StartImportInput): Promise<ImportRunDet
     slides: []
   }
   mkdirSync(runDir, { recursive: true })
-  writeTextAtomic(outlinePath, placeholderOutline(input.request.options.title, runId, basename(sourcePath)), { sync: false })
+  writeTextAtomic(outlinePath, placeholderOutline(input.request.options.title, input.request.options.subtitle, runId, basename(sourcePath)), { sync: false })
   writeJsonAtomic(join(runDir, 'source.json'), manifest.source, { sync: false })
   writeJsonAtomic(join(runDir, 'manifest.json'), manifest, { sync: false })
   return executeImport(vaultRoot, runDir, manifest, input.onProgress, dependencies)

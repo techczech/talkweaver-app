@@ -13,7 +13,7 @@
 // marker opens the rail on its slide beside the pane; the ghost's Accept inserts the section and slide
 // right after the named slide.
 import assert from 'node:assert/strict'
-import { openTalkByTitle } from './lib/talklist.mjs'
+import { showSlidesSidebar, openTalkByTitle } from './lib/talklist.mjs'
 import { _electron as electron } from 'playwright'
 import { createServer, connect } from 'node:net'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
@@ -229,7 +229,7 @@ try {
   assert.equal(await page.getByTestId('feedback-paused').count(), 0)
   await until(async () => (await items.count()) === 5, 'the late item after reconnect')
   // Clicking into the editor moved the sidebar to the slide outline; the talk row is on Talks.
-  await page.getByRole('tab', { name: 'Talks', exact: true }).click()
+  await page.getByRole('navigation', { name: 'Talk location' }).getByRole('button', { name: 'Vault', exact: true }).click()
   await page.locator('.tl-row').first().waitFor()
   assert.equal(await items.first().getAttribute('data-item-id'), 'e2e-late')
   await until(async () => JSON.stringify(await counts()) === JSON.stringify({ toolbar: '3', row: '3', rail: '3 new' }), 'counts of 3', 20_000, dump)
@@ -331,7 +331,7 @@ try {
   const rail = sidebar.getByTestId('feedback-rail')
   await rail.getByRole('button', { name: 'Close feedback', exact: true }).click()
   await rail.waitFor({ state: 'detached' })
-  await page.getByRole('tab', { name: 'Slides', exact: true }).click()
+  await showSlidesSidebar(page)
   await page.getByRole('button', { name: 'Show slides as previews' }).click()
   const previews = page.locator('[data-slides-mode="previews"]')
   // A card by its caption's exact title (the thumbnail text may quote other slides' words).

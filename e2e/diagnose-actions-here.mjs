@@ -4,7 +4,7 @@
 // count is the number of rows listed.
 import { _electron as electron } from 'playwright'
 import { ensureFreshBuild } from './lib/ensure-fresh-build.mjs'
-import { openTalkByTitle, ensureTalksMode } from './lib/talklist.mjs'
+import { showSlidesSidebar, openTalkByTitle, ensureTalksMode } from './lib/talklist.mjs'
 import { fileURLToPath } from 'url'
 import { dirname, join } from 'path'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'fs'
@@ -126,7 +126,7 @@ try {
   await gone()
 
   // Drive the preview cards in the left Slides panel.
-  await page.getByRole('tab', { name: 'Slides', exact: true }).click()
+  await showSlidesSidebar(page)
   await page.getByRole('button', { name: 'Show slides as previews', exact: true }).click()
   const card = page.locator('[data-slides-mode="previews"] .tw-slide-card').filter({ hasText: 'Second slide' })
   await card.waitFor({ timeout: 5000 })

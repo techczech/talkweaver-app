@@ -1,6 +1,6 @@
 // Generated thumbnail artwork only; the caller supplies the app-owned namespace boundary.
 import { lstat, readdir, realpath, unlink } from 'node:fs/promises'
-import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 
 const inside = (root: string, path: string): boolean => {
   const rel = relative(root, path)
@@ -52,5 +52,50 @@ export async function pruneThumbnailArtwork(cacheDir: string, namespaceRoot: str
       if (entry.isSymbolicLink() || !entry.isFile()) continue
       await unlink(path)
     } catch { /* vanished or unreadable: generated cache cleanup is best effort */ }
+  }
+}
+
+const GENERATED_REVISION = /^(layout-)?([0-9a-f]{16}-sha256-[0-9a-f]{64})(?:__\d+)?\.png(?:\.reveal-steps)?$/
+
+/** Keep the complete current capture and a short history, or the latest design tiles.
+ * Carousels and their reveal metadata stay together. Only generated regular files are eligible. */
+export async function pruneThumbnailRevisions(
+  cacheDir: string, namespaceRoot: string | null, current: readonly string[],
+  kind: 'deck' | 'layout', cancelled: () => boolean
+): Promise<void> {
+  if (!namespaceRoot || !await safeDirectory(cacheDir, namespaceRoot)) return
+  const limit = kind === 'deck' ? 24 : 63
+  const groupingKey = (name: string): string | undefined => {
+    const match = GENERATED_REVISION.exec(name)
+    return match && Boolean(match[1]) === (kind === 'layout') ? match[2] : undefined
+  }
+  const protectedKeys = new Set(current.map(path => groupingKey(basename(path))))
+  const candidates = new Map<string, string[]>()
+  for (const name of await readdir(cacheDir).catch(() => [])) {
+    const key = groupingKey(name)
+    if (!key || protectedKeys.has(key)) continue
+    const names = candidates.get(key)
+    if (names) names.push(name)
+    else candidates.set(key, [name])
+  }
+  if (candidates.size <= limit || cancelled()) return
+  const older: Array<{ touched: number; paths: string[] }> = []
+  for (const names of candidates.values()) {
+    if (cancelled()) return
+    const paths: string[] = []
+    let touched = 0
+    for (const name of names) {
+      const path = join(cacheDir, name)
+      const info = await lstat(path).catch(() => null)
+      if (!info?.isFile() || info.nlink !== 1) continue
+      touched = Math.max(touched, info.mtimeMs)
+      paths.push(path)
+    }
+    if (paths.length) older.push({ touched, paths })
+  }
+  older.sort((a, b) => b.touched - a.touched)
+  for (const { paths } of older.slice(limit)) {
+    if (cancelled() || !await safeDirectory(cacheDir, namespaceRoot)) return
+    for (const path of paths) await unlink(path).catch(() => {})
   }
 }

@@ -1,9 +1,9 @@
-import { GalleryThumbnails, LayoutGrid, Library, ListTree, Route } from 'lucide-react'
-import { NARROW_WINDOW_PX } from '../../shared/window-widths'
+import { ChevronLeft } from 'lucide-react'
+import { topicOf } from './components/talkTreeNav'
 import { flushSync } from 'react-dom'
 import ManagementLayer from './components/vault-gallery/ManagementLayer'
 import { isWorkspaceCovered } from './lib/workspaceCover'
-import { adoptMovedTalk, selectGuardedTalk, type GalleryOpenGuard } from './lib/talkSelection'
+import { adoptMovedTalk, selectGuardedTalk, type GalleryOpenGuard, type RunTalkOpenStep } from './lib/talkSelection'
 import VaultGallery from './components/vault-gallery/VaultGallery'
 import VaultExplorer, { type ExplorerSlideTarget } from './components/vault-gallery/VaultExplorer'
 import type { ExplorerPlace } from './components/vault-gallery/explorerModel'
@@ -12,8 +12,9 @@ import { useState, useEffect, useLayoutEffect, useCallback, useRef } from 'react
 import type { TalkInfo, VaultView } from '../../preload/index'
 import { WELCOME_COMMANDS, type SlideTabView, type SlidesPanelView, type StartingView, type WorkspaceView } from '../../shared/workspace-view'
 import { safeTalkSlug } from '../../shared/vault-gallery-browse'
-import TalkList, { PromptModal } from './components/talklist/TalkList'
+import TalkList, { PromptModal, readVaultSidebarView, rememberVaultSidebarView } from './components/talklist/TalkList'
 import SidebarFoot from './components/talklist/SidebarFoot'
+import SlidesSidebarHeader from './components/SlidesSidebarHeader'
 import WorkspaceLayout from './components/WorkspaceLayout'
 import NewTalkDialog, { createdTalk, newTalkSlug } from './components/NewTalkDialog'
 import Studio from './components/Studio'
@@ -52,23 +53,18 @@ import type { ConnectionActionId, ConnectionRow } from '../../shared/guide-conne
 import { rowChords, shortChord, type PracticeState } from './components/GuideChapters'
 import { GUIDE_DEFAULT_SEGMENT, GUIDE_TEXT, EMPTY_GUIDE_PROGRESS, firstSteps, type FirstStepId, type GuideProgress, type GuideSegment } from '../../shared/guide'
 import type { OpenInNewWindowTarget } from '../../shared/open-in-new-window'
-import { encodeFocus } from './components/talklist/vaultSections'
 import { editWindowTitle } from '../../shared/talk-title-text.ts'
 import { effectiveKeys, eventToCMKey, KEYMAP_CHANGED_EVENT, startKeymapSync } from './keymap/store'
 
-// The flat "Outline" view was retired: every slide already lives in the file, and the Slides
-// view (now labelled "Slide outline") is the structure people actually want.
-type SidebarMode = 'talks' | 'slides' | 'pathways'
-type SidebarCommandId = 'sidebar.talks' | 'sidebar.outline' | 'sidebar.toggle'
+type SidebarMode = 'vault' | 'slides' | 'pathways'
+type SidebarCommandId = 'sidebar.vault' | 'sidebar.outline' | 'sidebar.toggle'
 
 const SIDEBAR_STORAGE_KEY = 'tw-sidebar'
 const SIDEBAR_DEFAULT = 262
-// R17: below this window width the left sidebar collapses to its rail so the content keeps its room; the sidebar is never more than this share of the window.
-const SIDEBAR_COLLAPSE_BELOW_PX = NARROW_WINDOW_PX
 const SIDEBAR_MAX_SHARE_VW = 28
 const SIDEBAR_MIN = 160
 const SIDEBAR_MAX = 420
-const SIDEBAR_COMMAND_IDS: SidebarCommandId[] = ['sidebar.talks', 'sidebar.outline', 'sidebar.toggle']
+const SIDEBAR_COMMAND_IDS: SidebarCommandId[] = ['sidebar.vault', 'sidebar.outline', 'sidebar.toggle']
 
 function readSidebarWidth(): number {
   try {
@@ -112,10 +108,15 @@ const GUIDE_CHAPTERS = deriveChapters()
 function vaultOfTalk(talk: TalkInfo | null, vaults: VaultView[]): VaultView | null {
   if (!talk) return null
   const byId = talk.vaultId ? vaults.find((v) => v.id === talk.vaultId) : undefined
-  if (byId) return byId
+  const outline = talk.outlinePath.replaceAll('\\', '/')
+  const contains = (vault: VaultView) => {
+    const root = vault.root.replaceAll('\\', '/').replace(/\/+$/, '')
+    return outline === root || outline.startsWith(root + '/')
+  }
+  if (byId && contains(byId)) return byId
   let best: VaultView | null = null
   for (const v of vaults) {
-    if ((talk.outlinePath === v.root || talk.outlinePath.startsWith(v.root.replace(/\/+$/, '') + '/')) && (!best || v.root.length > best.root.length)) best = v
+    if (contains(v) && (!best || v.root.length > best.root.length)) best = v
   }
   return best
 }
@@ -300,10 +301,6 @@ function MainApp() {
   // Vault ids whose talks the state holds; a vault that is open but not in here is loaded next.
   const loadedVaultsRef = useRef<Set<string>>(new Set())
   const talkBatchRevisionRef = useRef(0)
-  // The Talks panel unmounts when the sidebar switches to Slide outline (deliberate, for perf),
-  // so hold its drill-in folder here to restore on return instead of dumping back to the root.
-  const talkFocusPathRef = useRef('')
-  const rememberTalkFocusPath = useCallback((path: string) => { talkFocusPathRef.current = path }, [])
   const [activeTalk, setActiveTalk] = useState<TalkInfo | null>(null)
   // null = closed; a string (possibly '') = open with that subfolder pre-selected, in newTalkVaultId's vault
   // (null = the first open vault).
@@ -443,10 +440,6 @@ function MainApp() {
   }, [openRemoveConfirm])
   const [sidebarWidth, setSidebarWidth] = useState<number>(readSidebarWidth)
   const draggingRef = useRef(false)
-  // Every launch opens on the Talks list, expanded — never restored into Slide-outline mode or
-  // collapsed. Talks is the orientation point when reopening; the persisted value is deliberately
-  // ignored at startup (both stay switchable within the session, and the effects below still record
-  // the live state for anything else that reads it).
   const [welcomeStart, setWelcomeStart] = useState<{ path: string; view: WorkspaceView } | null>(null)
   const [previewsHost, setPreviewsHost] = useState<HTMLDivElement | null>(null)
   const [pathwaysHost, setPathwaysHost] = useState<HTMLDivElement | null>(null)
@@ -463,34 +456,35 @@ function MainApp() {
     const unsubscribe = window.tw.settings.onWorkspaceViewsChanged?.(change)
     return () => { mounted = false; unsubscribe?.() }
   }, [])
-  const [sidebarMode, setSidebarMode] = useState<SidebarMode>('talks')
-  const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(false)
-  const visibleSidebarMode = sidebarMode === 'pathways' && !activeTalk ? 'talks' : sidebarMode
+  const [sidebarMode, setSidebarMode] = useState<SidebarMode>('slides')
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false)
+  const visibleSidebarMode = activeTalk ? sidebarMode : 'vault'
+  const [vaultSideView, setVaultSideView] = useState(readVaultSidebarView)
+  const [vaultRequest, setVaultRequest] = useState<{ place: ExplorerPlace; drilledIn: boolean; sequence: number } | null>(null)
+  const vaultBrowsingRef = useRef<{ place: ExplorerPlace | null; drilledIn: boolean } | undefined>(undefined)
+  const revealVault = useCallback((place?: ExplorerPlace, fallback?: ExplorerPlace) => {
+    if (place) setVaultSideView('Folders')
+    const browsing = place ? { place, drilledIn: false } : vaultBrowsingRef.current
+    const destination = browsing ? browsing.place : fallback
+    setVaultRequest(previous => destination
+      ? { place: destination, drilledIn: browsing?.drilledIn ?? false, sequence: (previous?.sequence ?? 0) + 1 }
+      : null)
+    setSidebarMode('vault')
+    setSidebarCollapsed(false)
+  }, [])
+  const rememberVaultPlace = useCallback((place: ExplorerPlace | null, drilledIn: boolean) => {
+    if (place || vaultBrowsingRef.current) vaultBrowsingRef.current = { place, drilledIn }
+  }, [])
   const openPathwaysTab = useCallback(() => {
     setSidebarMode('pathways')
     setSidebarCollapsed(false)
   }, [])
   const closePathwaysTab = useCallback(() => setSidebarMode(mode => mode === 'pathways' ? 'slides' : mode), [])
-  const sidebarModeRef = useRef(sidebarMode)
-  sidebarModeRef.current = sidebarMode
-  // A narrow window collapses the talks list. The slides panel has its own compact layout.
-  useEffect(() => {
-    // Collapse once, on crossing into the narrow range; inside it the person's last choice stands (a height-only resize changes nothing).
-    let wasNarrow = false
-    const collapseWhenNarrow = (): void => {
-      const narrow = window.innerWidth < SIDEBAR_COLLAPSE_BELOW_PX
-      if (narrow && !wasNarrow && sidebarModeRef.current === 'talks') setSidebarCollapsed(true)
-      wasNarrow = narrow
-    }
-    collapseWhenNarrow()
-    window.addEventListener('resize', collapseWhenNarrow)
-    return () => window.removeEventListener('resize', collapseWhenNarrow)
-  }, [])
-  const sidebarShowsTalksRef = useRef(true)
-  sidebarShowsTalksRef.current = sidebarMode === 'talks' && !sidebarCollapsed
+  const sidebarShowsVaultRef = useRef(false)
+  sidebarShowsVaultRef.current = visibleSidebarMode === 'vault' && !sidebarCollapsed
   const [researchJump, setResearchJump] = useState<{ file: string; line?: number; nonce: number; index?: number; slideId?: string } | null>(null)
   const sidebarKeysRef = useRef<Record<SidebarCommandId, string>>({
-    'sidebar.talks': effectiveKeys('sidebar.talks'),
+    'sidebar.vault': effectiveKeys('sidebar.vault'),
     'sidebar.outline': effectiveKeys('sidebar.outline'),
     'sidebar.toggle': effectiveKeys('sidebar.toggle')
   })
@@ -508,7 +502,7 @@ function MainApp() {
   const [galleryOpen, setGalleryOpen] = useState(false)
   const [storageOpen, setStorageOpen] = useState(false)
   const [explorerPlace, setExplorerPlace] = useState<ExplorerPlace | null>(null)
-  const leaveGuardRef = useRef<(() => Promise<boolean>) | null>(null)
+  const leaveGuardRef = useRef<((runStep?: RunTalkOpenStep) => Promise<boolean>) | null>(null)
   const activeTalkRef = useRef<TalkInfo | null>(activeTalk)
   useLayoutEffect(() => { activeTalkRef.current = activeTalk }, [activeTalk])
   // A talk's details live in the Talk tab of the right sidebar (house rule R11); the Talks list's Metadata… opens the
@@ -538,13 +532,20 @@ function MainApp() {
     document.title = editWindowTitle(activeTalk?.title)
   }, [activeTalk])
   /** True when the window switched to `talk`; false when the switch was held (Stay here, or another window has it). */
-  const selectTalk = useCallback(async (talk: TalkInfo | null, gallery?: GalleryOpenGuard<TalkInfo> | string, openingView?: WorkspaceView): Promise<boolean> => {
+  const selectTalk = useCallback(async (talk: TalkInfo | null, gallery?: GalleryOpenGuard<TalkInfo> | string, openingView?: WorkspaceView, runOpenStep?: RunTalkOpenStep): Promise<boolean> => {
     const adopt = (next: TalkInfo | null): void => {
       activeTalkRef.current = next
       setResearchJump(null)
       setTalkOpening(previous => ({ sequence: previous.sequence + 1, view: openingView === 'grid' ? 'grid' : undefined }))
       setWelcomeStart(next && openingView && openingView !== 'grid' ? { path: next.outlinePath, view: openingView } : null)
       setActiveTalk(next)
+      if (next && typeof gallery !== 'string') {
+        setSidebarMode('slides')
+        if (openingView === 'grid') {
+          setSlidesPanelView('previews')
+          setSidebarCollapsed(false)
+        }
+      }
     }
     if (typeof gallery === 'string') {
       if (!talk) return false
@@ -552,7 +553,8 @@ function MainApp() {
     }
     const previous = activeTalkRef.current
     if (previous) {
-      const recovered = await window.tw.windows.recoverMovedTalk(previous.outlinePath)
+      const recovery = window.tw.windows.recoverMovedTalk(previous.outlinePath)
+      const recovered = await (runOpenStep ? runOpenStep(recovery) : recovery)
       if (recovered.kind === 'revoked' && !recovered.retired) {
         window.dispatchEvent(new CustomEvent("tw-retire-moved-editor", {detail:{from:previous.outlinePath}}))
         return false
@@ -565,7 +567,12 @@ function MainApp() {
       isCurrent: gallery?.isCurrent,
       revalidate: gallery?.revalidate,
       current: () => activeTalkRef.current,
-      leave: async () => { const guard = leaveGuardRef.current; return guard ? await guard() : (await flushSaveRef.current?.(), true) },
+      leave: () => {
+        const guard = leaveGuardRef.current
+        if (guard) return guard(runOpenStep)
+        const flush = Promise.resolve(flushSaveRef.current?.())
+        return (runOpenStep ? runOpenStep(flush) : flush).then(() => true)
+      },
       settle: gallery?.settle,
       claim: async path => gallery ? gallery.claim(path) : window.tw.windows?.claimTalk?.(path),
       adopt,
@@ -576,18 +583,54 @@ function MainApp() {
   useEffect(() => {
     const open = (event: Event): void => {
       const talk = (event as CustomEvent<TalkInfo>).detail
-      const show = () => window.dispatchEvent(new CustomEvent('tw-show-pathways', { detail: talk.outlinePath }))
-      if (activeTalkRef.current?.outlinePath === talk.outlinePath) show()
-      else void selectTalk(talk).then(ok => { if (ok) requestAnimationFrame(show) })
+      if (activeTalkRef.current?.outlinePath === talk.outlinePath) {
+        window.dispatchEvent(new CustomEvent('tw-show-pathways', { detail: talk.outlinePath }))
+        return
+      }
+      // Adopt the requested talk in Grid, then show its Pathways dock. An event delayed by
+      // one frame can still reach the outgoing editor's listener before React commits.
+      void selectTalk(talk, undefined, 'grid').then(opened => {
+        if (opened && activeTalkRef.current?.outlinePath === talk.outlinePath) openPathwaysTab()
+      })
     }
     window.addEventListener('tw-open-pathways', open)
     return () => window.removeEventListener('tw-open-pathways', open)
+  }, [selectTalk, openPathwaysTab])
+
+  const vaultOpeningRef = useRef(false)
+  const selectTalkFromPanel = useCallback(async (talk: TalkInfo, movedFrom?: string) => {
+    if (movedFrom !== undefined) return selectTalk(talk, movedFrom)
+    if (vaultOpeningRef.current) return false
+    if (activeTalkRef.current?.outlinePath === talk.outlinePath) {
+      setSidebarMode('slides')
+      return true
+    }
+    vaultOpeningRef.current = true
+    const runOpenStep: RunTalkOpenStep = async <T,>(work: Promise<T>): Promise<T> => {
+      let timer: number | undefined
+      try {
+        return await Promise.race([work, new Promise<never>((_, reject) => {
+          timer = window.setTimeout(() => reject(new Error('Timed out waiting to switch talks')), 60_000)
+        })])
+      } finally {
+        window.clearTimeout(timer)
+      }
+    }
+    try {
+      return await selectTalk(talk, undefined, 'grid', runOpenStep)
+    } catch {
+      if (!document.querySelector('dialog[open], [aria-modal="true"]')) {
+        notify('Couldn’t open that talk. Try again from Vault.', 'error')
+      }
+      return false
+    } finally {
+      vaultOpeningRef.current = false
+    }
   }, [selectTalk])
 
-  const selectTalkFromPanel = useCallback((talk: TalkInfo | null, movedFrom?: string) =>
-    selectTalk(talk, movedFrom, movedFrom === undefined ? 'grid' : undefined), [selectTalk])
-
   const jumpToSlide = useCallback((file: string, slide: ExplorerSlideTarget) => {
+    // The Vault sidebar forces a temporary Grid until the editor returns to its slide outline.
+    setSidebarMode(mode => mode === 'vault' ? 'slides' : mode)
     setResearchJump({ file, ...slide, nonce: Date.now() })
   }, [])
   useEffect(() => window.tw.windows.onOpenSlide?.(({ outlinePath, slide }) => {
@@ -602,7 +645,6 @@ function MainApp() {
   // it; a folder scopes the new window's file list to that folder (TalkList drill-in).
   const [openRequest, setOpenRequest] = useState<OpenInNewWindowTarget | null>(null)
   const openRequestAtRef = useRef(0)
-  const [folderRequest, setFolderRequest] = useState<{ path: string; vaultId?: string; nonce: number } | null>(null)
   useEffect(() => {
     let live = true
     // One ask per window, shared by every setup of this effect (StrictMode runs setup, cleanup, setup in dev):
@@ -614,8 +656,12 @@ function MainApp() {
   useEffect(() => {
     if (!openRequest || state.phase !== 'ready') return
     if (openRequest.kind === 'folder') {
-      talkFocusPathRef.current = encodeFocus({ vaultId: openRequest.vaultId ?? state.vaults.find((v) => v.open && !v.unavailable)?.id ?? '', path: openRequest.topic })
-      setFolderRequest({ path: openRequest.topic, vaultId: openRequest.vaultId, nonce: Date.now() })
+      const vaultId = openRequest.vaultId ?? state.vaults.find(v => v.open && !v.unavailable)?.id
+      if (vaultId) {
+        const place = { vaultId, folder: openRequest.topic }
+        revealVault(place)
+        setExplorerPlace(place)
+      }
       setOpenRequest(null)
       return
     }
@@ -623,45 +669,43 @@ function MainApp() {
     if (talk) {
       const slide = openRequest.slide
       setOpenRequest(null)
-      void selectTalk(talk).then(ok => { if (ok && slide) jumpToSlide(talk.outlinePath, slide) })
+      void selectTalk(talk, undefined, slide ? undefined : 'grid').then(ok => { if (ok && slide) jumpToSlide(talk.outlinePath, slide) })
       return
     }
     // Talks arrive in batches: wait for the one that holds it. 15 s in all from the request, not from the last state change.
     const left = Math.max(0, 15000 - (Date.now() - openRequestAtRef.current))
     const timer = window.setTimeout(() => { setOpenRequest(null); void window.tw.windows?.claimTalk?.(null) /* release: this window is no longer "starting" for the talk */; notify('Couldn’t find that talk to open it in this window.', 'error') }, left)
     return () => window.clearTimeout(timer)
-  }, [openRequest, state, selectTalk, jumpToSlide])
+  }, [openRequest, state, selectTalk, jumpToSlide, revealVault])
 
-  const onEnterEditingView = useCallback((path: string) => {
-    if (path !== activeTalkRef.current?.outlinePath || sidebarModeRef.current !== 'talks') return
+  const onEditGridSlide = useCallback(() => {
+    if (!sidebarShowsVaultRef.current) return
     setSlidesPanelView('previews')
     setSidebarMode('slides')
   }, [])
 
-  useEffect(() => { window.localStorage.setItem('tw-sidebar-mode', sidebarMode) }, [sidebarMode])
-  useEffect(() => {
-    window.localStorage.setItem('tw-sidebar-collapsed', sidebarCollapsed ? '1' : '0')
-  }, [sidebarCollapsed])
-
-  const focusSidebarSearch = useCallback((mode: 'talks' | 'slides'): void => {
-    setSidebarMode(mode)
-    setSidebarCollapsed(false)
+  const focusSidebarSearch = useCallback((mode: 'vault' | 'slides'): void => {
+    if (mode === 'vault' && !sidebarShowsVaultRef.current) revealVault()
+    else {
+      setSidebarMode(mode)
+      setSidebarCollapsed(false)
+    }
     requestAnimationFrame(() => {
-      window.dispatchEvent(new Event(mode === 'talks' ? 'tw-focus-talks-panel-search' : 'tw-search-slides'))
+      window.dispatchEvent(new Event(mode === 'vault' ? 'tw-focus-talks-panel-search' : 'tw-search-slides'))
     })
-  }, [])
+  }, [revealVault])
 
   const focusTalkSearch = useCallback((): void => {
     const field = welcomeSearchRef.current
     if (field) { field.focus(); field.select() }
-    else focusSidebarSearch('talks')
+    else focusSidebarSearch('vault')
   }, [focusSidebarSearch])
 
   const toggleSidebar = useCallback((focusMode: SidebarMode): void => {
     setSidebarCollapsed((collapsed) => {
       if (collapsed && focusMode !== 'pathways') {
         requestAnimationFrame(() => {
-          window.dispatchEvent(new Event(focusMode === 'talks' ? 'tw-focus-talks-panel-search' : 'tw-search-slides'))
+          window.dispatchEvent(new Event(focusMode === 'vault' ? 'tw-focus-talks-panel-search' : 'tw-search-slides'))
         })
       }
       return !collapsed
@@ -675,7 +719,7 @@ function MainApp() {
   useEffect(() => {
     const readSidebarKeys = (): void => {
       sidebarKeysRef.current = {
-        'sidebar.talks': effectiveKeys('sidebar.talks'),
+        'sidebar.vault': effectiveKeys('sidebar.vault'),
         'sidebar.outline': effectiveKeys('sidebar.outline'),
         'sidebar.toggle': effectiveKeys('sidebar.toggle')
       }
@@ -689,7 +733,7 @@ function MainApp() {
       const findSidebarKey = (key: string) => SIDEBAR_COMMAND_IDS.find(id => sidebarKeysRef.current[id] === key)
       const matched = findSidebarKey(cmKey) ?? (e.ctrlKey && !e.metaKey && !/Mac|iPhone|iPad|iPod/.test(navigator.platform)
         ? findSidebarKey(cmKey.replace(/^Ctrl-/, 'Mod-')) : undefined)
-      if (matched === 'sidebar.talks') {
+      if (matched === 'sidebar.vault') {
         e.preventDefault()
         focusTalkSearch()
         commandRan('app.sidebar-talks')
@@ -704,7 +748,7 @@ function MainApp() {
       }
       if (matched === 'sidebar.toggle' || ((e.metaKey || e.ctrlKey) && e.key === '\\')) {
         e.preventDefault()
-        toggleSidebar(sidebarMode)
+        toggleSidebar(visibleSidebarMode)
         commandRan('app.sidebar-toggle')
         return
       }
@@ -722,7 +766,7 @@ function MainApp() {
       window.removeEventListener('keydown', onKey, { capture: true })
       window.removeEventListener(KEYMAP_CHANGED_EVENT, readSidebarKeys)
     }
-  }, [focusSidebarSearch, focusTalkSearch, sidebarMode, toggleSidebar])
+  }, [focusSidebarSearch, focusTalkSearch, visibleSidebarMode, toggleSidebar])
 
   // Commands that live deeper in the tree (command palette / toolbar) reach App via window events,
   // so every clickable action also has a keyboard-reachable command. Settings / New talk / New folder.
@@ -760,9 +804,9 @@ function MainApp() {
     // collapsed or on Slide outline), then let it act on its focused row.
     const openInNewWindow = (): void => {
       if (welcomeSearchRef.current) { window.dispatchEvent(new Event('tw-explorer-open-window')); return }
-      if (sidebarShowsTalksRef.current) { window.dispatchEvent(new Event('tw-open-in-new-window-run')); return }
+      if (sidebarShowsVaultRef.current) { window.dispatchEvent(new Event('tw-open-in-new-window-run')); return }
       // The list was hidden: show it, but do not act on the row it focuses by itself on mount.
-      setSidebarMode('talks'); setSidebarCollapsed(false)
+      revealVault()
       notify('Select a talk or folder in the file list first.', 'info')
     }
     const searchSlides = (): void => { setSidebarMode('slides'); setSidebarCollapsed(false) }
@@ -798,7 +842,7 @@ function MainApp() {
       window.removeEventListener('tw-open-in-new-window', openInNewWindow)
       window.removeEventListener('tw-search-slides', searchSlides)
     }
-  }, [focusTalkSearch])
+  }, [focusTalkSearch, revealVault])
 
   useEffect(() => {
     try {
@@ -924,9 +968,9 @@ function MainApp() {
     if (!result.ok) return result.message
     // Opening the example vault for the first time opens the Guide, unless the person has removed its button.
     if (!wasListed && guideButtonOnRef.current) openGuide()
-    setSidebarMode('talks')
-    setSidebarCollapsed(false)
-    setExplorerPlace({ vaultId: result.vaultId, folder: '' })
+    const place = { vaultId: result.vaultId, folder: '' }
+    revealVault(place)
+    setExplorerPlace(place)
     setGalleryOpen(false)
     setStorageOpen(false)
     await loadVaults({ force: true })
@@ -1035,12 +1079,12 @@ function MainApp() {
     )
   }
 
-  async function startFromWelcome(title: string, view: StartingView, place: ExplorerPlace | null): Promise<string | null> {
+  async function startFromWelcome(title: string, view: StartingView, place: ExplorerPlace | null, subtitle?: string): Promise<string | null> {
     const slug = safeTalkSlug(newTalkSlug(title))
     if (!title || !slug) return 'Give the talk a name with at least one letter or number.'
     commandRan(WELCOME_COMMANDS[view])
     if (!place || state.phase !== 'ready' || !state.vaults.some(v => v.id === place.vaultId && v.open && !v.unavailable)) return 'Choose an available vault before creating a talk.'
-    const talk = await window.tw.vault.createTalk({ title, slug, vaultId: place.vaultId, topicFolder: place.folder, startWithSketch: view === 'outline' })
+    const talk = await window.tw.vault.createTalk({ title, ...(subtitle ? { subtitle } : {}), slug, vaultId: place.vaultId, topicFolder: place.folder, startWithSketch: view === 'outline' })
     if (!talk) return 'A folder with that name already exists, or this location is unavailable. Change the name or folder and try again.'
     if (!await selectTalk(createdTalk(talk, place.vaultId), undefined, view)) { void refreshTalks(); return 'The talk was created. Open it from your talks list.' }
     setGalleryOpen(false)
@@ -1065,8 +1109,8 @@ function MainApp() {
     await loadVaults({ force: true })
     return null
   }
-  const openFromExplorer = async (talk: TalkInfo, guard: GalleryOpenGuard<TalkInfo>, slide?: ExplorerSlideTarget, recent = false): Promise<boolean> => {
-    if (!await selectTalk(talk, guard, recent ? 'grid' : undefined)) return false
+  const openFromExplorer = async (talk: TalkInfo, guard: GalleryOpenGuard<TalkInfo>, slide?: ExplorerSlideTarget): Promise<boolean> => {
+    if (!await selectTalk(talk, guard, slide ? undefined : 'grid')) return false
     if (slide) jumpToSlide(talk.outlinePath, slide)
     setGalleryOpen(false)
     return true
@@ -1092,7 +1136,8 @@ function MainApp() {
   const usableVault = (v: VaultView): boolean => v.open && !v.unavailable
   const firstUsableVault = state.vaults.find(usableVault) ?? null
   const firstOpenVault = firstUsableVault ?? state.vaults.find((v) => v.open) ?? state.vaults[0]
-  const activeVault = vaultOfTalk(activeTalk, state.vaults) ?? firstOpenVault
+  const talkVault = vaultOfTalk(activeTalk, state.vaults)
+  const activeVault = talkVault ?? firstOpenVault
   const newTalkVault = state.vaults.find((v) => v.id === newTalkVaultId && usableVault(v)) ?? firstUsableVault
 
   // The Guide's First steps: ticked from the vault list, the talks and the progress; each undone step's
@@ -1150,12 +1195,6 @@ function MainApp() {
   )
   const guideButton = guideButtonOn ? { open: guideOpen, onToggle: () => { if (guideOpen) setGuideOpen(false); else openGuide() } } : null
 
-  const modes: Array<{ id: SidebarMode; label: string }> = [
-    { id: 'slides', label: 'Slides' },
-    { id: 'talks', label: 'Talks' },
-    { id: 'pathways', label: 'Pathways' }
-  ]
-
   const galleryManagement: GalleryManagementProps = {
     talks: state.talks, vaults: state.vaults, foldersByVault: state.foldersByVault, activeTalk,
     leaveActive: async () => { const guard = leaveGuardRef.current; if (guard) return guard(); await flushSaveRef.current?.(); return true },
@@ -1164,13 +1203,14 @@ function MainApp() {
     onNewTalk: (topic, id) => { setNewTalkVaultId(id); setNewTalkTopic(topic) }, onAddVault: () => void addVault(),
     onEditVault: id => setVaultSheet({ mode: 'edit', vaultId: id }), onSetVaultOpen: setVaultOpen
   }
-  const showExplorer = () => { setExplorerPlace(null); setGalleryOpen(true) }
+  const showExplorer = () => { setExplorerPlace(vaultBrowsingRef.current?.place ?? null); setGalleryOpen(true) }
+  const activePlace = activeTalk && talkVault ? { vaultId: talkVault.id, folder: topicOf(activeTalk, talkVault.root), vault: talkVault } : undefined
 
   return (
     <div className="app-shell">
       {storageOpen ? <VaultGallery revision={state.vaults} initialLocation={explorerPlace ?? undefined} talkTitle={activeTalk?.title ?? null}
         onClose={() => setStorageOpen(false)} onOpen={async (talk, guard) => {
-          const opened = await selectTalk(talk, guard)
+          const opened = await selectTalk(talk, guard, 'grid')
           if (opened) setGalleryOpen(false)
           return opened
         }} management={galleryManagement} />
@@ -1178,106 +1218,62 @@ function MainApp() {
           searchRef={welcomeSearchRef} preferredVaultId={welcomeVaultId} initialLocation={explorerPlace ?? undefined} activeTitle={activeTalk?.title}
           onClose={activeTalk ? () => setGalleryOpen(false) : undefined} onOpen={openFromExplorer}
           onStorage={place => { setExplorerPlace(place); setStorageOpen(true) }} onDefaultVault={onDefaultVault} onSettings={openSettingsWindow} />}
-      {sidebarCollapsed ? (
-        <div className="sidebar-rail">
-          <button
-            className="icon-btn"
-            onClick={() => setSidebarCollapsed(false)}
-            title="Show sidebar (⌘\\)"
-            aria-label="Show sidebar"
-            data-sidebar-expand
-          >
-            ☰
-          </button>
-          <button className="icon-btn vault-gallery-entry" onClick={showExplorer} title="Vault Explorer" aria-label="Vault Explorer"><LayoutGrid size={15} aria-hidden /></button>
-        </div>
-      ) : (
-        <div
-          className="sidebar-wrap"
-          data-sidebar
-          data-slides-mode={visibleSidebarMode === 'slides' ? slidesPanelView : undefined}
-          style={{ width: `min(${sidebarWidth}px, ${SIDEBAR_MAX_SHARE_VW}vw)`, ['--sidebar-width' as string]: `min(${sidebarWidth}px, ${SIDEBAR_MAX_SHARE_VW}vw)` }}
-        >
-          <div className="sidebar-modebar">
-            <div className="sidebar-modes" role="tablist">
-              {modes.filter(m => activeTalk || m.id !== 'pathways').map((m) => (
-                <button
-                  key={m.id}
-                  role="tab"
-                  aria-label={m.label}
-                  aria-selected={visibleSidebarMode === m.id}
-                  title={m.label}
-                  className={`sidebar-mode-btn ${visibleSidebarMode === m.id ? 'sidebar-mode-btn--active' : ''}`}
-                  onClick={() => m.id === 'pathways'
-                    ? window.dispatchEvent(new CustomEvent('tw-workspace-command', { detail: 'pathways' }))
-                    : setSidebarMode(m.id)}
-                >
-                  {m.id === 'slides' ? <GalleryThumbnails size={15} /> : m.id === 'talks' ? <Library size={15} /> : <Route size={15} />}
-                  <span>{m.label}</span>
-                </button>
-              ))}
-            </div>
-            {activeTalk && sidebarMode === 'slides' && (
-              <div className="tw-slides-switch" role="group" aria-label="Show slides as">
-                <button type="button" aria-pressed={slidesPanelView === 'previews'} aria-label="Show slides as previews" title="Show slides as previews"
-                  onClick={() => window.dispatchEvent(new CustomEvent('tw-workspace-command', { detail: 'view-panel-previews' }))}><GalleryThumbnails size={15} /></button>
-                <button type="button" aria-pressed={slidesPanelView === 'outline'} aria-label="Show slides as an outline" title="Show slides as an outline"
-                  onClick={() => window.dispatchEvent(new CustomEvent('tw-workspace-command', { detail: 'view-panel-outline' }))}><ListTree size={15} /></button>
-              </div>
-            )}
-            <button className="icon-btn vault-gallery-entry" onClick={showExplorer} title="Vault Explorer" aria-label="Vault Explorer"><LayoutGrid size={15} aria-hidden /></button>
-            <button
-              className="icon-btn"
-              onClick={() => setSidebarCollapsed(true)}
-              title="Hide sidebar (⌘\\)"
-              aria-label="Hide sidebar"
-              data-sidebar-collapse
-            >
-              ⟨
-            </button>
-          </div>
-
-          {visibleSidebarMode === 'talks' && (
-            <TalkList
-              talks={state.talks}
-              foldersByVault={state.foldersByVault}
-              vaults={state.vaults}
-              onAddVault={() => { void addVault() }}
-              onSetVaultOpen={(id, open) => { void setVaultOpen(id, open) }}
-              onEditVault={(id) => setVaultSheet({ mode: 'edit', vaultId: id })}
-              activeTalk={activeTalk}
-              onSelectTalk={selectTalkFromPanel}
-              onDeletedTalk={(outlinePath) => { if (activeTalk?.outlinePath === outlinePath) { setActiveTalk(null); void window.tw.windows?.claimTalk?.(null) } }}
-              onRefresh={refreshTalks}
-              onChangeVault={() => { void addVault() }}
-              onNewTalk={(topic, vaultId) => { setNewTalkVaultId(vaultId ?? null); setNewTalkTopic(topic ?? '') }}
-              onOpenMetadata={(talk) => { void selectTalk(talk).then((opened) => { if (opened) window.setTimeout(() => window.dispatchEvent(new Event('tw-open-metadata')), 150) }) }}
-              // Rename safety (ADR-0008): the panel awaits the editor's pending-autosave flush
-              // BEFORE renaming the active talk's folder, so no late write recreates the old path.
-              flushActive={async () => { await flushSaveRef.current?.() }}
-              // …and the external-change guard's leave check before any move of the active talk.
-              leaveActive={async () => { const guard = leaveGuardRef.current; if (guard) return guard(); await flushSaveRef.current?.(); return true }}
-              initialFocusPath={talkFocusPathRef.current}
-              focusRequest={folderRequest}
-              onFocusPathChange={rememberTalkFocusPath}
-              guideButton={guideButton}
-            />
-          )}
-          {visibleSidebarMode === 'slides' && <>
-            <div className="sidebar-nav-body" ref={setPreviewsHost} />
-            {guideButton && <SidebarFoot guide={guideButton} />}
-          </>}
-          {visibleSidebarMode === 'pathways' && <div className="sidebar-nav-body" ref={setPathwaysHost} />}
-
-          <div
-            className="sidebar-resizer"
-            role="separator"
-            aria-orientation="vertical"
-            onMouseDown={startSidebarDrag}
-            title="Drag to resize"
+      <div
+        className="sidebar-wrap"
+        hidden={sidebarCollapsed}
+        data-sidebar
+        data-slides-mode={visibleSidebarMode === 'slides' ? slidesPanelView : undefined}
+        style={{ width: `min(${sidebarWidth}px, ${SIDEBAR_MAX_SHARE_VW}vw)`, ['--sidebar-width' as string]: `min(${sidebarWidth}px, ${SIDEBAR_MAX_SHARE_VW}vw)` }}
+      >
+        {visibleSidebarMode === 'slides' && <SlidesSidebarHeader view={slidesPanelView}
+          onChange={view => window.dispatchEvent(new CustomEvent('tw-workspace-command', { detail: `view-panel-${view}` }))} />}
+        {visibleSidebarMode === 'vault' && <div className="sidebar-modebar">
+          {activeTalk && <button type="button" className="vx-button" onClick={() => setSidebarMode('slides')}><ChevronLeft size={15} aria-hidden />Slides</button>}
+          <strong className="workspace-sidebar-heading">Vault</strong>
+          <span className="workspace-vault-count">{state.talks.length} {state.talks.length === 1 ? 'talk' : 'talks'}</span>
+        </div>}
+        {visibleSidebarMode === 'vault' && (
+          <TalkList
+            talks={state.talks}
+            foldersByVault={state.foldersByVault}
+            vaults={state.vaults}
+            onAddVault={() => { void addVault() }}
+            onSetVaultOpen={(id, open) => { void setVaultOpen(id, open) }}
+            onEditVault={(id) => setVaultSheet({ mode: 'edit', vaultId: id })}
+            activeTalk={activeTalk}
+            onSelectTalk={selectTalkFromPanel}
+            onDeletedTalk={(outlinePath) => { if (activeTalk?.outlinePath === outlinePath) { setActiveTalk(null); void window.tw.windows?.claimTalk?.(null) } }}
+            onRefresh={refreshTalks}
+            onNewTalk={(topic, vaultId) => { setNewTalkVaultId(vaultId ?? null); setNewTalkTopic(topic ?? '') }}
+            onOpenMetadata={(talk) => { void selectTalk(talk, undefined, 'grid').then((opened) => { if (opened) window.setTimeout(() => window.dispatchEvent(new Event('tw-open-metadata')), 150) }) }}
+            // Rename safety (ADR-0008): the panel awaits the editor's pending-autosave flush
+            // BEFORE renaming the active talk's folder, so no late write recreates the old path.
+            flushActive={async () => { await flushSaveRef.current?.() }}
+            // …and the external-change guard's leave check before any move of the active talk.
+            leaveActive={async () => { const guard = leaveGuardRef.current; if (guard) return guard(); await flushSaveRef.current?.(); return true }}
+            revealRequest={vaultRequest}
+            sideView={vaultSideView}
+            onSideViewChange={view => {
+              setVaultSideView(view)
+              rememberVaultSidebarView(view)
+            }}
+            onPlaceChange={rememberVaultPlace}
+            onOpenExplorer={showExplorer}
+            guideButton={guideButton}
           />
-        </div>
-      )}
+        )}
+        {visibleSidebarMode === 'slides' && !sidebarCollapsed && <div className="sidebar-nav-body" ref={setPreviewsHost} />}
+        {visibleSidebarMode === 'slides' && guideButton && <SidebarFoot guide={guideButton} />}
+        {visibleSidebarMode === 'pathways' && <div className="sidebar-nav-body" ref={setPathwaysHost} />}
+
+        <div
+          className="sidebar-resizer"
+          role="separator"
+          aria-orientation="vertical"
+          onMouseDown={startSidebarDrag}
+          title="Drag to resize"
+        />
+      </div>
       {newTalkTopic !== null && newTalkVault && (
         <ManagementLayer onDismiss={() => { setNewTalkTopic(null); setNewTalkStartView(null) }}>
         <NewTalkDialog
@@ -1340,7 +1336,7 @@ function MainApp() {
         onSketchStarted={() => setWelcomeStart(null)}
         defaultView={openInView}
         talkOpening={talkOpening}
-        leftPreviewsHost={sidebarMode === 'slides' && !sidebarCollapsed ? previewsHost : null}
+        leftPreviewsHost={visibleSidebarMode === 'slides' && !sidebarCollapsed ? previewsHost : null}
         leftPathwaysHost={visibleSidebarMode === 'pathways' && !sidebarCollapsed ? pathwaysHost : null}
         onOpenPathways={openPathwaysTab}
         onClosePathways={closePathwaysTab}
@@ -1353,7 +1349,11 @@ function MainApp() {
         onNeedRoom={() => setSidebarCollapsed(true)}
         onOpenSettings={() => openSettingsWindow()}
         onSelectTalk={selectTalk}
-        onEnterEditingView={onEnterEditingView}
+        onEditGridSlide={onEditGridSlide}
+        talkLocation={activePlace}
+        vaultSidebarShown={visibleSidebarMode === 'vault' && !sidebarCollapsed}
+        onRevealVault={place => revealVault(place, activePlace)}
+        onToggleLeftSidebar={() => setSidebarCollapsed(collapsed => !collapsed)}
         registerFlushSave={(fn) => { flushSaveRef.current = fn }}
         onMetadataSaved={() => { void refreshTalks() }} // sidebar title/subtitle/event may have changed
         registerLeaveGuard={(fn) => { leaveGuardRef.current = fn }}
@@ -1380,7 +1380,7 @@ function MainApp() {
             // The merged talk opens (frame 4); an open talk already has the text in its editor.
             if (activeTalkRef.current?.outlinePath === outlinePath) return
             const talk = state.talks.find((t) => t.outlinePath === outlinePath)
-            if (talk) void selectTalk(talk)
+            if (talk) void selectTalk(talk, undefined, 'grid')
           }}
         />
       )}

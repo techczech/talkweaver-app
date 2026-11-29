@@ -137,11 +137,13 @@ export interface NameCardProps {
   inputId?: string
   className?: string
   /** Keep the name in the parent as it is typed (the New Talk dialog needs it for its checks). */
+  value?: string
   onChange?: (value: string) => void
 }
 
-export function NameCard({ kind, mode, headingOverride, initial = '', placeholder, cta, onCancel, onSubmit, busy, error, allowEmpty, children, inputId, className, onChange }: NameCardProps) {
-  const [value, setValue] = useState(initial)
+export function NameCard({ kind, mode, headingOverride, initial = '', placeholder, cta, onCancel, onSubmit, busy, error, allowEmpty, children, inputId, className, value: controlledValue, onChange }: NameCardProps) {
+  const [draft, setDraft] = useState(initial)
+  const value = controlledValue ?? draft
   const input = useRef<HTMLInputElement>(null)
   const heading = headingOverride ?? `${mode === 'new' ? 'New' : 'Rename'} ${kind}`
   useEffect(() => { requestAnimationFrame(() => { input.current?.focus(); input.current?.select() }) }, [])
@@ -158,7 +160,7 @@ export function NameCard({ kind, mode, headingOverride, initial = '', placeholde
         aria-label={headingOverride ? 'Name' : `${kind[0].toUpperCase()}${kind.slice(1)} name`}
         autoComplete="off"
         disabled={busy}
-        onChange={(e) => { setValue(e.target.value); onChange?.(e.target.value) }}
+        onChange={(e) => { setDraft(e.target.value); onChange?.(e.target.value) }}
         onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); submit() } }}
       />
       {children}

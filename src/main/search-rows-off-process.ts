@@ -34,21 +34,24 @@ export class StaleSearchRowsError extends Error {
 }
 
 type SearchRowsPreparation<Row, Source> = {
-  stamp: () => SearchRowsStamp
-  /** Reads the current source (synchronously, right after the stamp). */
-  read: () => Source
+  stamp: () => SearchRowsStamp | Promise<SearchRowsStamp>
+  /** Reads the current source after the stamp. */
+  read: () => Source | Promise<Source>
   /** The projections-only compile of `source`, off the main process's thread. */
   compile: (source: Source, stamp: SearchRowsStamp) => Promise<Row[] | null>
 }
 
 export async function prepareSearchRows<Row, Source>(deps: SearchRowsPreparation<Row, Source>, attempts = 2): Promise<SearchRowsOutcome<Row, Source>> {
   for (let attempt = 0; attempt < attempts; attempt++) {
-    const before = deps.stamp()
+    const readBefore = deps.stamp()
+    const before = readBefore instanceof Promise ? await readBefore : readBefore
     if (!before.vaultOpen) return { rows: null, stale: false }
-    const source = deps.read()
+    const readSource = deps.read()
+    const source = readSource instanceof Promise ? await readSource : readSource
     const rows = await deps.compile(source, before)
     if (!rows) return { rows: null, stale: false }
-    const after = deps.stamp()
+    const readAfter = deps.stamp()
+    const after = readAfter instanceof Promise ? await readAfter : readAfter
     if (!after.vaultOpen) return { rows: null, stale: false }
     if (after.revision === before.revision) return { rows, source, stale: false }
   }

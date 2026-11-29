@@ -339,7 +339,7 @@ function surfaceCommand(id: string, registryId: string): EditorCommand {
 // The line commands (lists, heading levels, indenting, moving) go through runLineCommand: under an
 // object they act on a new line below it, and on a selected object they do nothing (objectBlocks/field.ts).
 export const EDITOR_COMMANDS: EditorCommand[] = [
-  command('sidebar.talks', () => false, 'app.sidebar-talks'),
+  command('sidebar.vault', () => false, 'app.sidebar-talks'),
   command('sidebar.outline', () => false, 'app.sidebar-outline'),
   command('sidebar.toggle', () => false, 'app.sidebar-toggle'),
   // A save's step goes with the user's change it was made for (extensions/savedTextAdoption.ts).

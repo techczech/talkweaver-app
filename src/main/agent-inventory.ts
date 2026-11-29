@@ -12,6 +12,8 @@
 // No Electron import; erasable TypeScript only (a node script imports it as it is).
 import { AGENT_ROUTE_VERBS } from './agent-skill/cli.ts'
 import { AGENT_VERBS } from './agent-verbs.ts'
+import { TALK_STATUS_CLI_VERB } from './open-talks.ts'
+import { TALK_METADATA_CLI_VERB } from './talk-metadata-cli.ts'
 import { PUBLISH_CLI_VERB } from './publish-cli.ts'
 
 export interface VerbEntry {
@@ -27,6 +29,8 @@ const settings = (verb: string, args: string, summary: string): VerbEntry => ({ 
 
 export const CLI_VERBS: readonly VerbEntry[] = [
   { ...PUBLISH_CLI_VERB, route: 'cli' },
+  { ...TALK_STATUS_CLI_VERB, route: 'cli' },
+  { ...TALK_METADATA_CLI_VERB, route: 'cli' },
   setup('status', '[--json]', 'Reads every row of publishing, live service, recording storage, transcription and the Importer. Exit 0 when connected and Publishing and Going live are Ready.'),
   setup('cloudflare connect', '[--json]', 'Reads the Cloudflare token from standard input, saves it to the operating system\'s secure storage, checks it.'),
   setup('cloudflare account', '<id> [--json]', 'Chooses the account when the token sees several.'),
@@ -70,6 +74,7 @@ export function commandsReference(): string {
     '',
     'For publish exit codes and progress, see [publish](cli.md#publish).',
     '',
+    '## talk', '', ...table('talk'),
     '## publish', '', ...table('publish'),
     '## setup', '', ...table('setup'),
     '## settings', '', ...table('settings'),

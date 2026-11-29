@@ -22,6 +22,7 @@
 // from function to function (caretPastePlace → headingLineAt, cutBlock → blockAt) scan it once.
 // scripts/test-slide-block-ops.mjs tests this file.
 import { scanFencedLines } from '../../compiler/scripts/lib/03-object-token.mjs'
+import { readOutlineLinesOf } from './plain-view-outline-lines.ts'
 
 const HEADING_MARK_RE = /^(#{1,6})\s/
 
@@ -43,9 +44,12 @@ export function frontmatterEndIndex(lines: readonly string[]): number {
 export function headingLevels(lines: readonly string[]): number[] {
   const levels = new Array<number>(lines.length).fill(0)
   const body0 = frontmatterEndIndex(lines) + 1
+  // Keep the draft markers used by the unlocked Markdown editor. Only a compiled heading
+  // can own a bare line (no whitespace at all), because the next Trigger carries its ID.
+  const bare = lines.some(line => /^#{2,4}\r?$/.test(line)) ? readOutlineLinesOf(lines.join('\n')).compilerHeading : undefined
   let marked = false
   for (let i = body0; i < lines.length; i += 1) {
-    const level = headingMarkLevel(lines[i])
+    const level = headingMarkLevel(lines[i]) || (bare?.[i] ? lines[i].match(/^#+/)?.[0].length ?? 0 : 0)
     if (level > 0) { levels[i] = level; marked = true }
   }
   if (!marked) return levels

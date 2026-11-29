@@ -94,7 +94,8 @@ import { isolateHistory } from '@codemirror/commands'
 import { editorBaseKeymap, editorHistoryKeymap, lineCommandOf } from '../editorBaseKeymap'
 import { gotoLine } from '@codemirror/search'
 import { runLineCommand } from '../objectBlocks/field'
-import { enterFromHeading, headingEnterOwners } from '../outliner'
+import { atSlideTextTitleBoundary, selectSlideTextContents, slideTextTitleAt } from '../focusScope'
+import { enterFromHeading, enterFromSlideTextTitle, headingEnterOwners } from '../outliner'
 import { lineEndCarets } from '../headingEndInsert'
 import { anyHeadingLine, headingLine } from '../../../../shared/plain-view-heading-line'
 import { caretBeforeEnter, hiddenBlankLines, hiddenProtectedRegions, hiddenProtectedRegionsAfter } from './hiddenLines'
@@ -457,9 +458,29 @@ export function enterChain(state: EditorState, shift = false): Command[] {
 // continuation, heading rules) sit in a keymap that comes before this extension. A handler
 // registered above that one is the only place that is reliably ahead of them all.
 const enterGuard = Prec.highest(EditorView.domEventHandlers({
+  beforeinput(event, view) {
+    // Some platform input methods deliver a line break directly instead of an Enter keydown.
+    if (!event.cancelable || event.isComposing ||
+        (event.inputType !== 'insertParagraph' && event.inputType !== 'insertLineBreak')) return false
+    if (!enterFromSlideTextTitle(view)) return false
+    event.preventDefault()
+    return true
+  },
   keydown(event, view) {
-    if (event.key !== 'Enter' || event.isComposing || view.composing) return false
+    if (event.isComposing || view.composing || view.compositionStarted) return false
+    const selectAll = event.key.toLowerCase() === 'a' && (event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey
+    if ((selectAll && selectSlideTextContents(view)) ||
+        (event.key === 'Backspace' && !event.shiftKey && atSlideTextTitleBoundary(view.state, true)) ||
+        (event.key === 'Delete' && !event.shiftKey && atSlideTextTitleBoundary(view.state, false))) {
+      event.preventDefault()
+      return true
+    }
+    if (event.key !== 'Enter') return false
     if (event.ctrlKey || event.metaKey || event.altKey) return false
+    if (enterFromSlideTextTitle(view)) {
+      event.preventDefault()
+      return true
+    }
     const chain = enterChain(view.state, event.shiftKey)
     const pressEnter: Command = (target) => chain.some((run) => run(target))
     const end = lineEndPastTokens(view.state)
@@ -500,6 +521,13 @@ const enterGuard = Prec.highest(EditorView.domEventHandlers({
   }
 }))
 
+const typeOnBareSlideTitle = EditorView.inputHandler.of((view, from, to, text) => {
+  const title = slideTextTitleAt(view.state)
+  if (!title || !/^#{2,4}$/.test(title.text) || from !== title.to || to !== from || /[\r\n]/.test(text)) return false
+  view.dispatch({ changes: { from, insert: ' ' + text }, selection: { anchor: from + text.length + 1 }, userEvent: 'input.type' })
+  return true
+})
+
 export function guardKeysExtension(): Extension {
   return [
     Prec.high(keymap.of([...guardBindings(), { key: 'Enter', run: enterFromTitleOverHiddenLines }])),
@@ -511,6 +539,7 @@ export function guardKeysExtension(): Extension {
     // A paste with the caret at the end of a title's visible text, before its hidden groups, is a
     // paste at the end of the title: the rest of it goes under the title's id and layout lines.
     lineEndCarets.of(lineEndPastTokens),
-    enterGuard
+    enterGuard,
+    typeOnBareSlideTitle
   ]
 }

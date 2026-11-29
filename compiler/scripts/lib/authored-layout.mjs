@@ -207,7 +207,7 @@ export function inferSlideLayout(s, lex, frameImageExplicit = hasExplicitFrameIm
   const hasMedia = media.length > 0;
   const hasList = blocks.some((b) => b.type === "list");
   const hasTimeline = blocks.some((b) => b.type === "timeline");
-  // New Slide starts with {list}. A pasted picture should sit beside the points as it does
+  // A pasted picture should sit beside the points on an ordinary list, including old slides
   // on a slide with no layout trigger, unless the author has chosen a picture placement.
   if (authored && !(hasList && media.length === 1 && media[0].type === "image" && !hasTimeline)) return authored.layout;
   // ADR-0023 §4: a claim is a wholly bold PARAGRAPH — it occupies the same slot, so layout

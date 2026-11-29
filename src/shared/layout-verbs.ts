@@ -35,9 +35,9 @@ import { deckCommitContext } from './deck-frame.ts'
 import { compilerFactsOf, type CompilerFacts, type SlideLayoutFacts, type SlideToken } from './plain-view-compiler-facts.ts'
 import { authoredLayoutOf, entryTriggerBody, isDrawnAs, isSettableLayout, layoutDecisionOfEntry, listStyleWithoutList, writesEntryTrigger } from './slide-authored-layout.ts'
 import { readOutlineSlides, slideEffectiveAttrs, type OutlineSlide, type OutlineSlides } from './feedback-accept.ts'
-import { applyLayoutSelection, commitOptionSelection, isOptionTokenForGroup, logicalTriggerBlockAfterHeading, parseTriggerLine } from './trigger-line.ts'
+import { applyLayoutSelection, commitOptionSelection, isOptionTokenForGroup, logicalTriggerBlockAfterHeading, meaningForToken, parseTriggerLine } from './trigger-line.ts'
 import { commitLayoutSelection, selectionFromTriggerLine, toggleLayoutSelection } from './layout-selection.ts'
-import { applyQuoteTitleAttribution, headingBraceGroups, parseHeadingAttrs } from '../../compiler/scripts/lib/02-triggers-layout.mjs'
+import { applyQuoteTitleAttribution, hasDoubleQuotedText, headingBraceGroups, parseHeadingAttrs, quoteFromQuotedParagraph } from '../../compiler/scripts/lib/02-triggers-layout.mjs'
 import { authoredLayoutDecision } from '../../compiler/scripts/lib/authored-layout.mjs'
 import { preContentWindow } from '../../compiler/scripts/lib/slide-id.mjs'
 import { contentTriggerLines } from '../../compiler/scripts/lib/slide-attrs.mjs'
@@ -186,6 +186,8 @@ export interface SlideShape {
   paragraphs: string[]
   /** Quotation lines (blockquote, or a paragraph wrapped in quotation marks). */
   quotes: number
+  /** A complete quoted point, paragraph or blockquote. */
+  fullQuotation: boolean
   /** Blockquotes: runs of consecutive `>` lines, each one quotation however many lines it wraps. */
   quoteBlocks: number
   images: number
@@ -204,7 +206,7 @@ const IMAGE_RE = /!\[[^\]]*\]\(([^)]*)\)/g
 const VIDEO_REF_RE = /^vid-[0-9a-f]{7}$|\.(mp4|mov|webm|m4v)(\?.*)?$/i
 const LIST_RE = /^(\s*)(?:[-*]\s+|\d+[.)]\s+)(.*)$/
 const TRIGGER_ONLY_RE = /^\s*(?:\{[^}]*\}\s*)+$/
-const QUOTE_WRAP_RE = /^["“‘'«].+["”’'»]$/
+const QUOTE_WRAP_RE = /^(?:‘.+’|'.+')$/
 
 function cleanPoint(text: string): string {
   return text
@@ -225,6 +227,7 @@ function shapeOf(at: Located): SlideShape {
   const points: Point[] = []
   const paragraphs: string[] = []
   let quotes = 0
+  let fullQuotation = false
   let quoteBlocks = 0
   let inQuote = false
   let images = 0
@@ -233,6 +236,11 @@ function shapeOf(at: Located): SlideShape {
   let code = false
   let fence = ''
   let last: Point | null = null
+  const readQuotation = (text: string): void => {
+    const whole = QUOTE_WRAP_RE.test(text) || quoteFromQuotedParagraph(text, true) !== null
+    if (whole || hasDoubleQuotedText(text)) quotes += 1
+    if (whole) fullQuotation = true
+  }
   for (let index = from; index < slide.end; index += 1) {
     if (read.notes.has(index)) continue
     const line = (read.blanked[index] ?? '').replace(/\r$/, '')
@@ -254,8 +262,9 @@ function shapeOf(at: Located): SlideShape {
     links += (withoutImages.match(/\[[^\]]+\]\((?:https?:|mailto:)[^)]*\)|(?<![(\]])https?:\/\/\S+/g) ?? []).length
     const list = line.match(LIST_RE)
     if (list) {
+      const text = cleanPoint(list[2])
+      readQuotation(text)
       if (list[1].length === 0) {
-        const text = cleanPoint(list[2])
         last = { text, words: text.split(/\s+/).filter(Boolean).length, subs: 0 }
         points.push(last)
       } else if (last) {
@@ -266,11 +275,12 @@ function shapeOf(at: Located): SlideShape {
     if (!withoutImages) continue
     if (/^>/.test(withoutImages)) {
       quotes += 1
+      fullQuotation = true
       if (!inQuote) quoteBlocks += 1
       inQuote = true
       continue
     }
-    if (QUOTE_WRAP_RE.test(withoutImages)) quotes += 1
+    readQuotation(withoutImages)
     paragraphs.push(withoutImages)
     last = null
   }
@@ -287,7 +297,7 @@ function shapeOf(at: Located): SlideShape {
   const hasBody = points.length > 0 || paragraphs.length > 0 || images + videos + links > 0 || code || quotes > 0
   const authored = winningAuthoredLayout(at.oldLine)?.layout ?? null
   return {
-    level, points, paragraphs, quotes, quoteBlocks, images, videos, links, code, childHeadings,
+    level, points, paragraphs, quotes, fullQuotation, quoteBlocks, images, videos, links, code, childHeadings,
     headingOnly: !hasBody && childHeadings === 0,
     authoredLayout: authored
   }
@@ -420,7 +430,7 @@ function pointLines(shape: SlideShape): string[] { return shape.points.map((poin
 /** Why a layout cannot take a slide, in one line; null when it can. The needs are the ones the
  *  registry's when-it-fits copy states (hifi/when-it-fits.md, "Cannot take" column). */
 function reasonWhyNot(entry: LayoutDef, shape: SlideShape): string | null {
-  if (entry.sectionOnly && shape.level !== 2) return 'Needs a ## section heading'
+  if (entry.sectionOnly && shape.level !== 2) return 'Needs a section heading'
   // A slide with no body yet takes any layout: the starter text (⌘↵) supplies the content it needs.
   if (shape.headingOnly) return null
   const points = pointLines(shape)
@@ -433,9 +443,9 @@ function reasonWhyNot(entry: LayoutDef, shape: SlideShape): string | null {
     case 'media':
       return anyPicture || shape.links > 0 ? null : 'Needs an image, a video or a link'
     case 'compare':
-      return shape.childHeadings >= 2 ? null : 'Needs two halves as #### headings'
+      return shape.childHeadings >= 2 ? null : 'Needs a sub-heading for each side'
     case 'columns':
-      return shape.childHeadings >= 2 ? null : 'Needs #### group headings'
+      return shape.childHeadings >= 2 ? null : 'Needs sub-headings for each column'
     case 'copy-visual':
     case 'image-claim':
       return shape.images > 0 ? null : 'Needs an image'
@@ -452,7 +462,7 @@ function reasonWhyNot(entry: LayoutDef, shape: SlideShape): string | null {
     case 'stats':
       return points.length > 0 && points.every(isNumberLabel) ? null : 'Needs points that start with a number'
     case 'timeline-visual':
-      return points.length > 0 && shape.paragraphs.length > 0 ? null : 'Needs a comment paragraph after the list'
+      return points.length > 0 && shape.paragraphs.length > 0 ? null : 'Needs a paragraph after the list'
     case 'trace':
     case 'trace-dialogue':
       return speakerLines([...points, ...shape.paragraphs]) ? null : 'Needs lines written as Speaker: words'
@@ -574,25 +584,29 @@ function planLayout(outline: string, ref: SlideRef, layout: string, options: unk
   const entry = entryNamed(layout)
   const choices = optionChoices(options)
   const at = given ?? locate(outline, ref)
-  const refusal = reasonWhyNot(entry, shapeOf(at))
+  const shape = shapeOf(at)
+  const refusal = reasonWhyNot(entry, shape)
   if (refusal) throw new LayoutVerbError('cannot-take', `${entry.label} cannot take this slide: ${refusal}`, refusal)
   // Read from the canonical merged line, exactly as the editor's ↵ does (`planEditorTriggerCommit`
   // over `commitLayoutSelection`), so `{icons} {id=a1}` and `{icons id=a1}` write what ↵ writes.
   const initial = selectionFromTriggerLine(at.oldLine, [...LAYOUTS])
   // Setting is idempotent: a modifier already on the line stays, where the picker's toggle would clear it.
   // Icon list and Numbered list are list styles: picked on a slide whose layout is something else (a
-  // Cards slide), the layout token is swapped for List. `{cards}{numbered}` drew cards with no numbers,
-  // so ⌘L's Icon list and Numbered list pictures came out the same.
-  const listLayout = entry.kind === 'modifier' && entry.resolvesTo?.key === 'liststyle'
-    ? initial.find((item) => item.kind === 'layout' && item.name !== 'list') && LAYOUTS.find((item) => item.name === 'list')
-    : undefined
-  const base = listLayout ? [listLayout, ...initial.filter((item) => item.kind !== 'layout')] : initial
+  // Cards slide), remove that conflicting tag. The list style follows the content.
+  const listStyle = entry.kind === 'modifier' && entry.resolvesTo?.key === 'liststyle'
+  const base = listStyle ? initial.filter(item => item.kind !== 'layout' || item.name === 'list') : initial
   const selected = entry.kind !== 'layout' && base.some((item) => item.name === entry.name)
     ? base
     : toggleLayoutSelection(base, entry)
   const context = deckCommitContext(outline, at.slide.line)
-  const chosen = commitLayoutSelection(at.oldLine, initial, selected, undefined, context)
-  return { at, newLine: applyOptionChoices(chosen, at, outline, choices) }
+  const line = listStyle ? applyLayoutSelection(at.oldLine, {
+    modifiers: [],
+    removeModifiers: parseTriggerLine(at.oldLine).filter(token => meaningForToken(token.raw)
+      .some(pair => pair.key === 'layout' && pair.value !== 'list')).map(token => token.raw)
+  }) : at.oldLine
+  const quoteTrigger = layout === 'quote' && shape.quotes > 0 && shape.quoteBlocks === 0 ? 'quote-from-text' : undefined
+  const chosen = commitLayoutSelection(line, initial, selected, quoteTrigger, context)
+  return { at, newLine: applyOptionChoices(chosen, at, outline, choices, listStyle ? 'list' : undefined) }
 }
 
 /** The outline as it would read with `layout` (and `options`) on the slide. Writes nothing. */
@@ -654,12 +668,8 @@ export function listStructurePlan(outline: string, slide: SlideRef, structure: L
 export function setListLayout(outline: string, slide: SlideRef, edit: ListLayoutEdit): TriggerWrite {
   if (!edit.structure) {
     if (!['2col', '3col', 'annotated'].includes(edit.layout)) return setLayout(outline, slide, edit.layout, edit.options)
-    // These registry entries are modifiers. Start with List so they don't modify the layout
-    // the author is trying to leave (e.g. an annotated Contrast slide).
-    const at = locate(outline, slide)
-    const first = setLayout(outline, slide, 'list')
-    const second = setLayout(first.outline, { headingLine: at.slide.line }, edit.layout, edit.options)
-    return { ...second, warnings: [...first.warnings, ...second.warnings] }
+    // Clear competing layouts before writing only the selected modifier.
+    return setLayout(reconcileSlideDesign(outline, slide, undefined, 'list'), slide, edit.layout, edit.options)
   }
   const at = locate(outline, slide)
   const plan = planListStructure(at.read, at.slide, Math.max(at.blockEnd, at.slide.start + 1), edit.structure)
@@ -676,7 +686,7 @@ export function setListLayout(outline: string, slide: SlideRef, edit: ListLayout
   const written = setLayout(plan.outline, ref, edit.layout, options)
   const facts = compilerFactsOf(written.outline).slideLayouts.get(at.slide.start)
   if (!facts || !isDrawnAs(facts, entryNamed(edit.layout))) {
-    const reason = 'This content would render in a different design'
+    const reason = 'Would look the same as another design'
     throw new LayoutVerbError('cannot-take', reason, reason)
   }
   return written
@@ -1190,16 +1200,17 @@ export function describeQuoteSource(outline: string, slide: SlideRef, compiledLa
   const title = requireQuoteSlide(at, compiledLayout)
   const token = quoteFormToken(at.oldLine)
   const inEffect = effectiveQuoteForm(at)
+  const fromText = slideEffectiveAttrs(at.read, at.slide).quoteFromText === 'yes'
   // With a form set, the address on its own line under the quotation is the source line (ticket 10), as the compiler reads it.
   const bodyLines = quoteBody(at).lines
-  const body = readQuoteSlideLines(bodyLines, inEffect)
+  const body = readQuoteSlideLines(bodyLines, inEffect, fromText)
   // A quotation with no source line takes the slide title as its citation before the form is decided, through
   // the compiler's own `applyQuoteTitleAttribution`, so the title can decide the form here as it does there.
   const quote = { type: 'quote', cite: body.cite }
   if (body.hasQuote) applyQuoteTitleAttribution([quote], title)
   const plan = quoteFormPlan({ token: inEffect, cite: quote.cite, paragraphs: body.paragraphs, picture: body.picture })
   // Several quotations, or other painting content beside the one: the slide is drawn as Plain, whatever the quote would take.
-  const multiple = countQuoteBlocks(bodyLines) > 1
+  const multiple = countQuoteBlocks(bodyLines, fromText) > 1
   return {
     form: plan.form,
     chosen: plan.chosen,
@@ -1609,7 +1620,7 @@ function writeQuoteSource(outline: string, slide: SlideRef, source: QuoteSourceI
   // index below is into those lines, and `read.at` / `read.after` give the outline line, so a Trigger line among the
   // content is never moved, removed or rewritten.
   const read = quoteBody(at)
-  const body = readQuoteSlideLines(read.lines, effectiveQuoteForm(at))
+  const body = readQuoteSlideLines(read.lines, effectiveQuoteForm(at), slideEffectiveAttrs(at.read, at.slide).quoteFromText === 'yes')
   // Lines `first` to `last` of the body become the one line `text`: the first is rewritten where it stands and the
   // others are removed, each by its own outline line, so a folded Trigger line standing among them stays.
   const replaceBodyLines = (first: number, last: number, text: string): void => {
@@ -1646,14 +1657,22 @@ function writeQuoteSource(outline: string, slide: SlideRef, source: QuoteSourceI
     replaceBodyLines(body.source.index, body.source.kind === 'bare' ? body.source.endIndex : body.source.index, `${lead}${line}${eol}`)
   } else if (body.hasQuote) {
     if (!line) return done(outline)
+    if (body.quoteStart !== undefined) {
+      // Explicit Quote promotion can start from ordinary prose or a bullet. Write its
+      // displayed words as a blockquote so the new citation has an unambiguous place.
+      const start = read.at[body.quoteStart]
+      replaceBodyLines(body.quoteStart, body.quoteEnd - 1, '> ' + body.paragraphs.join(' ') + eol)
+      lines.splice(start + 1, 0, '> — ' + line + eol)
+      return done(lines.join('\n'))
+    }
     // A list item straight after the quotation would take a bulleted source into the list. Write the source as an
     // in-block attribution instead (`> — Source`), which the shared grammar reads as the citation and leaves the list alone.
     // The source goes directly after the quotation's last line as written (`after`), above any Trigger line that
     // follows it; the line that follows the quotation is the next one the compiler reads.
     const after = read.after(body.quoteEnd)
     const next = body.quoteEnd < read.at.length ? lines[read.at[body.quoteEnd]] : ''
+    const quoteLine = lines[after - 1] ?? ''
     if (/^\s*[-*+]\s+\S/.test(next) && body.quoteEnd > 0) {
-      const quoteLine = lines[after - 1]
       const raw = quoteLine.replace(/\r$/, '')
       if (/^\s*>/.test(raw)) {
         const indent = raw.match(/^\s*>\s?/)?.[0] ?? '> '
@@ -1761,6 +1780,7 @@ function alreadyHas(line: string, shape: SlideShape): Set<string> {
   }
   // A list slide with no layout word is already the List layout.
   if (!shape.authoredLayout && shape.points.length > 0) have.add('list')
+  if (shape.authoredLayout === 'quote') have.add('quote')
   return have
 }
 
@@ -1815,13 +1835,9 @@ export function suggestLayouts(outline: string, slide: SlideRef): LayoutSuggesti
     branch(['barchart'], 'Every point is label: number', SPECIFIC)
     if (Math.abs(total - 100) < 0.5) branch(['piechart'], 'The numbers add up to 100', SPECIFIC + 5)
   }
-  if (n === 0 && !anyPicture) {
-    // One blockquote and nothing else is a quotation as surely as a paragraph in quotation marks.
-    if (shape.paragraphs.length === 0 && shape.quoteBlocks === 1) branch(['quote'], 'One quotation and nothing else', SPECIFIC)
-    else if (shape.paragraphs.length === 1 && shape.quoteBlocks === 0) {
-      if (shape.quotes > 0) branch(['quote'], 'One paragraph in quotation marks', SPECIFIC)
-      else branch(['statement'], 'One paragraph and no list', SPECIFIC)
-    }
+  if (shape.quotes > 0) branch(['quote'], 'This slide contains a quotation', shape.fullQuotation ? SPECIFIC + 20 : 50)
+  if (!shape.fullQuotation && n === 0 && !anyPicture && shape.paragraphs.length === 1) {
+    branch(['statement'], 'One paragraph and no list', SPECIFIC)
   }
   if (anyPicture) {
     if (shape.quotes > 0) branch(['image-quote'], 'An image with a quotation', SPECIFIC)

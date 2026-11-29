@@ -3,17 +3,14 @@
 // pass and End (hiddenLines.ts), the tail (headingTail.ts), the Enter rule (guardKeys.ts), the icon
 // reader (iconPictures.ts), the margin (margin.ts, plain-view-margin.ts) and the placeholders.
 //
-// It is the compiler's recognition (compiler/scripts/lib/14-outline-tree.mjs: `^#\s+(.+)` for the
-// talk title, `^(#{2,6})\s+(.+)` for the others, on the line as written):
+// This reads the editable line. The compiler's contextual slide reader is readNodeHeading
+// (compiler/scripts/lib/outline-regions.mjs):
 //   - one to six `#` at the very start of the line; a line that starts with a space is not a
 //     heading, and neither is one with seven `#`;
 //   - then whitespace of any kind and any length: a space, several, a tab;
 //   - trailing `#` are part of the text, not a closing mark.
-// One difference, on purpose: marks and whitespace with nothing after them (`## `) are a heading
-// here, with `empty` set. It is a title being typed (a slide just made, with its layout line
-// already under it), and the app treats it as a heading in both modes. The compiler reads such a
-// line as a heading only when two or more whitespace characters follow the marks. Marks alone
-// (`##`, no whitespace) are a heading for neither.
+// One space or tab after the marks can carry a draft title (`## `). The contextual reader also
+// recognises empty titles with an ID on their next nonblank line, outside notes or code.
 // The test is scripts/test-plain-view-guarded-keys.mjs (the parity table at its end).
 
 export interface HeadingLine {
@@ -31,6 +28,7 @@ export function headingLine(text: string): HeadingLine | null {
   const m = text.match(HEADING_LINE_RE)
   if (!m) return null
   const textFrom = m[0].length
+  if (m[1].length >= 2 && textFrom === text.length && m[2].length > 1) return null
   return { level: m[1].length, textFrom, empty: textFrom >= text.length }
 }
 

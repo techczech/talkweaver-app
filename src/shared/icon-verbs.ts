@@ -33,7 +33,7 @@
 // Otherwise the outline comes back unchanged with a reason. If the facts throw, the same.
 // (The line edits are icon-verbs-edits.ts; the check is icon-verbs-verify.ts.)
 import { iconBaseKey } from '../../compiler/scripts/lib/icon-cross.mjs'
-import { listItemIconTokenAt } from '../../compiler/scripts/lib/03-markdown-lexer-core.mjs'
+import { listItemIconTokenAt, listItemIconTokenSpanAt } from '../../compiler/scripts/lib/03-markdown-lexer-core.mjs'
 import { headingLineWith, lineWithNewToken, spliceOf, tokenLineWith } from './icon-verbs-edits.ts'
 import { isTalkTitle, linesOf, slideOf, verified, type Check, type IconChange, type IconLineKind, type Lines } from './icon-verbs-verify.ts'
 import { type LexedBlockFact } from './plain-view-compiler-facts.ts'
@@ -191,7 +191,9 @@ function write(outline: string, line: number, icon: string | null): IconWrite {
     const body = lines.body(carrier)
     if (body.includes('\r')) return refuse(text, 'line-ending')
     // A nested row is cleared with the checks of a row (its token is the lexer's, drawn or not).
-    const next = tokenLineWith(body, item.tokenFrom - lines.from(carrier), icon)
+    const tokenFrom = item.tokenFrom - lines.from(carrier)
+    const span = kind === 'item' ? listItemIconTokenSpanAt(body.slice(tokenFrom), value => value) : null
+    const next = tokenLineWith(body, tokenFrom, icon, span?.replaceToken ? tokenFrom + span.tokenTo : undefined)
     if (icon && item.key === icon && next === body) return unchanged(carrier)
     if (!icon && next !== null && kind === 'item') {
       // Braces the removed token stood after would end the row: the compiler may then read THEM

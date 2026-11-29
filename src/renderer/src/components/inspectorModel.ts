@@ -200,6 +200,10 @@ export function inspectorModel(
   })
   const selectedTokens = Object.fromEntries(candidates.map(({ group }) => {
     if (isStatementOptionGroup(group.key)) return [group.key, statementLit[group.key] ?? '']
+    if (!groupHasSelection(triggerLine, group) && row?.automatic_list_style) {
+      if (group.key === DECK_DECIDED_GROUP) return [group.key, row.automatic_list_style === 'logos' ? 'logolist' : 'iconlist']
+      if (group.key === 'iconlist-variant' && row.automatic_list_variant) return [group.key, 'iconlist=' + row.automatic_list_variant]
+    }
     const deck = deckDecided(group.key)
     if (deck !== undefined && !groupHasSelection(triggerLine, group)) return [group.key, deck]
     // A Tab tone the section, `defaults:` or deck sets and the slide does not: light what renders.

@@ -24,6 +24,17 @@ import { isHeadingTailLine, isStructureLine, outlineHeading, readOutlineLines } 
 import { compilerFacts } from '../src/shared/plain-view-compiler-facts.ts'
 import { headingBraceGroups } from '../src/shared/plain-view-icon-tokens.ts'
 import { marginLabels } from '../src/shared/plain-view-margin.ts'
+import { readOutlineObjectRegions } from '../src/shared/objects/outline-object-regions.ts'
+
+const stampedEmpty = ['### First', ':::notes', '## ', '{id=note}', ':::', '```', '###', '{id=code}', '```',
+  '## ', 'ordinary wording', '####  ', '', '{media} {id=kept}', '- Body', '###', '{id=bare}', '- Last body']
+const emptyFixture = stampedEmpty.join('\n')
+const headingIndexes = [0, 11, 15]
+const emptyRead = readOutlineLines(emptyFixture)
+assert.deepEqual(outlineHeading(emptyRead, 11, stampedEmpty[11]), { level: 4, textFrom: 6, empty: true })
+assert.deepEqual(emptyRead.compilerHeading.flatMap((heading, index) => heading ? [index] : []), headingIndexes)
+assert.deepEqual(readOutlineObjectRegions(emptyFixture).headingLevels.flatMap((level, index) => level ? [index] : []), headingIndexes)
+assert.deepEqual(compilerLines(emptyFixture).headings, headingIndexes)
 
 const { documents } = JSON.parse(readFileSync(new URL('./fixtures/plain-view-outline-regions.json', import.meta.url), 'utf8'))
 const LETTER = { outline: 'o', frontmatter: 'm', comment: 'c', fence: 'f', notes: 'n' }

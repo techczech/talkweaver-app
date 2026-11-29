@@ -15,7 +15,7 @@
 // Fail open: an item is made only when the token's characters are exactly the end of the source
 // line. When they are not (an HTML comment removed characters from the line, or the token is
 // broken over two lines of a paragraph), there is no item and the token shows as text.
-import { listItemIconTokenAt, paragraphIconTokenAt } from '../../compiler/scripts/lib/03-markdown-lexer-core.mjs'
+import { listItemIconTokenSpanAt, paragraphIconTokenAt } from '../../compiler/scripts/lib/03-markdown-lexer-core.mjs'
 import { compilerFacts, compilerFactsOf, editorIconKey, type CompilerFacts, type IconKeyNormaliser } from './plain-view-compiler-facts.ts'
 import { headingLine } from './plain-view-heading-line.ts'
 import { headingTail } from './plain-view-heading-tail.ts'
@@ -158,10 +158,10 @@ export function plainViewFacts(text: string, normalise: IconKeyNormaliser = edit
     }
     const textFromOff = token.indentLength + token.markLength
     const content = text0.slice(textFromOff)
-    const at = listItemIconTokenAt(content, normalise)
+    const at = listItemIconTokenSpanAt(content, normalise)
     if (!at || at.key !== token.key) { unlocated.push({ line: i, reason: 'split' }); continue }
-    const spaceFrom = lineFrom + textFromOff + at.index
-    const tokenFrom = lineFrom + textFromOff + content.indexOf('{', at.index)
+    const spaceFrom = lineFrom + textFromOff + at.from
+    const tokenFrom = lineFrom + textFromOff + at.tokenFrom
     const from = textEndBefore(spaceFrom, tokenFrom)
     const indent = text0.slice(0, token.indentLength).replace(/\t/g, '    ').length
     items.push({

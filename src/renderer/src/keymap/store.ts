@@ -12,7 +12,7 @@ import { displayKeys, EDITOR_COMMANDS, NON_CONSUMING } from './registry'
 import { commandShortcutLabel, type CommandDefinition } from '../../../shared/command-registry'
 import { shortcutById, shortcutEventMatches } from '../../../shared/shortcut-registry'
 import { commandRan } from '../commands/command-ran'
-import { isEditorKeyString } from '../../../shared/keymap-overrides'
+import { isEditorKeyString, migrateVaultShortcut } from '../../../shared/keymap-overrides'
 
 const STORAGE_KEY = 'tw-keymap-overrides' // before 0.42 (LEGACY_KEYMAP_STORAGE)
 // Fires (window event) whenever overrides change, so a mounted Editor reconfigures its keymap.
@@ -27,7 +27,7 @@ function readLegacy(): Overrides {
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY)
     const parsed = raw ? (JSON.parse(raw) as unknown) : {}
-    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? (parsed as Overrides) : {}
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? migrateVaultShortcut(parsed as Overrides) : {}
   } catch {
     return {}
   }

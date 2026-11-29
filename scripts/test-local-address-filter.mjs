@@ -387,6 +387,8 @@ await test('wiring: default and explicitly isolated windows each retain their re
         assert.match(text, /containCaptureSession\(isolated, \{ denyAll: true \}\)/, 'non-webRequest transports also use the deny-all proxy')
         assert.match(text, /await rendererWork\(containCaptureContents\(win.webContents\), signal\)/, 'the all-target gate runs before the deck')
         assert.match(text, /details\.resourceType === 'mainFrame' && details\.url\.startsWith\('file:'\)/, 'only the main deck may load a file')
+        assert.match(text, /details\.resourceType === 'mainFrame' && details\.url === renderDocument\?\.url/, 'only the active in-memory document can load in the main frame')
+        assert.match(text, /request\.method !== 'GET' \|\| request\.url !== document\?\.url/, 'the isolated protocol serves only the exact active document')
       }
       continue
     }

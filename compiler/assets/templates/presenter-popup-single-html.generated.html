@@ -6237,7 +6237,7 @@
   .slide-content > .feature-list.fl-has-children:not(:has(.fl-icon)) > li:last-child {
     border-bottom: 1px solid var(--hairline);
   }
-/* An authored crossed-out mark beside a regular bullet or number. */
+/* A pinned icon beside a regular bullet or number. */
   /* === Ticket 21 — SLOT BULLETS (Dominik: "bullet formatting needs to be better visually").
      A plain list beside media renders as the list layout's rows (mockup .icon-list .item:
      hairline-separated rows, no card chrome) instead of bare text lines: hairline above every
@@ -10529,7 +10529,7 @@ body.presenter-mode.tw-predrawing .deck { display: block !important; position: f
     line-height: .9;
     letter-spacing: -.04em;
   }
-.feature-list .fl-inline-cross {
+.feature-list :is(.fl-inline-cross, .fl-inline-icon) {
   display: inline-block;
   width: 1em;
   height: 1em;
@@ -10537,7 +10537,7 @@ body.presenter-mode.tw-predrawing .deck { display: block !important; position: f
   vertical-align: -.12em;
   color: var(--accent);
 }
-.feature-list .fl-inline-cross > svg { display: block; width: 100%; height: 100%; }
+.feature-list :is(.fl-inline-cross, .fl-inline-icon) > svg { display: block; width: 100%; height: 100%; }
 
 /* ADR-0033 §5 (slide design round 2, ticket 07): columns too narrow for their words change shape.
    compiler/scripts/lib/narrow-columns.mjs decides and stamps the classes read here; nothing below
@@ -14260,9 +14260,13 @@ body:has(.slide.active[data-look="ocean"][data-ground="lead"]) .section-timer-fl
   position: relative; margin: 0 0 0 1.1em !important; border: 0 !important; background: none !important; box-shadow: none !important;
   color: var(--look-ink) !important;
 }
-.slide[data-look="ocean"][data-layout="list"] > .slide-content > .feature-list.fl-plain > li::before {
+.slide[data-look="ocean"][data-layout="list"] > .slide-content > .feature-list.fl-plain > li:not([data-pinned-list-marker])::before {
   content: "" !important; display: block !important; position: absolute; left: -1em; top: calc(.55em * var(--list-gap, 1) + var(--list-lh, 1.35) * .5em - .16em); width: .32em; height: .32em; margin: 0 !important;
   border-radius: 50%; background: var(--look-main) !important; border: 0 !important;
+}
+.slide[data-look="ocean"][data-layout="list"] > .slide-content > .feature-list.fl-plain > li[data-pinned-list-marker] > .fl-text > :is(.fl-inline-icon, .fl-inline-cross) {
+  position: absolute; inset-inline-start: -1.1em;
+  inset-block-start: calc(.55em * var(--list-gap, 1) + var(--list-lh, 1.35) * .5em - .5em);
 }
 .slide[data-look="ocean"][data-layout="list"] > .slide-content > .feature-list.fl-plain > li :is(.fl-text, .fl-subtext) { font: inherit; color: inherit; }
 .slide[data-look="ocean"][data-layout="list"] > .slide-content > .feature-list.fl-plain > li > :is(ul, ol, .fl-sublist) {
@@ -14273,7 +14277,7 @@ body:has(.slide.active[data-look="ocean"][data-ground="lead"]) .section-timer-fl
    sentence (owner's decision, 12 Nov: the Ocean fill is for icon lists and rows; a band behind a sentence is too heavy);
    the other points dim as the reveal dims them, readable at 3:1 or better */
 .slide[data-look="ocean"][data-layout="list"].mode-active > .slide-content > .feature-list.fl-plain > li[data-mode-state="current"] { color: var(--look-ink) !important; opacity: 1 !important; }
-.slide[data-look="ocean"][data-layout="list"].mode-active > .slide-content > .feature-list.fl-plain > li[data-mode-state="current"]::before { background: var(--look-main) !important; transform: scale(1.4); }
+.slide[data-look="ocean"][data-layout="list"].mode-active > .slide-content > .feature-list.fl-plain > li[data-mode-state="current"]:not([data-pinned-list-marker])::before { background: var(--look-main) !important; transform: scale(1.4); }
 /* 0.44 look ("ocean"): pie charts in the locked colours, by the colour-by-count rule (round-10 sampler S36). The shared
    chart renderer keeps its inline slice colours (classic and the editor widget stay as they are); in this look the
    slices and swatches are repainted here. Two slices: Ocean and the light strength; three: Ocean, Deeper Ocean, light;

@@ -41,11 +41,11 @@ export function sourceLinkSpan(raw: string): { index: number; length: number } |
 export function readFields(form: string, parsed: QuoteSourceParsed): Record<string, unknown> & { missing: string[] }
 export function detectQuoteForm(parsed: QuoteSourceParsed): { form: QuoteFormName; detectedBy: QuoteFormDetectedBy }
 export function quoteFormPlan(input: { token?: string; cite?: string; paragraphs?: readonly string[]; picture?: boolean }): QuoteFormPlan
-export function countQuoteBlocks(lines: readonly string[]): number
+export function countQuoteBlocks(lines: readonly string[], explicit?: boolean): number
 /** Does the `form=` value name a form (Plain included; not Automatic, not an unknown word)? */
 export function quoteFormIsSet(token: unknown): boolean
 /** `token`: the slide's `form=` value. With a set form, the address on its own line under the quotation is read as the source line. */
-export function readQuoteSlideLines(lines: readonly string[], token?: string): {
+export function readQuoteSlideLines(lines: readonly string[], token?: string, explicit?: boolean): {
   paragraphs: string[]
   cite: string
   picture: boolean
@@ -53,6 +53,8 @@ export function readQuoteSlideLines(lines: readonly string[], token?: string): {
   pictureIndex: number
   hasQuote: boolean
   quoteEnd: number
+  /** Start of prose or a bullet promoted by an explicit Quote layout. */
+  quoteStart?: number
   /** The web address on a line of its own directly under the one quotation that has no source line (`index` into the lines, `url` as typed); null otherwise. */
   address: { index: number; url: string } | null
   /** Something else paints beside the quotation (a list, paragraph, table, practice quote, fence, a second picture...), so no form is drawn. */

@@ -96,6 +96,7 @@ export default function LedgerRow({
       ) : (
         <span className={`tl-row-name ${fileMode ? 'tl-row-name--file' : ''}`}>{label}</span>
       )}
+      {selected && <span className="tl-open-mark">Open</span>}
       {warningCount > 0 && <span className="tl-row-warn">⚠{warningCount}</span>}
       {feedbackCount > 0 && <span className="tl-row-fb-count" title={`${feedbackCount} new feedback`} data-testid="talk-row-feedback-count">{feedbackCount}</span>}
       {shared && <span className="tl-row-shared" title="Shared for comments" data-testid="talk-row-shared">Shared</span>}

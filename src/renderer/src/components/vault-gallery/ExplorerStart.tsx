@@ -2,11 +2,12 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Check, ChevronDown, CodeXml, FileInput, Folder, FolderPlus, GraduationCap, HardDrive, ListTree, Square } from 'lucide-react'
 import { WELCOME_COMMANDS, type StartingView } from '../../../../shared/workspace-view'
 import { leafName } from '../../../../shared/vault-gallery-browse'
+import { SplitTalkTitleButton } from '../SplitTalkTitleButton'
 import { VaultBadge } from '../talklist/VaultRows'
 import type { ExplorerPlace, ExplorerVault } from './explorerModel'
 
 export interface ExplorerStartActions {
-  start(title: string, view: StartingView, place: ExplorerPlace | null): Promise<string | null>
+  start(title: string, view: StartingView, place: ExplorerPlace | null, subtitle?: string): Promise<string | null>
   examples(): Promise<string | null>
   importPowerPoint(): void
   chooseVault(): void
@@ -24,16 +25,17 @@ export default function ExplorerStart({ actions, place, places, setPlace, newFol
   error: string
 }) {
   const [title, setTitle] = useState('')
+  const [subtitle, setSubtitle] = useState('')
   const field = useRef<HTMLInputElement>(null)
   const start = (view: StartingView) => {
     if (!open || busy) return
     if (!title.trim()) { field.current?.focus(); return }
-    run(() => actions.start(title.trim(), view, place))
+    run(() => actions.start(title.trim(), view, place, subtitle.trim() || undefined))
   }
   useEffect(() => window.tw.app.onRunCommand(id => {
     const view = (Object.keys(WELCOME_COMMANDS) as StartingView[]).find(view => WELCOME_COMMANDS[view] === id)
     if (view) start(view)
-  }), [title, open, busy, actions, place, run])
+  }), [title, subtitle, open, busy, actions, place, run])
 
   if (!open) return null
   return <aside className="vx-start" aria-labelledby="vx-start-heading">
@@ -42,6 +44,10 @@ export default function ExplorerStart({ actions, place, places, setPlace, newFol
       <label htmlFor="vx-title">Name of the talk</label>
       <input id="vx-title" ref={field} placeholder="For example: Community garden update" value={title} disabled={busy}
         onChange={event => setTitle(event.currentTarget.value)} />
+      <SplitTalkTitleButton title={title} subtitle={subtitle} disabled={busy}
+        onSplit={(nextTitle, nextSubtitle) => { setTitle(nextTitle); setSubtitle(nextSubtitle) }} />
+      <label htmlFor="vx-subtitle">Subtitle (optional)</label>
+      <input id="vx-subtitle" value={subtitle} disabled={busy} onChange={event => setSubtitle(event.currentTarget.value)} />
       {error && <p role="alert" className="vx-error">{error}</p>}
       <button className="vx-start-card" type="submit" disabled={busy}>
         <span className="vx-start-preview" aria-hidden>Three priorities</span>

@@ -133,19 +133,36 @@ async function watch(view, id, before, after, navigation = false) {
     }
     // The Slide view handles navigation on window capture and stops propagation to the document.
     window.addEventListener(navigation && selector.includes('Inspector') ? 'click' : 'keydown', input, options)
-    window.addEventListener('message', event => {
-      if (event.source !== document.querySelector(selector)?.contentWindow || event.data?.type !== 'preview-speed-frame') return
-      const { text, hash, at, documentStart } = event.data
+    const staged = new Map()
+    function read(data, at) {
+      const { text, hash, documentStart } = data
       if (globalThis.previewSpeedInput == null || at < globalThis.previewSpeedInput) return
-      if (navigation && (hash === '#' + id || globalThis.previewSpeedPaint) && event.data.id !== id) {
+      if (navigation && (hash === '#' + id || globalThis.previewSpeedPaint) && data.id !== id) {
         globalThis.previewSpeedStale = true
       }
-      if (event.data.id !== id) return
+      if (data.id !== id) return
       const lines = text.split('\n').map(line => line.replace(/\s+/g, ' ').trim())
       if (lines.includes(after)) globalThis.previewSpeedPaint ??= { at, documentStart }
       else if (globalThis.previewSpeedPaint && lines.includes(before)) globalThis.previewSpeedStale = true
+    }
+    window.addEventListener('message', event => {
+      if (event.data?.type !== 'preview-speed-frame') return
+      const shown = document.querySelector(selector)
+      if (event.source === shown?.contentWindow) read(event.data, event.data.at)
+      else if ([...(shown?.parentElement?.querySelectorAll('iframe[aria-hidden="true"]') ?? [])]
+        .some(frame => frame.contentWindow === event.source)) staged.set(event.source, event.data)
     }, options)
-    globalThis.previewSpeedStop = () => controller.abort()
+    // An iframe may finish its paint before the stage swaps it into view.
+    const observer = new MutationObserver(() => {
+      const source = document.querySelector(selector)?.contentWindow
+      const paint = staged.get(source)
+      if (paint) {
+        staged.delete(source)
+        read(paint, performance.timeOrigin + performance.now())
+      }
+    })
+    observer.observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['title'] })
+    globalThis.previewSpeedStop = () => { observer.disconnect(); controller.abort() }
   }, { selector: frames[view], id, before, after, navigation })
 }
 
@@ -254,7 +271,7 @@ for (const view of ['markdown', 'slide']) {
   await measureNavigation(view)
 }
 
-// A failed new revision gives an error on the stage instead of keeping its old slide picture.
+// A failed new revision reports the error and keeps the last good picture.
 await page.keyboard.press(`${mod}+4`)
 const markdown = '[data-view="markdown"] .cm-content'
 await page.locator(markdown).waitFor()
@@ -266,7 +283,7 @@ await app.evaluate(() => { globalThis.previewSpeedRefuse = true })
 await position('[data-view="slide"] .cm-content', 52, 'Navigation 52')
 await page.keyboard.press('x')
 await page.getByText('This slide couldn’t be previewed.', { exact: true }).waitFor()
-assert.equal(await page.locator(frames.slide).count(), 0, 'An unavailable preview clears its previous picture')
+await waitForSlide('slide', 'field-52', 'Navigation 52')
 
 async function position(selector, index, text) {
   await page.locator(selector).evaluate((element, { index, text }) => {

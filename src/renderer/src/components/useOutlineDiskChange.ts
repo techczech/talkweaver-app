@@ -7,8 +7,9 @@ import { dismissToast, notify } from '../lib/notify'
 import { outlineWritesSettled, queueOutlineWrite } from '../lib/saveQueue'
 import {
   changedAtLabel, guardLeave, outlineDiskChanges, resolveChoice, saveAfterDiskCleared, reloadFromDisk,
-  type OutlineDiskChange, type OutlineDiskChoice,
+  type DiskBufferOptions, type OutlineDiskChange, type OutlineDiskChoice,
 } from '../lib/outlineDiskChange'
+import type { RunTalkOpenStep } from '../lib/talkSelection'
 import { closeFrozen } from '../lib/closeFreeze'
 import { dispatchCloseFreeze } from '../lib/closeFreezeEvent'
 import { editorRevision } from '../lib/editorRevision'
@@ -26,9 +27,9 @@ export interface OutlineDiskChangeWiring {
   /** The editor's live text for the talk (Editor registerReadDoc), or null. */
   readDoc(): { path: string; text: string; base: string | null; dirty?: boolean } | null
   /** Puts text into the editor as one undoable change (Editor registerReplaceDoc, no save). */
-  replaceDoc(text: string, opts?: { fromDisk?: boolean; diskBase?: string; diskHash?: string }): string | null
+  replaceDoc(text: string, opts?: DiskBufferOptions): string | null
   /** Saves the editor's buffer as it stands through the file's queue (the D1 seam). */
-  saveBuffer(outlinePath: string): Promise<boolean>
+  saveBuffer(outlinePath: string, expectedDiskHash?: string): Promise<boolean>
   /** Flushes the editor's pending typing (Editor flushSave). */
   flush(): Promise<void>
   /** Saves until the editor holds nothing unsaved (Editor settleSave); throws when a save fails. */
@@ -64,7 +65,7 @@ export interface OutlineDiskChangeState {
   sheet: OutlineDiskChange | null
   answerSheet(choice: OutlineDiskChoice): void
   /** Before the talk is left (switch, close): true when it may go ahead. */
-  guardLeave(): Promise<boolean>
+  guardLeave(runStep?: RunTalkOpenStep): Promise<boolean>
 }
 
 const TOAST = 'changed-on-disk'
@@ -100,8 +101,9 @@ export function useOutlineDiskChange(wiring: OutlineDiskChangeWiring): OutlineDi
 
   const resumeAutosave = useCallback((outlinePath: string): void => {
     const doc = wiringRef.current.readDoc()
+    const pending = outlineDiskChanges.get(outlinePath)
     if (outlinePath !== wiringRef.current.activeOutlinePath || doc?.path !== outlinePath ||
-        doc.dirty === false || outlineDiskChanges.get(outlinePath)) return
+        doc.dirty === false || (pending && pending.kind !== 'recovery')) return
     void saveAfterDiskCleared(outlinePath, { ...depsRef.current!, busy: busyRef.current })
       .catch(error => notify(error instanceof Error ? error.message : String(error), 'warning', TOAST))
   }, [])
@@ -168,9 +170,14 @@ export function useOutlineDiskChange(wiring: OutlineDiskChangeWiring): OutlineDi
         const doc = wiringRef.current.readDoc()
         return !!doc && doc.path === outlinePath && wiringRef.current.replaceDoc(text, opts) != null
       },
-      saveBuffer: (outlinePath) => wiringRef.current.saveBuffer(outlinePath),
-      recovery: (outlinePath) => window.tw.talk.outlineRecovery(outlinePath),
-      discardRecovery: (outlinePath) => window.tw.talk.discardOutlineRecovery(outlinePath),
+      confirmDiskBuffer: (outlinePath, diskHash) => {
+        const doc = wiringRef.current.readDoc()
+        if (doc?.path === outlinePath) wiringRef.current.replaceDoc(doc.text, { diskHash, diskAcceptance: 'accepted' })
+      },
+      saveBuffer: (outlinePath, expectedDiskHash) => wiringRef.current.saveBuffer(outlinePath, expectedDiskHash),
+      recovery: (outlinePath, offerId) => window.tw.talk.outlineRecovery(outlinePath, offerId),
+      discardRecovery: (outlinePath, offerId) => window.tw.talk.discardOutlineRecovery(outlinePath, offerId),
+      saveRecoveryCopy: (outlinePath, text) => window.tw.talk.saveOutlineCopy(outlinePath, text),
       discardRemoved: (outlinePath) => window.tw.talk.discardRemovedOutline(outlinePath),
     }
   }
@@ -417,19 +424,22 @@ export function useOutlineDiskChange(wiring: OutlineDiskChangeWiring): OutlineDi
       .finally(() => { busyRef.current = false; setBusy(false) })
   }, [reconcile])
 
-  const leave = useCallback(async (): Promise<boolean> => {
+  const leave = useCallback(async (runStep?: RunTalkOpenStep): Promise<boolean> => {
     const outlinePath = wiringRef.current.activeOutlinePath
-    if (wiringRef.current.saveSketch && !await wiringRef.current.saveSketch()) return false
+    const waitForWrite: RunTalkOpenStep = runStep ?? (work => work)
+    const sketchSave = wiringRef.current.saveSketch?.()
+    if (sketchSave && !await waitForWrite(sketchSave)) return false
     if (!outlinePath) return true
-    if (applyingRef.current) await applyingRef.current
-    if (reconciliationRef.current) await reconciliationRef.current
+    if (applyingRef.current) await waitForWrite(applyingRef.current)
+    if (reconciliationRef.current) await waitForWrite(reconciliationRef.current)
     if (wiringRef.current.activeOutlinePath !== outlinePath || busyRef.current) return false
     let ownsBusy = false
     try {
       const allowed = await guardLeave(outlinePath, {
         ...depsRef.current!,
-        flush: () => wiringRef.current.flush(),
-        reconcile: () => reconcile(),
+        flush: () => waitForWrite(wiringRef.current.flush()),
+        settled: path => waitForWrite(depsRef.current!.settled(path)),
+        reconcile: () => waitForWrite(reconcile()),
         ask: (pending) => new Promise<OutlineDiskChoice>((resolve) => {
           if (busyRef.current) { resolve('stay'); return }
           // A visible choice may wait indefinitely; an ordinary stalled flush must retain main's timeout.

@@ -1,3 +1,5 @@
+export type RunTalkOpenStep = <T>(work: Promise<T>) => Promise<T>
+
 export interface GalleryOpenGuard<T> {
   settle?(commit: boolean): Promise<{ok:boolean}>;
   isCurrent(): boolean;

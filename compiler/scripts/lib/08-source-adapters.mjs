@@ -814,7 +814,7 @@ export function adaptMarkdownOutlineV2(markdown, fallbackTitle, defaults, run = 
         if (slide.attrs.timeline) b.mode = slide.attrs.timeline;
       }
     }
-    let blocks = mapBlocksToLayout(layout, rawBlocks);
+    let blocks = mapBlocksToLayout(layout, rawBlocks, slide.attrs);
     for (const block of blocks) {
       if (block.type === "mindmap" && block.nodes?.length > 1 && block.nodes.some((node) => node.children?.length)) {
         block.rootLabel = slide.title;
@@ -995,8 +995,8 @@ export function adaptMarkdownOutlineV2(markdown, fallbackTitle, defaults, run = 
     }
     // OPT-IN list styling. `{numbered}` / `{iconlist}` / `{logolist}` / `{plainlist}` resolve via
     // the Trigger Dictionary to {liststyle=numbers|icons|logos|plain}; stamp that onto every
-    // feature-list block on the slide so decideFeatureListStyle applies it (icons are otherwise
-    // OFF — see decideFeatureListStyle). An unrecognised value is dropped + warned.
+    // feature-list block on the slide. An unrecognised value is dropped + warned.
+    // Unstyled feature lists can take the automatic treatment for assigned point icons.
     // {annotated}: children render as a right-hand annotation column inside each card.
     if (slide.attrs.sublist === "aside") {
       for (const b of blocks) {
@@ -1151,6 +1151,8 @@ export function adaptMarkdownOutlineV2(markdown, fallbackTitle, defaults, run = 
     const derivedSectionRole = dividerDecision.divider || (slide.isSection && !dividerDecision.structural)
       ? (slide.nodeLevel <= 2 ? "section-title" : "subsection-title")
       : "";
+    const requestedSectionRole = slide.nodeLevel === 2 && slide.attrs.role === "section-title" ? "section-title"
+      : slide.nodeLevel > 2 && slide.section && slide.attrs.role === "subsection-title" ? "subsection-title" : "";
     const parsedRole = slide.attrs.role === "section-title" || slide.attrs.role === "subsection-title"
       ? ""
       : slide.attrs.role;
@@ -1165,7 +1167,7 @@ export function adaptMarkdownOutlineV2(markdown, fallbackTitle, defaults, run = 
     // place from the talk's first slide.
     const heuristicOpening = !parsedRole && !slide.isSection && !presetBlocks
       && slides.filter((s) => s.role !== "section-title" && s.role !== "subsection-title" && s.runExtra !== true).length === 0;
-    const role = normalizeRole(parsedRole || derivedSectionRole || (heuristicOpening ? "opening" : "content"), warnings, slide.id);
+    const role = normalizeRole(parsedRole || requestedSectionRole || derivedSectionRole || (heuristicOpening ? "opening" : "content"), warnings, slide.id);
 
     // Push one slide record, de-duplicating its id against slides already emitted.
     const emit = (record) => {
@@ -2874,18 +2876,27 @@ export function withoutVideoRefs(root) {
   return root;
 }
 
-const AUTHORING_BLOCKS = new Set(["paragraph", "claim", "list", "feature-list", "table", "image"]);
-const AUTHORING_LAYOUTS = new Set(["list", "iconrow", "table", "text", "statement", "media", "copy-visual"]);
+const AUTHORING_BLOCKS = new Set([
+  "paragraph", "claim", "list", "feature-list", "table", "image", "stats",
+  "quote", "contrast", "tiles", "cards", "timeline", "chart"
+]);
+const AUTHORING_LAYOUTS = new Set([
+  "list", "iconrow", "table", "text", "statement", "media", "copy-visual", "stats",
+  "quote", "contrast", "columns", "grid", "cards", "timeline", "chart"
+]);
+const ILLUSTRATION_BLOCKS = new Set(["paragraph", "claim", "list", "feature-list", "title-poster"]);
 
 async function prepareAuthoringSlide(model, sourcePath, target, options) {
   const byId = model.slides.findIndex(slide => slide.id === target.slideId);
   const index = byId >= 0 ? byId : target.headingLine == null ? -1
     : model.slides.findIndex(slide => slide.sourceLine === target.headingLine);
   const slide = model.slides[index];
-  if (!slide || !slide.sourceLine || !AUTHORING_LAYOUTS.has(slide.layout) || slide.html || slide.carousel ||
+  const illustration = target.illustration === true && slide &&
+    ["title", "list", "statement"].includes(slide.layout) && slide.blocks.every(block => ILLUSTRATION_BLOCKS.has(block.type));
+  if (!slide || !slide.sourceLine || (!illustration && !AUTHORING_LAYOUTS.has(slide.layout)) || slide.html || slide.carousel ||
       slide.containerMode || slide.poll || slide.preparesFor || slide.mode === "reveal" || slide.mode === "focus" ||
       slide.imageSteps || slide.emphasisSteps || slide.countdownSeconds ||
-      !slide.blocks.every(block => AUTHORING_BLOCKS.has(block.type))) return null;
+      (!illustration && !slide.blocks.every(block => AUTHORING_BLOCKS.has(block.type)))) return null;
 
   // Containers, transitions and generated continuation pictures can depend on other slides'
   // DOM. Simple authored beats can use exactly the same art in a one-slide document.
@@ -2897,8 +2908,12 @@ async function prepareAuthoringSlide(model, sourcePath, target, options) {
   const containment = createAssetContainment(options.allowedAssetRoots ?? [sourceDir]);
   await inlineAndCollectAssets({ slides: [slide], warnings: model.warnings }, sourceDir, createMediaInlineBudget(options), containment);
   options.authoringSignal?.throwIfAborted();
-  const fullHtml = await buildDeckHtmlFromModel(model, index);
-  return fullHtml === null ? null : { slideId: slide.id, fullHtml };
+  const fullHtml = await buildDeckHtmlFromModel(model, index, illustration);
+  return fullHtml === null ? null : {
+    slideId: slide.id,
+    fullHtml,
+    ...(target.thumbnail ? { slides: [slide], warnings: model.warnings } : {})
+  };
 }
 
 async function prepareSourceModel(sourcePath, sourceText, explicitTitle, sourceStat, defaults, options = {}) {
@@ -2958,8 +2973,8 @@ async function prepareSourceModel(sourcePath, sourceText, explicitTitle, sourceS
     // Icon-gap detection: scan feature lists for brand-like unmatched tokens.
     // Only runs for v2 (v1 does not use feature lists with brand detection).
     if (isV2) {
-      // ICONS ARE OPT-IN. The auto-detect heuristic no longer DRIVES any render; it survives as
-      // a non-applied SUGGESTION. `icon-suggested:<slide-id>` flags a plain list the compiler
+      // Automatic icon styling requires an authored pin. Semantic matching alone leaves a
+      // suggestion. `icon-suggested:<slide-id>` flags a plain list the compiler
       // thinks could carry icons (add `{iconlist}`/`{logolist}` to opt in). Lists the author
       // already styled (`{numbered}`/`{iconlist}`/…) are skipped.
       for (const hint of collectIconSuggestions(model.slides)) {
@@ -2967,7 +2982,7 @@ async function prepareSourceModel(sourcePath, sourceText, explicitTitle, sourceS
       }
       // icon-gap / icon-semantic-needed remain as resolution hints for the OPT-IN icon path: if
       // an author turns on `{iconlist}`, these say which items still need a curated icon. They no
-      // longer imply a list silently renders plain (every non-forced list renders plain now).
+      // longer imply a list silently renders plain.
       const gapTerms = collectIconGapTerms(model.slides);
       for (const term of gapTerms) {
         model.warnings.push(`icon-gap:${term}`);

@@ -40,7 +40,7 @@ export function layoutWords(text: string): string[] {
 export function layoutPreviewRefusal(check: LayoutPreviewCheck, evidence: LayoutPreviewEvidence, warnings: readonly string[]): string | undefined {
   if (warnings.some(warning => warning.startsWith('iconlist-no-icons:'))) return 'No points resolve to icons'
   if (!evidence.matches || warnings.some(warning => /(?:^|[-:])fallback(?:[-:]|$)/i.test(warning))) {
-    return 'This content renders in a different design'
+    return 'Would look the same as another design'
   }
   const remaining = new Map<string, number>()
   for (const word of evidence.words) remaining.set(word, (remaining.get(word) ?? 0) + 1)
@@ -55,7 +55,7 @@ export function layoutPreviewRefusal(check: LayoutPreviewCheck, evidence: Layout
 export function classifyListLayout(
   candidate: ListLayoutCandidate, evidence?: LayoutPreviewEvidence, warnings: readonly string[] = []
 ): ListLayoutFit {
-  const reason = candidate.reason ?? (evidence ? layoutPreviewRefusal(candidate.check, evidence, warnings) : 'Could not verify this content in the preview')
+  const reason = candidate.reason ?? (evidence ? layoutPreviewRefusal(candidate.check, evidence, warnings) : 'Couldn’t check how this fits in the preview')
   if (reason) return { kind: 'not-offered', reason }
   return candidate.whatChanges === undefined ? { kind: 'fits-as-is' }
     : { kind: 'changes-structure', whatChanges: candidate.whatChanges }
@@ -153,13 +153,13 @@ export function listLayoutCandidates(outline: string, ref: SlideRef, hasLogos = 
     shape.points.every(point => /\s\/\s/.test(point.text)))
   const refusal = (layout: string): string | undefined => {
     if (layout === 'mindmap') return 'The points would overlap in this mind map'
-    if (layout === 'grid' && grouped) return 'Grid would leave out the sub-points'
-    if (['2col', '3col', 'columns'].includes(layout) && grouped) return 'The grouped points do not fit in these columns'
+    if (layout === 'grid' && grouped) return 'Grid would leave out the points under each heading'
+    if (['2col', '3col', 'columns'].includes(layout) && grouped) return 'These columns can’t show points with sub-points'
     if (layout === 'contrast' && !contrast) return 'Needs two sides or points written as left / right'
     if (layout === 'logolist' && !hasLogos) return 'No names with a known logo'
     if (layout === 'annotated' && !grouped) return 'Needs a sub-point under each item'
     if (GROUPED.has(layout) && layout !== 'columns' && !grouped) return 'Needs groups with sub-points'
-    if (layout === 'compare' && shape.childHeadings < 2) return 'Needs two halves as #### headings'
+    if (layout === 'compare' && shape.childHeadings < 2) return 'Needs a sub-heading for each side'
     if (layout === 'table' && !shape.paragraphs.some(line => line.includes('|'))) return 'Needs rows and columns'
     if (layout === 'timetable' && !kinds.times) return 'Needs times in the points'
     if (DATED.has(layout) && layout !== 'timetable' && !kinds.dates) return 'Needs dates in the points'
@@ -174,6 +174,7 @@ export function listLayoutCandidates(outline: string, ref: SlideRef, hasLogos = 
     words: allWords
   })
   const out = LAYOUTS.filter(({ name, status }) => status === 'stable' &&
+    (name !== 'iconlist' || shape.points.length > 1) &&
     [FLAT, GROUPED, DATED, NUMERIC, MEDIA, EXTRA].some(group => group.has(name)))
     .map(({ name, label }): ListLayoutCandidate => ({
       label: LIST_DESIGNS[name]?.label ?? label, layout: name, check: check(name), reason: refusal(name)

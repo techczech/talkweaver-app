@@ -83,6 +83,13 @@ async function waitFor(page, fn, arg, timeout = 15000) {
   return page.waitForFunction(fn, arg, { timeout }).then(() => true).catch(() => false)
 }
 
+/** A window opened on a talk (no slide named) shows it in Grid (PR 588). Wait for that before choosing Slide view:
+ *  a View click made while the talk is still loading is overridden by the opening Grid. */
+async function talkOpenedInGrid(win, title) {
+  if (!await waitFor(win, (t) => document.title.includes(t), title)) throw new Error(`the new window did not open ${title}`)
+  await win.getByRole('group', { name: 'View', exact: true }).getByRole('button', { name: 'Grid', exact: true })
+    .and(win.locator('[aria-pressed="true"]')).waitFor({ timeout: 15000 })
+}
 /** Window 1 on Alpha Talk with the example listed; window 2 on The Saturday market. */
 async function setUp(p) {
   const { app, page } = await launch(p)
@@ -97,8 +104,8 @@ async function setUp(p) {
   await page.evaluate((outlinePath) => window.tw.windows.openInNewWindow({ kind: 'talk', outlinePath }), outline)
   const win2 = await second
   await win2.waitForLoadState('domcontentloaded')
+  await talkOpenedInGrid(win2, 'The Saturday market')
   await showTalkView(win2, 'slide', { editable: false, timeout: 15000 }).catch(async (error) => { console.error('new-window diagnostic', JSON.stringify({ received: win2.url(), windows: app.windows().map((w) => w.url()) })); throw error })
-  await waitFor(win2, () => document.title.includes('The Saturday market'))
   return { app, page, win2, outline }
 }
 /** Open an example talk in a window of its own; returns its page. */
@@ -108,8 +115,8 @@ async function openExampleWindow(app, page, root, slug, title) {
   await page.evaluate((path) => window.tw.windows.openInNewWindow({ kind: 'talk', outlinePath: path }), outlinePath)
   const win = await next
   await win.waitForLoadState('domcontentloaded')
+  await talkOpenedInGrid(win, title)
   await showTalkView(win, 'slide', { editable: false, timeout: 15000 })
-  await waitFor(win, (t) => document.title.includes(t), title)
   return win
 }
 /** Close a window the way the person would (its own close route); nothing typed, so it closes at once. */
@@ -174,6 +181,9 @@ try {
 
     // A change made to an example talk (on disk, no window open) goes to the Bin with the folder.
     writeFileSync(outline, readFileSync(outline, 'utf8') + '\nChanged before removal.\n')
+    // Progress as it stands just before Remove: choosing Slide view in the example windows above ticked
+    // "view-slides" (since PR 588 a window opens on a talk in Grid). Removal itself must change none of it.
+    const learnBeforeRemove = JSON.stringify(config(a).guideLearn)
     await openConfirmFromMenu(page)
     await page.locator('[data-rx-confirm]').click()
     const gone = await waitFor(page, () => !document.querySelector('[data-vault-header][data-vault-example="true"]'))
@@ -181,7 +191,9 @@ try {
     const flash = await waitFor(page, () => document.body.innerText.includes('Example vault moved to the Bin. Settings → Get started brings it back.'), null, 6000)
     record('window 1 shows the flash', flash)
     await shot(page, '12-state-16-flash.png')
-    const recent = await page.locator('.tl-recent-row').allInnerTexts()
+    await page.getByRole('button', { name: 'Recent', exact: true }).click()
+    const recent = await page.locator('.tl-vault-recent-title').allInnerTexts()
+    await page.getByRole('button', { name: 'Folders', exact: true }).click()
     record('no example talk in Recent', !recent.some((t) => TITLES.some((title) => t.includes(title))), JSON.stringify(recent))
     record('the folder left Documents › TalkWeaver for the stand-in Bin', !existsSync(a.root) && readdirSync(a.bin).length === 1)
     const binned = join(a.bin, readdirSync(a.bin)[0] ?? 'x', 'the-saturday-market', 'the-saturday-market-outline.md')
@@ -190,7 +202,8 @@ try {
     record('the editor windows are as before the removal (it opened none)', windowsAfter.filter((w) => w.endsWith('|index.html')).length === 1, JSON.stringify(windowsAfter))
     const c = config(a)
     record('app config: the example is off the list, the record is set, progress is as it was',
-      !(c.vaults ?? []).some((v) => v.example) && c.exampleVaultRemoved === true && JSON.stringify(c.guideLearn) === JSON.stringify(LEARN) && c.guideProgress?.exampleTalkOpened === true)
+      !(c.vaults ?? []).some((v) => v.example) && c.exampleVaultRemoved === true && JSON.stringify(c.guideLearn) === learnBeforeRemove && LEARN.ran.every((id) => c.guideLearn?.ran?.includes(id)) && c.guideProgress?.exampleTalkOpened === true,
+      JSON.stringify({ vaults: (c.vaults ?? []).map((v) => ({ example: !!v.example })), removed: c.exampleVaultRemoved, learn: c.guideLearn, progress: c.guideProgress }))
     record('the person’s own vault and file are untouched', (c.vaults ?? []).length === 1 && readFileSync(join(a.home, 'Documents', 'Letter.txt'), 'utf8') === 'mine')
     record('the Guide’s Remove link is gone', (await page.locator('[data-guide-remove-example]').count()) === 0)
 
@@ -203,7 +216,10 @@ try {
     await shot(settings, '12-state-16-settings.png')
     await closeSettingsWindow(app)
     await page.waitForTimeout(300)
-    await showTalkView(page, 'slide')
+    // Window 1 is in Grid with the Vault sidebar shown (ensureTalksMode): Slide view must still open the slide.
+    const slideFromVaultGrid = await showTalkView(page, 'slide').then(() => true, (error) => { console.error(error); return false })
+    record('from Grid with the Vault sidebar shown, choosing Slide view opens the slide', slideFromVaultGrid)
+    if (!slideFromVaultGrid) throw new Error('Slide view did not open from Grid with the Vault sidebar shown')
     await page.locator('.cm-content').first().click()
     await page.keyboard.press('Meta+Shift+P')
     await page.waitForTimeout(250)

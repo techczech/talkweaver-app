@@ -32,10 +32,12 @@ import { statSync } from 'node:fs'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { createHash } from 'node:crypto'
-import { markSlidePreviewHtml, type AuthoringSlideTarget } from '../shared/slide-preview.ts'
+import { markSlidePreviewHtml, type SingleSlideCompileTarget } from '../shared/slide-preview.ts'
 import { requireCompileOptionsWithRoots } from './compile-roots.ts'
 import { hasRemoteEmbedFrames, replaceRemoteEmbedFrames } from './embed-preview-policy.ts'
 import { writePreviewVariant, type PreviewVariant, type VariantFolder } from './preview-variant.ts'
+import { createSingleFlight } from './single-flight.ts'
+import { withoutPresenterSlides } from './pathways.ts'
 
 export type MarkPreviewRequest = { outlinePath: string; content: string; fullHtml: string }
 type MarkPreviewJob = MarkPreviewRequest & { kind: 'mark-preview'; id: number }
@@ -55,7 +57,9 @@ export type PrepareTalkJob = {
   /** Only the per-slide rows are wanted (the search index, with options.projectionsOnly): the reply's
    *  model is empty and no preview is made, so nothing of the deck crosses to the main process. */
   rowsOnly?: boolean
-  authoringSlide?: AuthoringSlideTarget
+  /** Live authoring needs projection rows and HTML, never inlined asset buffers or the full model. */
+  editor?: boolean
+  authoringSlide?: SingleSlideCompileTarget
   /** Write the preview variant (preview-variant.ts) of the deck into this folder: asked for by the
    *  compiles whose deck the Inspector preview or the thumbnails load; a presenter or export compile
    *  does without it. Only the variant's descriptor comes back, never its bytes. */
@@ -72,6 +76,7 @@ type CompileReply =
        *  thumbnails' document id and the render window's deck key, worked out here rather than on the
        *  main process's thread (each took 70-90 ms there on a deck of large photographs). */
       previewKey?: string
+      markedEditorPreview?: true
       pendingPreview?: true
     }
   | { id: number; ok: false; error: string }
@@ -115,32 +120,63 @@ async function prepare(job: PrepareTalkJob, signal?: AbortSignal): Promise<Compi
     const sourceStat = authority
       ? { mtimeMs: 0, size: Buffer.byteLength(job.text), isDirectory: () => false, isFile: () => true }
       : statSync(job.outlinePath)
-    model = await prepareSource(job.outlinePath, job.text, job.slug, sourceStat, job.defaults, {
-      ...compileOptions,
-      ...(acquired ? { galleryAcquiredAssets: acquired } : {}),
-      ...(job.authoringSlide ? { authoringSlide: job.authoringSlide, authoringSignal: signal } : {}),
-    })
+    const compile = (focused?: SingleSlideCompileTarget) => prepareSource(
+      job.outlinePath, job.text, job.slug, sourceStat, job.defaults, {
+        ...compileOptions,
+        ...(acquired ? { galleryAcquiredAssets: acquired } : {}),
+        ...(focused ? { authoringSlide: focused, authoringSignal: signal } : {})
+      }
+    )
+    if (!job.authoringSlide) model = await compile()
+    else {
+      const target = job.authoringSlide
+      model = await compile(target)
+      signal?.throwIfAborted()
+      if (!model && target.contextual) {
+        // Sequence-dependent slides use the normal compiler within the utility process.
+        // Only the selected rendered section and its beats cross to Electron main.
+        const deck = await compile()
+        signal?.throwIfAborted()
+        if (deck && typeof deck.fullHtml === 'string' && Array.isArray(deck.slides)) {
+          const slides = deck.slides as Array<{ id: string; sourceLine?: number }>
+          const selected = slides.find(slide => slide.id === target.slideId)
+            ?? slides.find(slide => target.headingLine != null && slide.sourceLine === target.headingLine)
+          if (selected) {
+            const fullHtml = withoutPresenterSlides(deck.fullHtml, slides.filter(slide => slide !== selected).map(slide => slide.id))
+              .replace(/<script[^>]*id="(?:twSlideScript|twQuoteSources)"[^>]*>[\s\S]*?<\/script>/g, '')
+            model = { ...deck, fullHtml, slideId: selected.id, slides: [selected] }
+          }
+        }
+      }
+    }
   } finally {
     await acquired?.close()
   }
   if (job.authoringSlide) {
     signal?.throwIfAborted()
-    // Remote frames go through the full preview's artwork replacement policy.
-    if (!model || typeof model.fullHtml !== 'string' || hasRemoteEmbedFrames(model.fullHtml)) {
-      return { id: job.id, ok: true, model: {}, rows: null }
+    if (!model || typeof model.fullHtml !== 'string') return { id: job.id, ok: true, model: {}, rows: null }
+    const remote = hasRemoteEmbedFrames(model.fullHtml)
+    const fullHtml = remote ? model.fullHtml : markSlidePreviewHtml(model.fullHtml, { localPages: true })
+    const previewKey = remote ? undefined : createHash('sha256').update(fullHtml).digest('hex').slice(0, 24)
+    return {
+      id: job.id, ok: true, model: { fullHtml, slideId: model.slideId },
+      rows: job.authoringSlide.thumbnail ? buildPerSlideProjections(model, job.slug) : null,
+      previewKey
     }
-    const fullHtml = markSlidePreviewHtml(model.fullHtml, { localPages: true })
-    const previewKey = createHash('sha256').update(fullHtml).digest('hex').slice(0, 24)
-    return { id: job.id, ok: true, model: { fullHtml, slideId: model.slideId }, rows: null, previewKey }
   }
   if (!model) throw new Error('The compiler returned no deck')
   const rows = buildPerSlideProjections(model, job.slug) ?? null
   if (job.rowsOnly) return { id: job.id, ok: true, model: {}, rows }
   const fullHtml = typeof model.fullHtml === 'string' ? model.fullHtml : undefined
+  if (job.editor && fullHtml && !hasRemoteEmbedFrames(fullHtml)) {
+    const marked = markSlidePreviewHtml(fullHtml, { localPages: true })
+    const previewKey = createHash('sha256').update(marked).digest('hex')
+    return { id: job.id, ok: true, model: { fullHtml: marked }, rows, previewKey, markedEditorPreview: true }
+  }
   const previewKey = fullHtml !== undefined
     ? createHash('sha256').update(markSlidePreviewHtml(fullHtml)).digest('hex')
     : undefined
-  return { id: job.id, ok: true, model, rows, previewKey,
+  return { id: job.id, ok: true, model: job.editor ? { fullHtml } : model, rows, previewKey,
     ...(fullHtml && job.previewDir && !hasRemoteEmbedFrames(fullHtml) ? { pendingPreview: true } : {}) }
 }
 
@@ -153,6 +189,7 @@ const port = process.parentPort
 type Marking = { controller: AbortController; artwork?: (image: string | null) => void }
 const marking = new Map<number, Marking>()
 const authoring = new Map<number, AbortController>()
+const authoringPass = createSingleFlight()
 async function markPreview(job: MarkPreviewJob): Promise<MarkedPreview> {
   const slot: Marking = { controller: new AbortController() }
   marking.set(job.id, slot)
@@ -195,8 +232,18 @@ port.on('message', (event: { data: PrepareTalkMessage }) => {
     )
   } else {
     const controller = job.authoringSlide ? new AbortController() : undefined
+    if (controller && authoringPass.waiting() >= 4) {
+      reportError(job.id, 'The authoring renderer is busy')
+      return
+    }
     if (controller) authoring.set(job.id, controller)
-    void prepare(job, controller?.signal).then(async (reply) => {
+    const preparing = controller
+      ? authoringPass(async () => {
+        controller.signal.throwIfAborted()
+        return prepare(job, controller.signal)
+      })
+      : prepare(job)
+    void preparing.then(async (reply) => {
       if (controller?.signal.aborted) return
       try {
         port.postMessage(reply)

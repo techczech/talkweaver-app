@@ -63,16 +63,17 @@ export async function applyOutlineMerge(path: string, review: OutlineMergeReview
     const disk = await deps.diskVersion(path)
     if (!disk) return { kind: 'removed' }
     if (disk.hash !== review.hash) return { kind: 'retry' }
-    // Adoption and acknowledgement occupy one queue turn. Adoption invalidates queued older
-    // snapshots; new typing is admitted and saved with the observed disk hash.
+    // Adoption and acknowledgement occupy one queue turn. Typing can continue on the adopted
+    // document, but the exact disk document cannot report clean while acceptance is outstanding.
+    const keepPending = text !== normalizeOutlineMergeText(review.disk)
+    let revision: number | undefined
     const adopted = await deps.queue(path, async (): Promise<ReconcileResult | null> => {
       if (!unchanged(path, review, deps)) return { kind: 'retry' }
-      // Adopt synchronously before the acknowledgement. Typing after this point is based on
-      // the merged document. Every ensuing write carries its observed disk hash, including
-      // when acknowledgement fails because the disk reverted to the main guard's old base.
-      if (!deps.replaceBuffer(path, text, { fromDisk: true, diskBase: review.disk, diskHash: review.hash })) return error('The talk is no longer ready in its editor. Retry the merge.')
-      const keepPending = text !== normalizeOutlineMergeText(review.disk)
-      const revision = keepPending ? undefined : deps.revision?.()
+      if (!deps.replaceBuffer(path, text, {
+        fromDisk: true, diskBase: review.disk, diskHash: review.hash,
+        diskAcceptance: keepPending ? undefined : 'pending',
+      })) return error('The talk is no longer ready in its editor. Retry the merge.')
+      revision = keepPending ? undefined : deps.revision?.()
       const accepted = await deps.accept(path, review.hash, { keepPending, revision })
       if (!accepted.ok) {
         if (accepted.change) deps.store.report(accepted.change)
@@ -80,14 +81,17 @@ export async function applyOutlineMerge(path: string, review: OutlineMergeReview
         if (accepted.change?.kind === 'removed') return { kind: 'removed' }
         return accepted.error ? error(accepted.error) : { kind: 'retry' }
       }
+      if (!keepPending) deps.confirmDiskBuffer?.(path, review.hash)
       return null
     })
     if (adopted) return adopted
-    if (text === normalizeOutlineMergeText(review.disk)) {
+    if (!keepPending) {
       deps.store.clear(path, review.hash)
       // A clean reload has no local changes to archive or discard. An earlier session's
       // unsaved recovery copy stays available even when its folder is currently unwritable.
-      if (review.mine !== review.base) await deps.discardRecovery?.(path)
+      if (review.mine !== review.base && deps.readBuffer(path) === text && deps.revision?.() === revision) {
+        await deps.discardRecovery?.(path)
+      }
       return { kind: review.mine === review.base ? 'reloaded' : 'saved' }
     }
     if (!await deps.saveBuffer(path)) return error('The merged text is in the editor and recovery, but could not be saved. Retry after checking the disk notice.')

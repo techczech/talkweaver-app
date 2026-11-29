@@ -65,7 +65,7 @@ function spacerHeight(layout: WindowLayout, start: number, end: number): number 
 export default function Tree({
   searching, query, searchSettled = true, focusPath = '', everywhereCount = null, onSearchEverywhere,
   suggestions = [], onSuggest,
-  rows, trees, vaults, sectionCollapsed, isEmptyVault,
+  rows, trees, vaults, sectionCollapsed, selectedFolder, isEmptyVault,
   viewMode, naming, collapsed, focusKey, activeTalkPath, menuTalkPath, dragTopic,
   talkMeta, lastDelivered, pubFor, sharedFor = () => false, feedbackCountFor = () => 0, layout, mounted, containerRef, onScroll, cb
 }: {
@@ -86,6 +86,7 @@ export default function Tree({
   vaults: VaultView[]
   /** Vaults whose section is folded to its header. */
   sectionCollapsed: Set<string>
+  selectedFolder: string
   isEmptyVault: boolean
   viewMode: ViewMode
   naming: NamingMode
@@ -152,6 +153,7 @@ export default function Tree({
       name,
       path: row.path,
       expanded: !isCollapsed,
+      current: selectedFolder === `${row.vaultId ?? ''}\u001f${row.path}`,
       focused: focusKey === row.key,
       talkCount: info?.talkCount ?? 0,
       isDropTarget: dragTopic === collapseId(row.vaultId, row.path),

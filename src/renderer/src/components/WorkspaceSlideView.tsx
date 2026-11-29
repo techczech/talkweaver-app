@@ -33,6 +33,7 @@ interface Props {
   editable: boolean
   emptySlide: boolean
   sourceRecovery: boolean
+  slideKind?: { label: string; open: (anchor: { left: number; bottom: number }) => void }
   section?: { label: string; count: number; addFirst: () => void }
   subslides?: { title: string; notes?: string; select: () => void }[]
   addSubslide?: () => void
@@ -43,11 +44,11 @@ interface Props {
 // WN1 / NT1 use Slide Focus's stage and the same scoped editor, with the editor under the stage.
 export default function WorkspaceSlideView({
   path, outline, markerPreview, trying, applied, layoutGallerySlot, onUndoDesign, onOpenReveal, row, index, count, pathwayNavigation, navigationShortcuts, place, notes, notesKey, notesOpen, onToggleNotes, onNotesChange,
-  attachEditor, onTalkDetails, editable, emptySlide, sourceRecovery, section, subslides, addSubslide, subslide, headingLine
+  attachEditor, onTalkDetails, editable, emptySlide, sourceRecovery, slideKind, section, subslides, addSubslide, subslide, headingLine
 }: Props) {
   const preview = useMemo(() => authoringVideoPreview(trying?.text ?? outline, headingLine ?? null), [trying?.text, outline, headingLine])
   const { previewUrl, previewErr, compiling } = useLiveSlidePreview(
-    path, preview.text, row?.slide_id ?? '', 'workspace', subslide ? undefined : { headingLine: preview.headingLine }
+    path, preview.text, row?.slide_id ?? '', 'workspace', subslide ? undefined : { headingLine: preview.headingLine, immediate: !!(trying || applied) }
   )
   const frame = useRef<HTMLIFrameElement>(null)
   const previewFrame = markerPreview?.frame ?? frame
@@ -56,8 +57,24 @@ export default function WorkspaceSlideView({
   const showEmptySlide = editable && emptySlide
   const slideView = useRef<HTMLDivElement>(null)
   useLayoutEffect(() => {
-    if (slideView.current) slideView.current.scrollTop = 0
-  }, [path, layoutGallerySlot])
+    const view = slideView.current
+    if (!view) return
+    view.scrollTop = 0
+    // The Slide text editor's caret reveal can scroll this view after entry. Hold the slide in view
+    // until the person scrolls or presses a key themselves.
+    let frame = 0
+    const hold = () => { if (view.scrollTop !== 0) view.scrollTop = 0 }
+    const watch = () => { hold(); frame = requestAnimationFrame(watch) }
+    const release = () => { cancelAnimationFrame(frame); view.removeEventListener('scroll', hold) }
+    view.addEventListener('scroll', hold)
+    frame = requestAnimationFrame(watch)
+    const stop = window.setTimeout(release, 4000)
+    for (const type of ['wheel', 'touchstart', 'pointerdown', 'keydown'] as const) view.addEventListener(type, release, { once: true })
+    return () => { window.clearTimeout(stop); release() }
+  }, [path, layoutGallerySlot, row?.slide_id])
+  useLayoutEffect(() => {
+    if (editable) slideView.current?.querySelector<HTMLElement>('.workspace-slide-text .cm-content')?.focus({ preventScroll: true })
+  }, [path, editable])
   return (
     <div className="workspace-slide-view" data-view="slide" data-layout-gallery={!!layoutGallerySlot || undefined} ref={slideView}>
       <div className="workspace-slide-content">
@@ -71,12 +88,14 @@ export default function WorkspaceSlideView({
         </div>
         {pathwayNavigation?.empty ? <p className="workspace-slide-message">No slides in this pathway.</p> : <>
         <div className="workspace-slide-stage" tabIndex={-1} aria-busy={compiling} data-empty-slide={showEmptySlide || undefined} data-panel-trying={!!trying || undefined}>
-          {sourceRecovery ? <div className="workspace-slide-message">This slide couldn’t be previewed.</div>
-            : subslide?.thumb ? <img className="tw-subslide-stage-image" src={subslide.thumb} alt="" />
-              : previewUrl ? <FixedDeckPreview title="Slide preview" src={markerPreview ? markerPreviewUrl(previewUrl) : previewUrl}
+          {!sourceRecovery && (subslide?.thumb ? <img className="tw-subslide-stage-image" src={subslide.thumb} alt="" />
+              : previewUrl ? <FixedDeckPreview keepFrame title="Slide preview" src={markerPreview ? markerPreviewUrl(previewUrl) : previewUrl}
+                  trying={trying} applying={applied} compiling={compiling}
                   iframeRef={previewFrame} onFrameLoad={markerPreview ? readPlayback : undefined}
-                  onOpenReveal={onOpenReveal} readOnly={!markerPreview?.available} />
-            : previewErr && <div className="workspace-slide-message">This slide couldn’t be previewed.</div>}
+                  onOpenReveal={onOpenReveal} readOnly={!markerPreview?.available} /> : null)}
+          {(sourceRecovery || (previewErr && !subslide?.thumb)) && <div
+            className={previewUrl && !sourceRecovery ? 'tw-right-bar tw-try-chip' : 'workspace-slide-message'}
+            role="status">This slide couldn’t be previewed.</div>}
           {showEmptySlide && (
             <div className="workspace-empty-preview" aria-hidden="true">
               <span>Slide title</span>
@@ -93,8 +112,12 @@ export default function WorkspaceSlideView({
         {layoutGallerySlot && <div className="workspace-layout-gallery-slot" ref={layoutGallerySlot} />}
         <div className="workspace-slide-text" hidden={!!layoutGallerySlot}>
           <div className="workspace-slide-text-label">
-            <strong>{sourceRecovery ? 'Talk text' : section?.label ?? (subslide ? 'Subslide text' : 'Slide text')}</strong>
-            {editable && !sourceRecovery && <span>{section ? 'Type its name. The slide above follows.' : 'Type here. The slide above follows.'}</span>}
+            <strong>{sourceRecovery ? 'Talk text' : section ? section.label + ' name' : subslide ? 'Subslide text' : 'Slide text'}</strong>
+            {editable && !sourceRecovery && slideKind && <button type="button" className="toolbar-btn workspace-slide-kind"
+              aria-label={'Slide kind: ' + slideKind.label} aria-haspopup="menu"
+              onClick={event => slideKind.open(event.currentTarget.getBoundingClientRect())}>
+              {slideKind.label}<ChevronDown size={13} aria-hidden />
+            </button>}
           </div>
           {editable ? (
             <>
@@ -109,12 +132,12 @@ export default function WorkspaceSlideView({
               </div>
               {section && <div className="workspace-slide-paste-hint"><Bookmark size={14} />{section.count
                 ? `This slide opens the ${section.label.toLowerCase()}. ${section.count} slide${section.count === 1 ? ' follows' : 's follow'} it.`
-                : <>Nothing in it yet. <button type="button" className="toolbar-btn" onClick={section.addFirst}>Add its first slide</button></>}</div>}
+                : <button type="button" className="toolbar-btn" onClick={section.addFirst}>Add its first slide</button>}</div>}
               {subslides && <div className="tw-section-subslides">
                 {subslides.map((pane, index) => <button type="button" key={index} onClick={pane.select}><span>{index + 1}</span><strong>{pane.title}</strong><small>Subslide</small><ChevronRight size={14} /></button>)}
                 <button type="button" className="toolbar-btn" onClick={addSubslide}><Plus size={14} />New subslide</button>
               </div>}
-              {!sourceRecovery && !section && !subslides && <div className="workspace-slide-paste-hint"><ClipboardPaste size={14} /> Paste a picture or a table here with ⌘V, or drop a file.</div>}
+              {!sourceRecovery && !subslides && <div className="workspace-slide-paste-hint"><ClipboardPaste size={14} /> Paste a picture or a table here with ⌘V, or drop a file.</div>}
               {!sourceRecovery && <div className="workspace-slide-notes">
                 <button type="button" className="workspace-notes-toggle" onClick={onToggleNotes} aria-expanded={open}>
                   {open ? <ChevronDown size={14} /> : <ChevronRight size={14} />}<StickyNote size={14} />

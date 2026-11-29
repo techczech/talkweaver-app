@@ -6,12 +6,12 @@ import {
   isMarkdownFenceClosingLine,
   parseMarkdownFenceOpeningLine
 } from '../../../compiler/scripts/lib/03-object-token.mjs'
-import { closedHtmlComments } from '../../../compiler/scripts/lib/outline-regions.mjs'
+import { closedHtmlComments, isNodeHeadingLine } from '../../../compiler/scripts/lib/outline-regions.mjs'
 
 export function notesBodyRefusal(inner: string): string | null {
   const lines = inner.split('\n').map((line) => line.replace(/\r$/, ''))
   if (lines.some((line) => line.trim() === ':::')) return 'a line with only ::: would end the notes. Put a word on it or remove it'
-  if (lines.some((line) => /^(#{2,6})\s+(.+)/.test(line))) return 'a line starting with ## would start a new slide. Put text before the #, or remove it'
+  if (lines.some(isNodeHeadingLine)) return 'a line starting with ## would start a new slide. Put text before the #, or remove it'
   if (lines.some((line) => /^#\s+(.+)/.test(line))) return "a line starting with # sets the talk's title, even inside notes"
   let fence: ReturnType<typeof parseMarkdownFenceOpeningLine> = null
   for (const line of lines) {

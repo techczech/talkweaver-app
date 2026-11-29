@@ -55,13 +55,12 @@ function notesBlock(notes: string, hidden: boolean): string {
 function slideMarkdown(
   source: ImportSlideSource,
   sourceId: string,
-  layout: ImportLayout,
   content: string[],
   modifiers: string[] = []
 ): string {
   return [
     `### ${markdownText(source.title || `Slide ${source.slideNumber}`)}`,
-    triggerLine(sourceId, layout, modifiers),
+    triggerLine(sourceId, 'auto', modifiers),
     '',
     ...content,
     notesBlock(source.notes, source.hidden)
@@ -93,7 +92,7 @@ export function classifySlide(source: ImportSlideSource, context: ImportDecision
   const smartArt = source.shapes.find((shape) => shape.kind === 'smartart')
   const modifiers = /side\s*bar/i.test(source.layoutName ?? '') ? ['sidebar'] : []
   const warnings = unsupportedWarnings(source)
-  const fallbackMarkdown = slideMarkdown(source, sourceId, 'media', [
+  const fallbackMarkdown = slideMarkdown(source, sourceId, [
     `![Original PowerPoint slide ${source.slideNumber}](${context.originalAsset(source.slideNumber)})`
   ])
   let layout: ImportLayout = 'auto'
@@ -166,7 +165,7 @@ export function classifySlide(source: ImportSlideSource, context: ImportDecision
     title: source.title,
     basis,
     warnings: [...new Set(warnings)],
-    candidateMarkdown: slideMarkdown(source, sourceId, layout, content, modifiers),
+    candidateMarkdown: slideMarkdown(source, sourceId, content, modifiers),
     fallbackMarkdown,
     representation,
     modifiers,
@@ -187,6 +186,11 @@ export function effectiveSlideMarkdown(decision: ImportSlideDecision): string {
   let markdown = representation === 'fallback'
     ? decision.fallbackMarkdown
     : (override?.markdown ?? decision.candidateMarkdown)
+  // Saved import drafts may contain their old generated layout. Preserve authored Markdown and
+  // only persist a layout selection that the importer recorded from the person's picker.
+  if (representation === 'fallback' || !override?.markdown || override.markdown === decision.candidateMarkdown) {
+    markdown = replaceLayout(markdown, decision.sourceId, 'auto', representation === 'fallback' ? [] : decision.modifiers)
+  }
   if (override?.title) markdown = replaceHeading(markdown, override.title)
   if (override?.layout) markdown = replaceLayout(markdown, decision.sourceId, override.layout, decision.modifiers)
   return markdown.trim()
@@ -197,12 +201,13 @@ function yamlString(value: string): string {
 }
 
 export function buildImportOutline(
-  manifest: { id: string; status: string; source: { fileName: string }; talk: { title: string } },
+  manifest: { id: string; status: string; source: { fileName: string }; talk: { title: string }; options?: { subtitle?: string } },
   records: ImportSlideRecord[]
 ): string {
   return [
     '---',
     `title: ${yamlString(manifest.talk.title)}`,
+    ...(manifest.options?.subtitle ? [`subtitle: ${yamlString(manifest.options.subtitle)}`] : []),
     'outline_version: 2',
     `import_status: ${manifest.status}`,
     `import_run: ${manifest.id}`,

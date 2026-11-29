@@ -1,6 +1,6 @@
 // Look review of PR 469 (redesign slice 4). Hidden Electron, synthetic talks.
 import assert from 'node:assert/strict'
-import { openTalkByTitle } from './lib/talklist.mjs'
+import { showSlidesSidebar, openTalkByTitle } from './lib/talklist.mjs'
 import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { _electron as electron } from 'playwright'
@@ -153,7 +153,7 @@ async function run(kind, body) {
     await inspector.waitFor({ timeout: 30000 })
     await who.first().waitFor()
     await sleep(1200)
-    await page.getByRole('tab', { name: 'Slides', exact: true }).click().catch(async () => { await page.getByRole('button', { name: 'Slides', exact: true }).first().click().catch(() => {}) })
+    await showSlidesSidebar(page).catch(async () => { await page.getByRole('button', { name: 'Slides', exact: true }).first().click().catch(() => {}) })
     await sleep(1200)
     await body({ page, app, ctx, shot, inspector, who, sheet, step, away, home, goto, pictures, openPage, pic, marks, text, scrollPane, keep, outside, disk, trigger, source, setSize, setTheme, slideTab, outline })
   } finally {
@@ -239,7 +239,7 @@ await run('new', async t => {
     await goto('Three priorities'); await pictures(4)
     const start = disk()
     const textTop = () => page.locator('.workspace-slide-text').evaluate(node => Math.round(node.getBoundingClientRect().top))
-    const stage = page.locator('.workspace-slide-stage iframe'); const before = await stage.getAttribute('src'); const top = await textTop()
+    const stage = page.locator('.workspace-slide-stage iframe[title="Slide preview"]'); const before = await stage.getAttribute('src'); const top = await textTop()
     await pic('Icon list').hover()
     fact('N-J-try-bar', await until(async () => await page.locator('.tw-right-bar.is-trying').count() > 0, 5000))
     fact('N-J-try-stage-changed', await until(async () => await stage.getAttribute('src') !== before, 6000))

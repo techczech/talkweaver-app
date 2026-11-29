@@ -48,6 +48,11 @@ const kinds = new Map<number, WindowKind>()
 /** Checked immediately before creating a helper, including after asynchronous preparation. */
 export function helperWindowsAllowed(): boolean { return helperHolds === 0 }
 
+/** One shared thumbnail renderer and one isolated remote-artwork capture for all editors. */
+export function authoringRendererAllowed(kind: 'thumbnail' | 'embed-preview-artwork'): boolean {
+  return helperWindowsAllowed() && ![...kinds.values()].includes(kind)
+}
+
 /** One-shot recovery after the last shutdown hold is released; returns an unsubscribe. */
 export function whenHelperWindowsAllowed(resume: () => void): () => void {
   if (helperWindowsAllowed()) { resume(); return () => {} }

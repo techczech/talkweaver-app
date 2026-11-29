@@ -1,7 +1,7 @@
 import type { ProjectionRow } from '../../../preload'
 import { LAYOUTS } from '../../../shared/layout-registry/entries'
 import {
-  canTakeAllLayouts, clearPointRow, previewLayout, reconcileSlideDesign, resetLayoutOptions, setLayout, setListLayout, setLayoutOptions, setQuoteForm, suggestLayouts,
+  canTakeAllLayouts, clearPointRow, previewLayout, readSlideShape, reconcileSlideDesign, resetLayoutOptions, setLayout, setListLayout, setLayoutOptions, setQuoteForm, suggestLayouts,
   type LayoutOptionChoice, type QuoteFormChoice, type SlideRef
 } from '../../../shared/layout-verbs'
 import { listLayoutCandidates, type LayoutPreviewCheck } from '../../../shared/list-layout-suggestions'
@@ -13,7 +13,49 @@ import { reportTriggerMergeWarnings } from '../../../shared/trigger-line'
 import { defaultTitlePlacementForLayout } from '../../../shared/deck-frame'
 
 export type PanelEdit = { layout?: string; options?: readonly LayoutOptionChoice[]; reset?: readonly string[]; clearRow?: boolean; structure?: ListLayoutStructure }
-export type Design = PanelEdit & { label: string; why?: string; unavailable?: string; ariaDisabled?: boolean; current?: boolean; reapply?: boolean; check?: LayoutPreviewCheck }
+export type Design = PanelEdit & { label: string; why?: string; unavailable?: string; ariaDisabled?: boolean; current?: boolean; reapply?: boolean; check?: LayoutPreviewCheck; preferredQuote?: boolean }
+
+const LIST_VARIANTS = new Set(['Title and points', 'Numbered', 'Numbers in boxes', 'Title at the side', 'Name beside points'])
+const ICON_VARIANTS = new Set(['Icon list', 'Icon boxes', 'Logo list', 'Logo boxes', 'Row of icons', 'Icon bands + picture'])
+const MAIN_POINT_DESIGNS = new Set(['Title and points', 'Numbered', 'Title at the side', 'Icon list', 'Icon boxes', 'Logo boxes', 'Row of icons'])
+const CARD_TYPES = new Set(['cards', 'grid', '2col', '3col', 'columns', 'smartart', 'contrast', 'compare'])
+const GRAPHIC_TYPES = new Set(['chart', 'barchart', 'piechart', 'linechart', 'equation', 'stats', 'sigmoid',
+  'flow', 'process', 'steps', 'pyramid', 'cycle', 'orgchart', 'conceptmap', 'system-map', 'mindmap', 'timeline', 'timetable'])
+
+function designFamily(design: Design): string {
+  const layout = design.layout
+  if (design.label === 'Quote' || layout === 'quote' || layout === 'image-quote') return 'Quote'
+  if (ICON_VARIANTS.has(design.label) || layout === 'iconrow') return 'Icons and logos'
+  if (LIST_VARIANTS.has(design.label) || layout === 'list' || layout === 'stmt-list') return 'Lists'
+  if (layout && CARD_TYPES.has(layout)) return 'Cards and boxes'
+  if ((layout && GRAPHIC_TYPES.has(layout)) || ['Stats', 'Timeline', 'Chart'].includes(design.label)) return 'Charts and graphics'
+  if (layout === 'table' || layout === 'table-outline' || design.label === 'Table') return 'Tables'
+  return 'Other designs'
+}
+
+export function groupDesigns(designs: readonly Design[]): Array<{ label: string; items: Design[] }> {
+  const byFamily = new Map<string, Design[]>()
+  for (const design of designs) {
+    const family = designFamily(design)
+    const group = byFamily.get(family)
+    if (group) group.push(design)
+    else byFamily.set(family, [design])
+  }
+  const rank = (label: string, items: Design[]): number => label === 'Quote' && items.some(item => item.preferredQuote) ? 0
+    : items.some(item => item.current) ? 1 : label === 'Lists' ? 2 : label === 'Icons and logos' ? 3 : 4
+  return [...byFamily].map(([label, items]) => ({ label, items }))
+    .sort((a, b) => rank(a.label, a.items) - rank(b.label, b.items))
+}
+
+/** Start with a card from each fitting family, then fill with its main variants. */
+export function designPictureOrder(designs: readonly Design[]): Design[] {
+  const groups = groupDesigns(designs)
+  const first = groups.map(group => group.items.find(design => design.current) ?? group.items[0])
+  const remaining = designs.filter(design => !first.includes(design))
+  const primary = (design: Design): number => MAIN_POINT_DESIGNS.has(design.label) ? 0
+    : LIST_VARIANTS.has(design.label) || ICON_VARIANTS.has(design.label) ? 1 : 2
+  return [...first, ...remaining.sort((a, b) => primary(a) - primary(b))]
+}
 
 export const option = (group: string, token: string): LayoutOptionChoice => ({ group, token })
 export type PictureSide = 'left' | 'right' | 'above'
@@ -54,6 +96,11 @@ export function panelEdit(text: string, slide: SlideRef, edit: PanelEdit, layout
   }
   const changesPlacement = edit.options?.some(choice => choice.group === 'title-display')
   const before = changesPlacement ? resetLayoutOptions(text, slide, ['title-placement', 'title-display']).outline : text
+  if (edit.layout === 'list' && edit.options?.some(choice => choice.group === 'list-style' && choice.token)) {
+    const edited = setLayoutOptions(before, slide, edit.options, 'list')
+    if (!preview) reportTriggerMergeWarnings(edited.warnings)
+    return edited.outline
+  }
   if (edit.layout && preview) return previewLayout(before, slide, edit.layout, edit.options)
   const form = edit.options?.length === 1 && edit.options[0].group === 'quote-form' ? edit.options[0] : null
   if (form) return setQuoteForm(text, slide, (form.token.replace(/^form=/, '') || 'auto') as QuoteFormChoice, layout).outline
@@ -137,10 +184,14 @@ export function designsFor(text: string, slide: SlideRef, row: ProjectionRow, mo
     }]
   }
   const own = model.board ? 'Board' : tokens['poll-type']?.startsWith('poll=') ? 'Poll' : DESIGN_PAGES[layout]
+  const shape = layout === 'quote' ? undefined : readSlideShape(text, slide)
+  const quote: Design[] = shape?.quotes
+    ? [{ label: 'Quote', layout: 'quote', why: 'This slide contains a quotation', preferredQuote: shape.fullQuotation }] : []
   const candidates = !model.board && !tokens['poll-type'] && layout !== 'carousel'
     ? listLayoutCandidates(text, slide, hasLogos) : null
   if (own && !candidates && layout !== 'carousel') return [
     { label: own, why: 'What this slide is now', current: true },
+    ...quote,
     { label: 'Title and points', unavailable: 'Needs a list of points' }
   ]
   if (layout === 'carousel') return [
@@ -158,7 +209,8 @@ export function designsFor(text: string, slide: SlideRef, row: ProjectionRow, mo
   }
   const listStyle = tokens['list-style'] ?? ''
   const form = tokens['iconlist-variant'] || (row.bullet_count > 3 ? 'iconlist=list' : 'iconlist=boxes')
-  const unpinnedListStyle = (style: string): string => (style === 'plainlist' ? '' : style) === model.deckListStyle ? '' : style
+  const unpinnedListStyle = (style: string): string => style === 'plainlist' && row.has_pinned_point_icons ? style
+    : (style === 'plainlist' ? '' : style) === model.deckListStyle ? '' : style
   const points = (style: string, variant = '', where: 'top' | 'side' = 'top', side = 'image=right'): PanelEdit => ({
     ...(layout !== 'list' ? { layout: 'list' } : {}),
     options: [...placement(where, 'list'), option('list-style', unpinnedListStyle(style)), option('iconlist-variant', variant),
@@ -168,22 +220,25 @@ export function designsFor(text: string, slide: SlideRef, row: ProjectionRow, mo
     label, why, ...points(style, variant, where, side),
     current: isPointListLayout(layout) &&
       (where === 'side' ? row.title_layout === 'left' : row.title_layout === 'top') &&
-      listStyle === (style === 'plainlist' ? '' : style) && (!variant || form === variant) &&
+      (listStyle === style || (style === 'plainlist' && !listStyle)) && (!variant || form === variant) &&
       (!hasPicture || (pictureSide !== null && `image=${pictureSide}` === side))
   })
+  const iconBoxes = list(hasPicture ? 'Icon bands + picture' : 'Icon boxes', 'One box per point', 'iconlist', 'iconlist=boxes')
   const designs: Design[] = [
+    ...quote,
     list(POINT_DESIGN_NAMES.list, 'The plain start', 'plainlist'),
     ...(hasLogos ? [
       list('Logo list', 'These names have logos', 'logolist', 'iconlist=list'),
       list('Logo boxes', 'One box per name', 'logolist', 'iconlist=boxes')
     ] : []),
-    list(hasPicture ? 'Icon bands + picture' : 'Icon boxes', 'One box per point', 'iconlist', 'iconlist=boxes'),
+    ...(row.bullet_count > 1 || iconBoxes.current ? [iconBoxes] : []),
     list(POINT_DESIGN_NAMES.iconlist, 'An icon beside each point', 'iconlist', 'iconlist=list'),
     ...(hasPicture ? [
       list('Picture on the left', 'Picture first, then points', 'iconlist', 'iconlist=list', 'top', 'image=left'),
       ...(row.bullet_count > 0 || layout === 'iconrow' ? [pictureAbove] : [])
     ] : []),
-    list(POINT_DESIGN_NAMES.numbered, 'When the order matters', 'numbered'),
+    list(POINT_DESIGN_NAMES.numbered, 'When the order matters', 'numbered', 'iconlist=list'),
+    list('Numbers in boxes', 'One numbered box per point', 'numbered', 'iconlist=boxes'),
     ...(!hasPicture ? [{ label: 'Row of icons', why: 'Light, no boxes', layout: 'iconrow', current: layout === 'iconrow' }] : []),
     list('Title at the side', 'A coloured panel for the title', 'plainlist', '', 'side')
   ]
@@ -199,6 +254,7 @@ export function designsFor(text: string, slide: SlideRef, row: ProjectionRow, mo
       'Logo list': { layout: 'list', selector: '.feature-list:not(.fl-plain)' },
       'Logo boxes': { layout: 'list', selector: '.fl-cards:not(.fl-numbered)' },
       Numbered: { layout: 'list', selector: '.fl-numbered', title: 'top' },
+      'Numbers in boxes': { layout: 'list', selector: '.fl-numbered.fl-cards', title: 'top' },
       'Title at the side': { layout: 'list', selector: '.fl-plain', title: 'left' }
     }
     const words = candidates[0].check.words
@@ -216,7 +272,7 @@ export function designsFor(text: string, slide: SlideRef, row: ProjectionRow, mo
         structure: candidate.structure, why: candidate.whatChanges, current, unavailable: candidate.reason,
         check: current || candidate.reason ? undefined : candidate.check }]
     })
-    const all = [...inherited, ...other]
+    const all = [...quote, ...inherited, ...other]
     if (!all.some(design => design.current)) {
       const entry = LAYOUTS.find(item => item.name === layout)
       const label = own ?? entry?.label ?? 'Current design'
@@ -229,7 +285,7 @@ export function designsFor(text: string, slide: SlideRef, row: ProjectionRow, mo
 
   const fits = canTakeAllLayouts(text, slide)
   const suggested = suggestLayouts(text, slide)
-  const represented = new Set(['list', 'numbered', 'iconlist', 'iconrow', 'logolist'])
+  const represented = new Set(['list', 'numbered', 'iconlist', 'iconrow', 'logolist', ...(quote.length ? ['quote'] : [])])
   for (const candidate of suggested) {
     if (represented.has(candidate.layout)) continue
     const entry = LAYOUTS.find(item => item.name === candidate.layout)

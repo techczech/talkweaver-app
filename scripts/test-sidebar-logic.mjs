@@ -3,8 +3,10 @@
 // the renderer has no TS test runner. (Same convention as scripts/test-selector-logic.mjs.)
 
 function topicOf(talk, vaultRoot) {
-  let rel = talk.path.startsWith(vaultRoot) ? talk.path.slice(vaultRoot.length) : talk.path
-  rel = rel.replace(/^\/+/, '')
+  const path = talk.path.replaceAll('\\', '/').replace(/\/+$/, '')
+  const root = vaultRoot.replaceAll('\\', '/').replace(/\/+$/, '')
+  if (path === root) return ''
+  const rel = (path.startsWith(root + '/') ? path.slice(root.length) : path).replace(/^\/+/, '')
   const parts = rel.split('/')
   parts.pop()
   return parts.join('/')

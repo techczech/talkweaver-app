@@ -120,7 +120,7 @@ export function createVideoPackage(deps: VideoPackDeps) {
         }).join('\n\n')
         const documents: Record<string,string> = {
           'PROMPT.md':prompt,'AGENTS.md':brief,'CLAUDE.md':'@./AGENTS.md\n',
-          'outline.md':selected.map(s=>s.markdown || `# ${s.title} {${s.layout}}`).join('\n\n'),
+          'outline.md':selected.map(s=>s.markdown || `# ${s.title}`).join('\n\n'),
           'marks.json':json(marks),'words.json':json(words.map(w=>({...w,start:w.start/1000,end:w.end/1000}))),
           'animate.json':json(choices),
           'transcript.md':transcript,'look/tokens.css':source.tokensCss,'look/deck.json':json({...source.look,sections:Array.isArray(source.look?.sections)?source.look.sections.filter((s:{slideId?:string})=>selected.some(row=>row.id===s.slideId)):[]}),

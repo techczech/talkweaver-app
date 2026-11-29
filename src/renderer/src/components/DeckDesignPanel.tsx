@@ -10,6 +10,7 @@ import {
   type SurfaceFieldModel,
   type SurfaceOptionModel
 } from '../../../shared/metadata-surfaces'
+import { SplitTalkTitleButton } from './SplitTalkTitleButton'
 import { ensureMetadataDefaults } from '../lib/metadata-defaults'
 import { parseFrontmatterPairs, type FrontmatterEdit } from '../../../shared/frontmatter-editor'
 
@@ -49,6 +50,8 @@ export default function DeckDesignPanel({ outlineContent, metadata, onSave, page
       .map((group) => ({ ...group, fields: group.fields.filter((field) => haystack(group.label, field).includes(needle)) }))
       .filter((group) => group.fields.length > 0)
   }, [model, query])
+  const titleField = editableFields.find(field => field.key === 'title')
+  const subtitleField = editableFields.find(field => field.key === 'subtitle')
   const current = editableFields.map(field => ({ key: field.key, value: metadata.value(field) }))
   const fillEdits = applyMetadataDefaults(current, appDefaults, { mode: 'fill-missing', registry: METADATA_REGISTRY }).edits
   const fillableCount = fillEdits.length
@@ -64,6 +67,10 @@ export default function DeckDesignPanel({ outlineContent, metadata, onSave, page
           value={metadata.value(field)}
           appDefault={appDefaults[field.key] ?? ''}
           showKey={false}
+          titleDraft={field.key === 'title' && metadata.titleDraft}
+          titleSplit={field.key === 'title' && titleField && subtitleField ? <SplitTalkTitleButton
+            title={metadata.value(titleField)} subtitle={metadata.value(subtitleField)} disabled={metadata.busy}
+            onSplit={(title, subtitle) => metadata.splitTitle(title, subtitle, metadata.value(titleField).trim(), [titleField, subtitleField])} /> : null}
           onChoose={value => metadata.choose(field, value)}
           onType={value => metadata.type(field, value, field.control === 'map')}
           onCommit={retry => { metadata.commitText(field.key, retry ? field : undefined) }}
@@ -138,8 +145,9 @@ export default function DeckDesignPanel({ outlineContent, metadata, onSave, page
   }
 }
 
-function FieldRow({ field, value, appDefault, showKey, onChoose, onType, onCommit }: {
+function FieldRow({ field, value, appDefault, showKey, onChoose, onType, onCommit, titleDraft, titleSplit }: {
   field: SurfaceFieldModel; value: string; appDefault: string; showKey: boolean
+  titleDraft: boolean; titleSplit: React.ReactNode
   onChoose: (value: string) => void; onType: (value: string) => void; onCommit: (retry?: boolean) => void
 }) {
   const id = `deck-${field.key}`
@@ -148,6 +156,7 @@ function FieldRow({ field, value, appDefault, showKey, onChoose, onType, onCommi
     <div style={S.field}>
       <div style={S.fieldHeader}>
         <label htmlFor={id} style={S.label}>{field.label}</label>
+        {titleDraft && <span id={`${id}-draft`} role="status" style={S.note}>typed, not saved</span>}
         {showKey && <code style={S.key}>{field.key}</code>}
         {field.readOnly && <span style={S.lock}><Lock size={11} aria-hidden="true" /> read-only</span>}
         {canUseDefault && (
@@ -180,6 +189,7 @@ function FieldRow({ field, value, appDefault, showKey, onChoose, onType, onCommi
                 <div style={S.inputRow}>
                   <input
                     id={id}
+                    aria-describedby={titleDraft ? `${id}-draft` : undefined}
                     type={field.control === 'url' ? 'url' : field.control === 'number' ? 'number' : 'text'}
                     value={value}
                     placeholder={appDefault ? `${appDefault} (your default)` : field.placeholder}
@@ -191,6 +201,7 @@ function FieldRow({ field, value, appDefault, showKey, onChoose, onType, onCommi
                   {field.unit && <span style={S.unit}>{field.unit}</span>}
                 </div>
               )}
+      {titleSplit}
     </div>
   )
 }

@@ -18,7 +18,7 @@ try {
     'the chart editor exposes one outline row per authored list item'
   )
   assert.match(
-    editor.element.querySelector('.oe-chart-preview')?.innerHTML ?? '',
+    editor.element.querySelector('.slide-content')?.innerHTML ?? '',
     /class="chart-cols/,
     'the chart editor uses the shared bar-chart renderer for its live preview'
   )
@@ -31,7 +31,7 @@ try {
     'editing one value changes only that authored list line'
   )
   assert.match(
-    editor.element.querySelector('.oe-chart-preview')?.innerHTML ?? '',
+    editor.element.querySelector('.slide-content')?.innerHTML ?? '',
     />99</,
     'the chart preview immediately reflects the edited value'
   )

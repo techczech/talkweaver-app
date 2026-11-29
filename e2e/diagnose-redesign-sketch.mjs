@@ -182,7 +182,7 @@ try {
   await page.locator('#talk-title').fill('Garden Supplies')
   await button('Create').click()
   await page.locator('.workspace-view-titlebar').getByRole('button', { name: 'Garden Supplies', exact: true }).waitFor()
-  await page.getByRole('tab', { name: 'Talks', exact: true }).click()
+  await page.getByRole('navigation', { name: 'Talk location' }).getByRole('button', { name: 'Vault', exact: true }).click()
   await openTalkByTitle(page, 'Community Garden Update')
   await page.locator('.workspace-view-titlebar').getByRole('button', { name: 'Community Garden Update', exact: true }).waitFor()
   await button(/^Slide Scratchpad, \d+\. Expand/).click()

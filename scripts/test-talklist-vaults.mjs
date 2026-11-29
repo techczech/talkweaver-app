@@ -6,7 +6,7 @@ import { buildTree } from '../src/renderer/src/components/talkTreeNav.ts'
 import { collapseId, flattenTree } from '../src/renderer/src/components/talklist/model.ts'
 import { buildLayout, partitionGroups } from '../src/renderer/src/components/talklist/window.ts'
 import {
-  decodeFocus, drilledRows, encodeFocus, rowVaultId, sectionRows, talksByVault, vaultIdOfTalk
+  drilledRows, rowVaultId, sectionRows, talksByVault, vaultIdOfTalk
 } from '../src/renderer/src/components/talklist/vaultSections.ts'
 
 let passed = 0
@@ -70,12 +70,6 @@ test('drilling into a folder shows that vault folder alone', () => {
 test('rows know their vault', () => {
   const rows = sectionRows({ vaults: [A, B], trees, collapsed: new Set(), sectionCollapsed: new Set() })
   assert.deepEqual(rows.map((r) => rowVaultId(r, [A, B])), ['a', 'a', 'a', 'a', 'b', 'b', 'b'])
-})
-test('focus survives encoding for the sidebar-tab round trip', () => {
-  assert.deepEqual(decodeFocus(encodeFocus({ vaultId: 'v-1', path: 'x/y' })), { vaultId: 'v-1', path: 'x/y' })
-  assert.equal(encodeFocus(null), '')
-  assert.equal(decodeFocus(''), null)
-  assert.equal(decodeFocus('x/y'), null)
 })
 test('flattenTree without a vault id keeps the picker keys (f:<path>)', () => {
   const rows = flattenTree(trees.get('a'), new Set())

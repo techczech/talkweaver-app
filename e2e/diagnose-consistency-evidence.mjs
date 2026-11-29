@@ -13,7 +13,7 @@ const [W, H] = (opt('size') ?? '1280x800').split('x').map(Number)
 const OUT = resolve(opt('out') ?? 'evidence-out')
 mkdirSync(OUT, { recursive: true })
 const world = await launchWorld({ width: W, height: H, viewMode: 'markdown' })
-const { page, command, sleep, rcTab, sideTab } = world
+const { page, command, sleep, rcTab, showVault, showSlides } = world
 const log = []
 const note = (state, text) => { log.push(`${state}: ${text}`); console.log(`[evidence] ${state}: ${text}`) }
 const shot = async (state, target = page) => { await target.screenshot({ path: join(OUT, `${state}.png`) }); note(state, 'saved') }
@@ -22,12 +22,12 @@ const inspector = async () => { if (await rcTab('inspector').count()) await rcTa
 
 await world.openTalk('TalkWeaver Layout Showcase'); await sleep(500)
 await inspector()
-await sideTab(/^Talks$/).click().catch(() => {}); await sleep(500)
+await showVault().catch(() => {}); await sleep(500)
 await shot('main-inspector')   // the main window, Slides view, right sidebar on the Inspector
 await shot('talks-tab')
-await sideTab(/Slide outline/).click(); await sleep(900)
+await showSlides(); await sleep(900)
 await shot('slide-outline')
-await sideTab(/^Talks$/).click().catch(() => {}); await sleep(400)
+await showVault().catch(() => {}); await sleep(400)
 // The two dialogs before; the Talk tab after (Metadata… also opens its Advanced part): reached through the same two commands.
 for (const [state, id] of [['deck-design', 'deck-design'], ['metadata', 'metadata']]) {
   await command(id); await sleep(1200)
@@ -51,14 +51,14 @@ await shot('vault-gallery')
 await page.keyboard.press('Escape'); await sleep(700)
 note('vault-gallery', (await page.locator('.vault-gallery').count()) ? 'Esc did NOT leave the gallery' : 'Esc left the gallery')
 if (await page.locator('.vault-gallery').count()) { await page.getByRole('button', { name: /Return to talk|Back to/ }).first().click().catch(() => {}); await sleep(600) }
-await sideTab(/Slide outline/).click(); await sleep(500)
+await showSlides(); await sleep(500)
 await page.locator('button.so-slide').nth(2).click().catch(() => {}); await sleep(700)
 await command('focus-slide'); await sleep(1500)
 await shot('slide-focus')
 await page.keyboard.press('Escape'); await sleep(700)
 note('slide-focus', (await page.locator('.lt-focus').count()) ? 'Esc did NOT leave focus' : 'Esc left focus')
 await settleTop()
-await sideTab(/^Talks$/).click().catch(() => {}); await sleep(300)
+await showVault().catch(() => {}); await sleep(300)
 await command('pathways'); await sleep(1500)
 await shot('pathways')
 await settleTop(); await sleep(500)

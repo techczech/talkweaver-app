@@ -15,6 +15,12 @@ const sourcePath = join(compiler, presenterTemplateSource)
 const outputPath = join(compiler, presenterTemplateOutput)
 const marker = '/*DECK_STYLES*/'
 const endMarker = '/*END_DECK_STYLES*/'
+const chartPreviewPath = join(repo, 'src/renderer/src/chart-preview.generated.css')
+const chartStyles = [
+  'layouts/charts.css', 'skin/charts.css', 'skin/zz-scene-stats-chart-table.css', 'overrides.css',
+  'skin/zz-x-ocean-00-tokens.css', 'skin/zz-x-ocean-10-layouts.css', 'skin/zz-x-ocean-40-pie.css',
+  'skin/zz-x-ocean-50-readability.css', 'skin/zz-x-ocean-70-section-colours.css', 'skin/zz-x-ocean-80-palettes.css'
+]
 
 export function layoutModulesInRegistryOrder() {
   const registry = readFileSync(join(repo, 'src/shared/layout-registry/entries.ts'), 'utf8')
@@ -22,8 +28,7 @@ export function layoutModulesInRegistryOrder() {
   return [...new Set(modules)]
 }
 
-export function buildDeckStyles() {
-  const files = deckStylesheetPaths(stylesDir)
+export function buildDeckStyles(files = deckStylesheetPaths(stylesDir)) {
   const blocks = []
   let sequence = 0
 
@@ -69,25 +74,37 @@ function currentTemplate() {
 }
 
 export async function writeDeckStyles() {
+  writeChartPreviewStyles()
   const source = readFileSync(sourcePath, 'utf8').replaceAll('\r\n', '\n')
   const next = await renderTemplateWithShortcutHelp(renderTemplateWithDeckStyles(source))
   if (next === currentTemplate()) return outputPath
-
   // Both generators publish a complete file. Parallel readers never see a half-written deck.
-  const temporary = `${outputPath}.${randomUUID()}.tmp`
+  writeGenerated(outputPath, next)
+  return outputPath
+}
+
+function writeChartPreviewStyles() {
+  const next = `/* Generated from the slide stylesheets by build-deck-styles.mjs. */\n@scope (.oe-chart-preview) {\n${buildDeckStyles(chartStyles.map(file => join(stylesDir, file)))}\n}\n`
+  try { if (readFileSync(chartPreviewPath, 'utf8') === next) return } catch (error) { if (error.code !== 'ENOENT') throw error }
+  writeGenerated(chartPreviewPath, next)
+}
+
+function writeGenerated(path, content) {
+  const temporary = `${path}.${randomUUID()}.tmp`
   const fd = openSync(temporary, 'wx')
   try {
-    try { writeFileSync(fd, next) } finally { closeSync(fd) }
-    renameSync(temporary, outputPath)
+    try { writeFileSync(fd, content) } finally { closeSync(fd) }
+    renameSync(temporary, path)
   } catch (error) {
     unlinkSync(temporary)
     throw error
   }
-  return outputPath
 }
 
 export async function ensurePresenterTemplate() {
-  return currentTemplate() === null ? writeDeckStyles() : outputPath
+  if (currentTemplate() === null) return writeDeckStyles()
+  writeChartPreviewStyles()
+  return outputPath
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {

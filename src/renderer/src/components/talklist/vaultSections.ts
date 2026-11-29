@@ -10,16 +10,6 @@ import { type RowRef, collapseId, emptyKey, flattenTree, vaultKey } from './mode
 /** Focus inside one vault's folder: the drill-in of the panel. */
 export type VaultFocus = { vaultId: string; path: string }
 
-const FOCUS_SEP = '\u001f'
-export function encodeFocus(focus: VaultFocus | null): string {
-  return focus && focus.path ? `${focus.vaultId}${FOCUS_SEP}${focus.path}` : ''
-}
-export function decodeFocus(raw: string | undefined): VaultFocus | null {
-  if (!raw) return null
-  const at = raw.indexOf(FOCUS_SEP)
-  return at > 0 && at < raw.length - 1 ? { vaultId: raw.slice(0, at), path: raw.slice(at + 1) } : null
-}
-
 /** The vault a talk lives in: its stamped vaultId, else the first open vault. */
 export function vaultIdOfTalk(talk: TalkInfo, vaults: VaultView[]): string | null {
   return talk.vaultId ?? vaults.find((v) => v.open && !v.unavailable)?.id ?? null

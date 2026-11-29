@@ -34,8 +34,11 @@ const { createPrepareTalkOffThread } = await src('src/main/prepare-talk-off-thre
 const { forkNodeCompileChild } = await src('scripts/lib/node-compile-child.mjs')
 const { previewVariantBytes: previewVariant, usablePreviewVariant, createPreviewVariantFiles, writePreviewVariant, regularVariantFile, openPreviewVariant, validateVariantFolder } = await src('src/main/preview-variant.ts')
 const { prepareSearchRows } = await src('src/main/search-rows-off-process.ts')
+const { createSearchIndexPersistence } = await src('src/main/search-index-persistence.ts')
 const { writeGeneratedFile, writeTextInSlices } = await src('src/main/generated-file-write.ts')
 const { markSlidePreviewHtml } = await src('src/shared/slide-preview.ts')
+const { talkDesignSamples } = await src('src/shared/talk-design-samples.ts')
+const { editFrontmatterText } = await src('src/shared/frontmatter-editor.ts')
 const { replaceRemoteEmbedFrames } = await src('src/main/embed-preview-policy.ts')
 
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
@@ -63,6 +66,51 @@ try {
     assert.deepEqual(answer.model, {}, 'a rowsOnly answer carries no model (no deck reaches the main process)')
     assert.equal(answer.preview, undefined, 'and no preview')
     assert.equal(answer.previewKey, undefined, 'and no preview key')
+
+    const live = await compile({
+      compilerDir, outlinePath, text: outline('Live editor'), slug: 'talk', editor: true,
+      options: { allowedAssetRoots: [vault] }
+    })
+    assert.deepEqual(Object.keys(live.model), ['fullHtml'], 'media and the complete model stay in the compiler')
+    assert.equal(live.markedEditorPreview, true)
+    assert.match(live.model.fullHtml, /data-tw-paint-ready/)
+    assert.equal(live.previewReady, undefined, 'editor compiles create no file')
+
+    const contextualText = ['---', 'outline_version: 2', '---', '', '### A', '{id=a}', '', 'Other slide.', '',
+      '### B', '{reveal}{id=b}', '', '- First point', '- Second point'].join('\n')
+    const contextual = await compile({
+      compilerDir, outlinePath, text: contextualText, slug: 'talk',
+      options: { allowedAssetRoots: [vault] },
+      authoringSlide: { slideId: 'b', contextual: true, thumbnail: true }
+    })
+    assert.deepEqual(contextual.rows?.map(row => row.slide_id), ['b'])
+    assert.match(contextual.model.fullHtml, /<section class="slide[^"]*"[^>]*data-id="b"/)
+    assert.doesNotMatch(contextual.model.fullHtml, /Other slide\./)
+    assert.equal(contextual.previewReady, undefined)
+
+    const samples = talkDesignSamples([
+      '---', 'title: Orchard report', 'outline_version: 2', '---', '', '## Harvest', '',
+      '### Dense timeline', '{timeline}', '', '- 1992–1993: First year', '- 2002–2003: Last year', '',
+      '### Sorting the harvest', '', 'Put the green crates on the left.', ''
+    ].join('\n'), 'Orchard report')
+    const options = { allowedAssetRoots: [vault] }
+    for (const [sample, edit, text, stamp] of [
+      [samples.theme, { key: 'palette', value: 'forest' }, 'Orchard report', /data-palette="forest"/],
+      [samples.titles, { key: 'title_look', value: 'tab-strip' }, 'Sorting the harvest', /class="title-strip"/]
+    ]) {
+      const rendered = await compile({
+        compilerDir, outlinePath, slug: 'talk', options, text: editFrontmatterText(sample.text, [edit]),
+        authoringSlide: { slideId: sample.id, thumbnail: true, contextual: true, illustration: true }
+      })
+      const sections = [...rendered.model.fullHtml.matchAll(/<section class="slide active"[^>]*>/g)]
+      assert.equal(sections.length, 1, 'only the illustrative slide is rendered')
+      assert.ok(sections[0][0].includes('data-nav-title="' + text + '"'))
+      assert.match(rendered.model.fullHtml, stamp)
+      assert.doesNotMatch(rendered.model.fullHtml, /1992–1993/)
+      assert.match(rendered.model.fullHtml, /data-tw-illustration/)
+      assert.doesNotMatch(rendered.model.fullHtml, /window\.__deckBeats/, 'the design sample does not load the deck runtime')
+      assert.equal(rendered.previewReady, undefined)
+    }
 
     // A job without its vault's roots is refused, as every compile is.
     await assert.rejects(compile({ compilerDir, outlinePath, text: outline('x'), slug: 'talk', rowsOnly: true, options: { projectionsOnly: true } }))
@@ -507,6 +555,28 @@ try {
     await writeGeneratedFile(path, big)
     await watching
     assert.ok(!seen.has('partial') && !seen.has('missing'), `a reader sees the old or the new file, never part of one (saw ${[...seen].join(', ')})`)
+  }
+  {
+    const path = join(base, 'search-index.json')
+    const rows = new Map([['talk.md', { rows: [{ title: 'Initial' }] }]])
+    const initial = JSON.stringify(Object.fromEntries(rows))
+    await writeFile(path, initial)
+    const original = await lstat(path)
+    const errors = []
+    const writer = createSearchIndexPersistence(() => path, () => rows, { intervalMs: 60, onError: error => errors.push(error) })
+    writer.loaded(initial)
+    writer.schedule()
+    await wait(120)
+    assert.equal((await lstat(path)).ino, original.ino, 'unchanged index is never replaced')
+    rows.set('talk.md', { rows: [{ title: 'Edits' }] })
+    writer.schedule()
+    await wait(15)
+    rows.set('talk.md', { rows: [{ title: 'Latest revision' }] })
+    writer.schedule()
+    await wait(120)
+    assert.deepEqual(JSON.parse(await readFile(path, 'utf8')), Object.fromEntries(rows))
+    assert.ok(!(await readdir(base)).some(name => name.startsWith('search-index.json.')), 'only the atomic destination survives')
+    assert.deepEqual(errors, [])
   }
   console.log('main offload: all checks passed')
 } finally {

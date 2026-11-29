@@ -90,6 +90,8 @@ const authored = [
 ]
 const fill = applyMetadataDefaults(authored, defaults, { mode: 'fill-missing' })
 assert.deepEqual(fill.skipped, ['author'], 'an authored value is skipped, and reported as skipped')
+assert.deepEqual(applyMetadataDefaults([], { triggers: '{list} numbered reveal' }, { mode: 'fill-missing' }).edits,
+  [{ key: 'triggers', aliases: [], value: 'reveal' }], 'Fill missing preserves ordinary options and leaves layout implicit')
 assert.deepEqual(
   fill.edits.map((edit) => [edit.key, edit.value]),
   [['affiliation', 'University of Oxford'], ['font', 'gill-sans'], ['license', 'by-sa']],

@@ -25,6 +25,9 @@ import {
   type MetadataVocabulary
 } from './metadata-registry.ts'
 import { INPUT_OVERRIDES, SWATCHES } from './layout-registry/deck-options.ts'
+import { authoredLayoutDecision, impliedListStyle } from '../../compiler/scripts/lib/authored-layout.mjs'
+import { parseHeadingAttrs } from '../../compiler/scripts/lib/02-triggers-layout.mjs'
+import { tokenizeTriggerBody } from '../../compiler/scripts/lib/trigger-tokenizer.mjs'
 
 /**
  * What a surface must render for a field. `segmented` and `select` are both pickers — the split is
@@ -414,7 +417,13 @@ export function applyMetadataDefaults(
   const skipped: string[] = []
   for (const entry of defaultableSurfaceEntries(registry)) {
     if (only && !only.has(entry.key)) continue
-    const value = typeof stored[entry.key] === 'string' ? stored[entry.key].trim() : ''
+    const storedValue = typeof stored[entry.key] === 'string' ? stored[entry.key].trim() : ''
+    const value = entry.key === 'triggers' && options.mode === 'fill-missing'
+      ? tokenizeTriggerBody(storedValue.replace(/[{}]/g, ' ')).filter(token => {
+          const { attrs } = parseHeadingAttrs('{' + token.source + '}')
+          return !authoredLayoutDecision(attrs, Object.keys(attrs)) && !impliedListStyle(attrs) && attrs.id == null
+        }).map(token => token.source).join(' ')
+      : storedValue
     if (value === '') continue
     const spellings = [entry.key, ...(entry.aliases ?? [])]
     const existing = spellings.map(key => pairs.find(pair => pair.key === key)).find(Boolean)

@@ -267,7 +267,10 @@ export function listVersions(vaultRoot, id) {
 }
 
 export function headVersion(vaultRoot, id) {
-  return listVersions(vaultRoot, id)[0] ?? null;
+  const dir = ledgerDir(vaultRoot, id);
+  if (!existsSync(dir)) return null;
+  const file = readdirSync(dir).reduce((latest, entry) => entry.endsWith(".md") && entry > latest ? entry : latest, "");
+  return file ? { file, ...parseVersion(readFileSync(join(dir, file), "utf8")) } : null;
 }
 
 const canon = (md) => normalizeDepth(md).replace(/\n+$/, "");
@@ -288,16 +291,15 @@ export function recordOutlineSave(vaultRoot, outlinePath, content, { now = Date.
       continue;
     }
     try {
-      const versions = listVersions(vaultRoot, slide.id);
-      const head = versions[0] ?? null;
+      const head = headVersion(vaultRoot, slide.id);
       const body = canon(slide.markdown);
       if (head && head.markdown === body) { result.unchanged.push(slide.id); continue; }
       const dir = ledgerDir(vaultRoot, slide.id);
       mkdirSync(dir, { recursive: true });
       const coalesce = Boolean(head && !head.sealed && head.talk === talk && now - head.savedAt < COALESCE_WINDOW_MS);
       // Coalescing replaces the head file, so its lineage must ride along or it is lost.
-      const lineage = versions.length === 0 ? (lineageHints?.get(slide.id) ?? null) : (coalesce ? head.lineage : null);
-      const origin = versions.length === 0 ? (originHints?.get(slide.id) ?? null) : (coalesce ? head.origin : null);
+      const lineage = !head ? (lineageHints?.get(slide.id) ?? null) : (coalesce ? head.lineage : null);
+      const origin = !head ? (originHints?.get(slide.id) ?? null) : (coalesce ? head.origin : null);
       let savedAt = now;
       let file = versionFileName(savedAt, talk);
       // Appends must never overwrite an existing (possibly sealed) same-second file;

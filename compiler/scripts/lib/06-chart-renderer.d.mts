@@ -24,3 +24,5 @@ export function parseChartItems(
 ): Omit<ParsedChartList, 'invalidLines'>
 
 export function parseChartListSource(source: string): ParsedChartList
+
+export function withOceanBarWidths(html: string): string
