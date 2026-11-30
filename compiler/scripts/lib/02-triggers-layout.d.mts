@@ -10,6 +10,7 @@ export function isBareUrl(text: unknown): boolean
 export const PARAGRAPH_STOP_RE: RegExp
 /** A heading's own icon: the authored groups that hold an `icon=` token, and the value of the last one (null: none or empty). */
 export function headingIconGroups(raw: string): { key: string | null; groups: Array<{ start: number; end: number }> }
+export function isVideoEmbedUrl(rawSrc: unknown): boolean
 export function normalizeEmbedUrl(rawSrc: unknown): string
 export function titleRegimeForLayout(layout: string): string
 export function titlePlacementFor(options: {

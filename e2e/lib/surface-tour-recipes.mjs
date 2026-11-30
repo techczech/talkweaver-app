@@ -4,6 +4,7 @@
 // delivered Run with recording, questions, reactions, polls and a board; a planned Run; a Run with pre-work answers
 // and a published page; a conflict copy; scratch material. A recipe is { cmd } (a registry command), { run(t) } (the
 // clicks), { skip } (never opened, with the reason), plus optional { verify(t, ctx) } and { observe: /regex/ }.
+import { runInMain } from './main-process-evaluate.mjs'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { openVaultStorage } from './vault-storage.mjs'
@@ -208,7 +209,7 @@ R['toasts'] = { manyOk: true, run: async (t) => {
 // ---- native menus and dialogs ------------------------------------------------------------------------------------
 for (const [id, label] of [['menubar-talkweaver', 'TalkWeaver'], ['menubar-file', 'File'], ['menubar-edit', 'Edit'], ['menubar-slide', 'Slide'], ['menubar-talk', 'Talk'], ['menubar-view', 'View'], ['menubar-present', 'Present'], ['menubar-window', 'Window'], ['menubar-help', 'Help']]) {
   R[id] = { run: async (t) => {
-    const menu = await t.app.evaluate(() => globalThis.__tourMenu?.() ?? null)
+    const menu = await runInMain(t.app, () => globalThis.__tourMenu?.() ?? null)
     const top = (menu ?? []).find((m) => m.label === label)
     const flat = (items) => (items ?? []).map((i) => i.type === 'separator' ? '—' : `${i.label}${i.accelerator ? ' (' + i.accelerator + ')' : ''}${i.submenu ? ' ▸ ' + flat(i.submenu).join(' / ') : ''}`)
     t.skip(`native macOS menu bar: an operating system menu that cannot be screenshotted headlessly. Items read from the app's menu: ${top ? flat(top.submenu).join(' | ').slice(0, 600) : 'menu not found'}`)

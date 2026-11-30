@@ -1,4 +1,5 @@
 // ADR-0045 IN1, IN2, TD1, CA1 and CA2. Hidden Electron, synthetic talk and real writer.
+import { evaluateMain, runInMain } from './lib/main-process-evaluate.mjs'
 import assert from 'node:assert/strict'
 import { openTalkByTitle } from './lib/talklist.mjs'
 import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
@@ -55,17 +56,17 @@ try {
     void window.recordRightPanelNotice(event.detail.message)
   }))
   // Returning from an external editor rechecks the file even while this synthetic window is hidden.
-  const returnToTalk = () => app.evaluate(({ BrowserWindow }) => {
+  const returnToTalk = () => runInMain(app, ({ BrowserWindow }) => {
     for (const win of BrowserWindow.getAllWindows()) win.emit('focus')
   })
   const errors = []
   page.on('pageerror', error => { errors.push(error.message); console.error(error.message) })
   page.setDefaultTimeout(20000)
-  await app.evaluate(({ BrowserWindow, session }) => {
+  await runInMain(app, ({ BrowserWindow, session }) => {
     session.defaultSession.webRequest.onBeforeRequest({ urls: ['http://*/*', 'https://*/*'] }, (_request, reply) => reply({ cancel: true }))
     for (const win of BrowserWindow.getAllWindows()) win.setContentSize(1440, 900)
   })
-  assert.ok(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().every(win => !win.isVisible())))
+  assert.ok(await evaluateMain(app, ({ BrowserWindow }) => BrowserWindow.getAllWindows().every(win => !win.isVisible())))
   await openTalkByTitle(page, 'Garden meeting')
   const inspector = page.locator('.tw-inspector')
   await inspector.waitFor()
@@ -190,6 +191,7 @@ try {
   await returnToTalk()
   const review = page.getByRole('dialog', { name: /Three priorities.*changed outside TalkWeaver/ })
   await review.waitFor({ timeout: 60_000 })
+  await review.getByRole('button', { name: 'Show full text', exact: true }).click()
   assert.match(await review.locator('.tw-review-diff ins').innerText(), /icon=lucide:wrench/)
   assert.doesNotMatch(await review.locator('.tw-review-diff del').innerText(), /icon=lucide:wrench/)
   assert.equal(disk(), changed, 'reading and drawing the disk review makes no write')

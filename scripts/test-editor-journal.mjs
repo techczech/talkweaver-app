@@ -3,12 +3,12 @@ import { spawn } from 'node:child_process'
 import { once } from 'node:events'
 import fs from 'node:fs/promises'
 import { createInterface } from 'node:readline'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { test } from 'node:test'
-import { recoveryPathHash } from '../src/main/outline-recovery.ts'
-import { createEditorJournal, editorTextHash } from '../src/main/editor-journal.ts'
+import { createOutlineRecovery, recoveryPathHash } from '../src/main/outline-recovery.ts'
+import { createEditorJournal, editorTextHash, recoveryTalkIdentity } from '../src/main/editor-journal.ts'
 import { stageTextAtomicAsync } from '../src/main/atomic-file.ts'
 
 const fixture = mkdtempSync(join(tmpdir(), 'tw-journal-'))
@@ -60,11 +60,11 @@ try {
     now++
     await store.save(input, String(i))
   }
-  assert.equal(archived().length, 20)
+  assert.equal(archived().length, 20, 'rapid edits retain only the newest 20 versions in this hour')
   assert.equal((await store.read(outlinePath))?.text, '24')
-  now += 7 * 24 * 60 * 60_000 + 100
+  now += 30 * 24 * 60 * 60_000 + 60_000
   await store.prune()
-  assert.deepEqual(archived(), [], 'history older than a week is pruned')
+  assert.equal(archived().length, 20, 'old history over the count limit is pruned')
   assert.equal((await store.read(outlinePath))?.text, '24', 'the current unsaved draft survives history pruning')
   await store.discard(outlinePath)
   assert.equal((await store.read(outlinePath)), null)
@@ -166,6 +166,121 @@ testMove('an interrupted offer rekey writes its destination owner first and resu
   assert.equal((await reopened.offered(to, baseHash)), null)
 })
 
+testMove('reusing a path cannot read or dismiss a moved talk’s pending offer', async ({dir, store, from, to, later}) => {
+  await store.freeze(from, { text: 'first talk', savedAt: 1 }, baseHash)
+  const file = readdirSync(offerFolder(dir, from)).find(name => name.startsWith('1-'))
+  const blocked = join(offerFolder(dir, to), file)
+  mkdirSync(blocked, { recursive: true })
+  await assert.rejects(store.rekey(from, to))
+  const reopened = createEditorJournal(dir)
+  assert.equal(await reopened.offered(from, baseHash), null, 'a new occupant never sees the old talk’s offer')
+  assert.equal(await reopened.dismissOffer(from, file.slice(0, -5)), false)
+  await reopened.freeze(from, { text: 'second talk', savedAt: 2 }, baseHash)
+  assert.equal((await reopened.offered(from, baseHash))?.text, 'second talk')
+  assert.equal((await reopened.offered(to, baseHash))?.text, 'first talk')
+  assert.equal(await reopened.offered(to, baseHash, (await reopened.offered(from, baseHash)).id), null)
+  await assert.rejects(reopened.rekey(from, later))
+  rmSync(blocked, { recursive: true })
+  await createEditorJournal(dir).resumeMoves()
+  assert.equal((await reopened.offered(to, baseHash))?.text, 'first talk')
+  assert.equal((await reopened.offered(later, baseHash))?.text, 'second talk')
+})
+
+testMove('a recreated folder offers its earlier current and frozen drafts as copy-only', async ({dir, store, from, to}) => {
+  mkdirSync(dirname(from))
+  writeFileSync(from, 'disk bytes')
+  const oldId = await recoveryTalkIdentity(from)
+  await store.freeze(from, { text: 'earlier frozen text', savedAt: 1 }, baseHash, oldId)
+  const oldBucket = join(dir, 'offered', oldId)
+  const anchor = readdirSync(oldBucket).find(name => name.endsWith('.path.json'))
+  rmSync(join(oldBucket, anchor)) // A record written before path sidecars existed.
+  await store.save({ outlinePath: from, baseDiskHash: baseHash, appVersion: 'test', talkId: oldId }, 'current unsaved text')
+  renameSync(dirname(from), dirname(to))
+  mkdirSync(dirname(from))
+  writeFileSync(from, 'disk bytes')
+  const newId = await recoveryTalkIdentity(from)
+  assert.ok(oldId && newId && oldId !== newId)
+  const restarted = createEditorJournal(dir)
+  await restarted.freezeCurrent(from, () => false, newId)
+  assert.equal(await restarted.read(from), null)
+  const offers = []
+  for (let offer = await restarted.offered(from, baseHash, undefined, newId); offer;
+       offer = await restarted.offered(from, baseHash, undefined, newId)) {
+    assert.equal(offer.canRestore, false)
+    offers.push(offer.text)
+    assert.equal(await restarted.dismissOffer(from, offer.id, newId), true)
+  }
+  assert.deepEqual(offers, ['earlier frozen text', 'current unsaved text'])
+})
+
+testMove('a move to a different folder identity carries current and frozen drafts as copy-only', async ({dir, store, from, to}) => {
+  mkdirSync(dirname(from))
+  mkdirSync(dirname(to))
+  writeFileSync(from, 'disk bytes')
+  writeFileSync(to, 'same disk bytes, different folder')
+  const fromId = await recoveryTalkIdentity(from)
+  const toId = await recoveryTalkIdentity(to)
+  assert.ok(fromId && toId && fromId !== toId)
+  await store.freeze(from, { text: 'frozen before cross-volume move', savedAt: 1 }, baseHash, fromId)
+  await store.save({ outlinePath: from, baseDiskHash: baseHash, appVersion: 'test', talkId: fromId }, 'current before cross-volume move')
+  const restarted = createEditorJournal(dir, Date.now, recoveryTalkIdentity)
+  await restarted.rekey(dirname(from), dirname(to), { under: true })
+  assert.equal(await restarted.read(from), null)
+  assert.equal(await restarted.offered(from, baseHash, undefined, fromId), null)
+  const offers = []
+  for (let offer = await restarted.offered(to, baseHash, undefined, toId); offer;
+       offer = await restarted.offered(to, baseHash, undefined, toId)) {
+    assert.equal(offer.canRestore, false)
+    offers.push(offer.text)
+    assert.equal(await restarted.dismissOffer(to, offer.id, toId), true)
+  }
+  assert.deepEqual(offers, ['frozen before cross-volume move', 'current before cross-volume move'])
+})
+
+testMove('the same talk folder owns its offers after rename and restart', async ({dir, store, from, to}) => {
+  mkdirSync(dirname(from))
+  writeFileSync(from, 'disk bytes')
+  const talkId = await recoveryTalkIdentity(from)
+  assert.ok(talkId)
+  await store.freeze(from, { text: 'draft for the original talk', savedAt: 1 }, baseHash, talkId)
+  renameSync(dirname(from), dirname(to))
+  await createEditorJournal(dir, Date.now, recoveryTalkIdentity).rekey(from, to)
+  mkdirSync(dirname(from))
+  writeFileSync(from, 'disk bytes') // Even equivalent on-disk text cannot authorise the offer.
+  const newTalkId = await recoveryTalkIdentity(from)
+  assert.ok(newTalkId)
+  assert.notEqual(newTalkId, talkId)
+  assert.equal(await recoveryTalkIdentity(to), talkId)
+  const reopened = createEditorJournal(dir)
+  assert.equal(await reopened.offered(from, baseHash, undefined, newTalkId), null)
+  assert.equal((await reopened.offered(to, baseHash, undefined, talkId))?.text, 'draft for the original talk')
+})
+
+testMove('a legacy offer awaiting migration is scoped to the moved folder identity', async ({dir, store, from, to, later}) => {
+  mkdirSync(dirname(from))
+  writeFileSync(from, 'disk bytes')
+  await store.freeze(from, { text: 'legacy draft', savedAt: 1 }, baseHash)
+  const offer = await store.offered(from, baseHash)
+  const talkId = await recoveryTalkIdentity(from)
+  assert.ok(talkId)
+  renameSync(dirname(from), dirname(to))
+  const blocked = join(dir, 'offered', talkId, offer.id + '.json')
+  mkdirSync(blocked, { recursive: true })
+  const appStore = createEditorJournal(dir, Date.now, recoveryTalkIdentity)
+  await assert.rejects(appStore.rekey(from, to))
+  renameSync(dirname(to), dirname(later))
+  mkdirSync(dirname(to))
+  writeFileSync(to, 'new talk')
+  const newTalkId = await recoveryTalkIdentity(to)
+  const reopened = createEditorJournal(dir, Date.now, recoveryTalkIdentity)
+  assert.equal(await reopened.offered(to, baseHash, undefined, newTalkId), null)
+  assert.equal(await reopened.dismissOffer(to, offer.id, newTalkId), false)
+  assert.equal((await reopened.offered(later, baseHash, undefined, talkId))?.text, 'legacy draft')
+  rmSync(blocked, { recursive: true })
+  await reopened.resumeMoves()
+  assert.equal((await reopened.offered(later, baseHash, undefined, talkId))?.text, 'legacy draft')
+})
+
 testMove('category rekey discovers ownerless offers and Markdown with no note', async ({dir, store, from, to}) => {
   mkdirSync(dirname(to), { recursive: true })
   writeFileSync(to, 'disk bytes in the moved folder')
@@ -216,7 +331,8 @@ testMove('a receipt blocked on one offer does not stop an unrelated move', async
   assert.equal((await store.read(otherDestination))?.text, 'independent draft')
   assert.equal(await store.read(other), null)
   assert.equal((await store.offered(to, baseHash))?.text, 'stuck offer')
-  assert.equal(readdirSync(join(dir, 'moves')).length, 1, 'only the blocked receipt remains')
+  const pending = readdirSync(join(dir, 'moves')).map(file => JSON.parse(readFileSync(join(dir, 'moves', file))))
+  assert.equal(pending.filter(pairs => pairs.length).length, 1, 'only the blocked receipt remains pending')
 })
 
 for (const operation of ['acknowledge', 'discard', 'freezeCurrent', 'rekey']) {
@@ -353,6 +469,232 @@ for (const phase of ['before rename', 'after Markdown rename']) {
     } finally { rmSync(dir, { recursive: true, force: true }) }
   })
 }
+
+test('a crash after the first collision freeze keeps both drafts and retries without a duplicate', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'tw-collision-crash-'))
+  const journalDir = join(dir, 'journal')
+  const recoveryDir = join(dir, 'recovery')
+  const from = join(dir, 'from-outline.md')
+  const to = join(dir, 'to-outline.md')
+  const now = Date.now()
+  try {
+    const seed = createOutlineRecovery(recoveryDir, () => now)
+    await seed.save(from, 'source draft')
+    await seed.save(to, 'destination draft')
+    const code = `
+      import { createOutlineRecovery } from ${JSON.stringify(new URL('../src/main/outline-recovery.ts', import.meta.url).href)}
+      import { createEditorJournal } from ${JSON.stringify(new URL('../src/main/editor-journal.ts', import.meta.url).href)}
+      const [recoveryDir, journalDir, from, to, now] = process.argv.slice(1)
+      const journal = createEditorJournal(journalDir)
+      const recovery = createOutlineRecovery(recoveryDir, () => Number(now), {
+        async preserveMoveCollision(path, copy, owner) {
+          await journal.freeze(path, copy, undefined, owner.talkId, owner.receiptId)
+          console.log('first draft committed')
+          await new Promise(() => setInterval(() => {}, 1000))
+        },
+      })
+      await recovery.rekey(from, to)
+    `
+    const child = spawn(process.execPath, ['--disable-warning=MODULE_TYPELESS_PACKAGE_JSON', '--input-type=module', '-e', code,
+      recoveryDir, journalDir, from, to, String(now)], { stdio: ['ignore', 'pipe', 'inherit'] })
+    const lines = createInterface({ input: child.stdout })
+    const exited = once(child, 'exit')
+    try {
+      assert.equal(await Promise.race([once(lines, 'line').then(([line]) => line), exited.then(() => 'child exited')]),
+        'first draft committed')
+    } finally {
+      child.kill('SIGKILL')
+      await exited
+      lines.close()
+    }
+    const journal = createEditorJournal(journalDir)
+    const recovery = createOutlineRecovery(recoveryDir, () => now, {
+      preserveMoveCollision: (path, copy, owner) => journal.freeze(path, copy, undefined, owner.talkId, owner.receiptId),
+    })
+    assert.equal(await recovery.collisionPending(to), true)
+    assert.equal((await recovery.read(from))?.text, 'source draft')
+    assert.equal((await recovery.read(to))?.text, 'destination draft')
+    const first = await journal.offered(to, baseHash)
+    assert.equal(first?.text, 'destination draft')
+    await journal.dismissOffer(to, first.id)
+    await recovery.retryCollisions()
+    assert.equal(await recovery.collisionPending(to), false)
+    assert.equal(await recovery.read(from), null)
+    assert.equal(await recovery.read(to), null)
+    const remaining = await journal.offered(to, baseHash)
+    assert.equal(remaining?.text, 'source draft', 'an already answered offer does not reappear during retry')
+    await journal.dismissOffer(to, remaining.id)
+    assert.equal(await journal.offered(to, baseHash), null)
+  } finally { rmSync(dir, { recursive: true, force: true }) }
+})
+
+testMove('a damaged collision receipt keeps original files and permits an unrelated move', async ({dir, from, to}) => {
+  const recoveryDir = join(dir, 'recovery')
+  const recovery = createOutlineRecovery(recoveryDir)
+  await recovery.save(from, 'original text')
+  const raw = readdirSync(recoveryDir).find(name => name.endsWith('-outline.md'))
+  const receipts = join(recoveryDir, 'move-collisions')
+  mkdirSync(receipts)
+  writeFileSync(join(receipts, '00000000-0000-0000-0000-000000000000.json'), '{invalid')
+  await recovery.rekey(from, to)
+  assert.equal((await recovery.read(to))?.text, 'original text')
+  assert.equal(await recovery.read(from), null)
+  assert.equal(readFileSync(join(recoveryDir, raw), 'utf8'), 'original text')
+})
+
+test('a collision retries readable inputs even when another input is missing', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'tw-collision-missing-'))
+  const dir = join(root, 'recovery')
+  const from = join(root, 'from-outline.md'), to = join(root, 'to-outline.md')
+  let now = Date.now(), blocked = true
+  const preserved = []
+  const recovery = createOutlineRecovery(dir, () => now, {
+    preserveMoveCollision(_, copy) {
+      if (blocked) throw new Error('initial freeze fault')
+      preserved.push(copy.text)
+    },
+  })
+  try {
+    await recovery.save(from, 'readable input')
+    await recovery.save(to, 'missing input')
+    await recovery.rekey(from, to)
+    const missing = readdirSync(dir).find(name => name.endsWith('-outline.md') && name.startsWith('to-'))
+    rmSync(join(dir, missing))
+    blocked = false
+    now += 1000
+    await recovery.retryCollisions()
+    assert.deepEqual(preserved, ['readable input'])
+    assert.equal(await recovery.collisionPending(to), true)
+    assert.equal((await recovery.read(from))?.text, 'readable input')
+  } finally { rmSync(root, { recursive: true, force: true }) }
+})
+
+test('retry backoff still applies when the retry update cannot be written', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'tw-collision-backoff-'))
+  const dir = join(root, 'recovery')
+  const from = join(root, 'from-outline.md'), to = join(root, 'to-outline.md')
+  let now = Date.now(), failures = 0
+  const recovery = createOutlineRecovery(dir, () => now, {
+    preserveMoveCollision() { failures++; throw new Error('freeze fault') },
+  })
+  try {
+    await recovery.save(from, 'source')
+    await recovery.save(to, 'destination')
+    const rename = fs.rename
+    t.mock.method(fs, 'rename', async (source, target) => {
+      if (failures && dirname(target) === join(dir, 'move-collisions')) throw new Error('cannot persist backoff')
+      await rename(source, target)
+    })
+    await recovery.rekey(from, to)
+    const first = failures
+    await recovery.retryCollisions()
+    assert.equal(failures, first)
+    now += 1000
+    await recovery.retryCollisions()
+    assert.ok(failures > first)
+    const second = failures
+    now += 1000
+    await recovery.retryCollisions()
+    assert.equal(failures, second, 'the second failure still doubles the delay')
+    assert.equal(await recovery.collisionPending(to), true)
+  } finally { rmSync(root, { recursive: true, force: true }) }
+})
+
+test('per-write history keeps hourly and daily samples as well as the 20 newest versions', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'tw-journal-samples-'))
+  const journalDir = join(dir, 'journal')
+  const path = join(dir, 'talk-outline.md')
+  const folder = join(journalDir, 'versions', keyOf(path))
+  const hour = 60 * 60_000
+  const day = hour * 24
+  const fixed = Math.floor(Date.now() / day) * day
+  let now = fixed - 32 * day
+  const store = createEditorJournal(journalDir, () => now)
+  const source = { outlinePath: path, baseDiskHash: baseHash, appVersion: 'test' }
+  try {
+    for (const age of [32 * day, 29 * day, 2 * day, 23 * hour, 2 * hour, 0]) {
+      for (let item = 0; item < (age === 0 ? 22 : 2); item++) {
+        now = fixed - age + item
+        await store.save(source, `${age}:${item}`)
+      }
+    }
+    const archived = readdirSync(folder).map(file => JSON.parse(readFileSync(join(folder, file))).text)
+    assert.deepEqual(new Set(archived), new Set([
+      `${29 * day}:1`, `${2 * day}:1`, `${23 * hour}:1`, `${2 * hour}:1`,
+      ...Array.from({ length: 20 }, (_, i) => `0:${i + 2}`),
+    ]))
+    assert.equal((await store.read(path))?.text, '0:21')
+  } finally { rmSync(dir, { recursive: true, force: true }) }
+})
+
+test('pruning keeps live drafts, unanswered offers and pending moves, across an in-flight save', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'tw-journal-retention-'))
+  const journalDir = join(dir, 'journal')
+  const path = join(dir, 'talk-outline.md')
+  const moved = join(dir, 'elsewhere', 'talk-outline.md')
+  const day = 24 * 60 * 60_000
+  let now = Date.now()
+  const source = { outlinePath: path, baseDiskHash: baseHash, appVersion: 'test' }
+  const store = createEditorJournal(journalDir, () => now)
+  try {
+    await store.freeze(path, { text: 'answered draft', savedAt: now }, baseHash)
+    const answered = await store.offered(path, baseHash)
+    await store.dismissOffer(path, answered.id)
+    await store.freeze(path, { text: 'unanswered draft', savedAt: now }, baseHash)
+    const unanswered = await store.offered(path, baseHash)
+    const other = join(dir, 'other-outline.md')
+    await store.saveUndo(other, 'old undo', { old: true })
+    await store.saveUndo(moved, 'existing target undo', { existing: true })
+    await store.rekey(other, moved)
+    const blockedPath = join(dir, 'blocked-outline.md')
+    await store.freeze(blockedPath, { text: 'pending move draft', savedAt: now }, baseHash)
+    const pendingOffer = await store.offered(blockedPath, baseHash)
+    const blockedDestination = join(dir, 'blocked-destination-outline.md')
+    mkdirSync(join(offerFolder(journalDir, blockedDestination), pendingOffer.id + '.json'), { recursive: true })
+    await assert.rejects(store.rekey(blockedPath, blockedDestination))
+    const moves = join(journalDir, 'moves')
+    const completed = readdirSync(moves).find(name => name.endsWith('.done.json'))
+    const pending = readdirSync(moves).find(name => name !== completed)
+    assert.ok(completed && pending)
+    const movedUndo = join(journalDir, 'moved-undo', keyOf(moved), editorTextHash('old undo') + '.json')
+    const originalTime = new Date(now)
+    utimesSync(movedUndo, originalTime, originalTime)
+    now += 181 * day
+    await store.freeze(other, { text: 'recently answered', savedAt: now }, baseHash)
+    const recent = await store.offered(other, baseHash)
+    await store.dismissOffer(other, recent.id)
+    const { promise: entered, resolve: enter } = Promise.withResolvers()
+    const { promise: released, resolve: release } = Promise.withResolvers()
+    const originalOpen = fs.open
+    let first = true
+    t.mock.method(fs, 'open', async (...args) => {
+      const handle = await originalOpen(...args)
+      if (first) {
+        first = false
+        const sync = handle.sync.bind(handle)
+        t.mock.method(handle, 'sync', async () => { enter(); await released; await sync() })
+      }
+      return handle
+    })
+    const saving = store.save(source, 'current draft', { current: true })
+    try {
+      await entered
+      const pruning = store.prune()
+      release()
+      await Promise.all([saving, pruning])
+    } finally { release(); await saving }
+    assert.equal((await store.read(path))?.text, 'current draft')
+    assert.deepEqual(await store.readUndo(path, 'current draft'), { current: true })
+    assert.equal((await store.offered(path, baseHash))?.id, unanswered.id)
+    assert.equal(existsSync(join(offerFolder(journalDir, path), answered.id + '.json')), false)
+    assert.equal(existsSync(movedUndo), false)
+    assert.deepEqual(await store.readUndo(moved, 'existing target undo'), { existing: true })
+    assert.equal(existsSync(join(offerFolder(journalDir, other), recent.id + '.json')), true)
+    assert.equal(existsSync(join(moves, completed)), false)
+    assert.equal(existsSync(join(moves, pending)), true)
+    assert.equal((await store.offered(blockedDestination, baseHash))?.text, pendingOffer.text)
+  } finally { rmSync(dir, { recursive: true, force: true }) }
+})
 
 test('the asynchronous writer flushes the renamed directory entry', { skip: process.platform === 'win32' }, async t => {
   const dir = mkdtempSync(join(tmpdir(), 'tw-journal-dir-sync-'))

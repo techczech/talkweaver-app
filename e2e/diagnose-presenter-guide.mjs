@@ -11,6 +11,7 @@
 //   - the × beside the button turns the Settings switch off: no button, no column, in both windows.
 // Windows are moved off screen and hidden; one run at a time.
 // Run: cd talk-weaver && npm run build >/dev/null 2>&1 && node e2e/diagnose-presenter-guide.mjs
+import { evaluateMain, runInMain } from './lib/main-process-evaluate.mjs'
 import { _electron as electron } from 'playwright'
 import { ensureFreshBuild } from './lib/ensure-fresh-build.mjs'
 import { guideLearnFrom } from '../src/shared/guide-learn.ts'
@@ -63,8 +64,8 @@ try {
   await presenter.waitForLoadState('domcontentloaded')
   presenter.setDefaultTimeout(30_000)
   // A known size and place for the presenter, on its display (main reads the display's work area).
-  const bounds = () => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().map((w) => ({ id: w.webContents.id, title: w.getTitle(), ...w.getBounds() })))
-  await app.evaluate(({ BrowserWindow, screen }) => {
+  const bounds = () => evaluateMain(app, ({ BrowserWindow }) => BrowserWindow.getAllWindows().map((w) => ({ id: w.webContents.id, title: w.getTitle(), ...w.getBounds() })))
+  await runInMain(app, ({ BrowserWindow, screen }) => {
     const area = screen.getPrimaryDisplay().workArea
     for (const w of BrowserWindow.getAllWindows()) { w.setBounds({ x: area.x, y: area.y, width: 1200, height: 800 }) }
   })
@@ -92,8 +93,8 @@ try {
   record('the editor reads the same record', Array.isArray(editorLearn?.ran) && editorLearn.ran.includes('presenter.next'))
 
   // The button: the column takes its room inside the page; no window is resized or moved, at several widths.
-  const presenterId = await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find((w) => /Presenter/i.test(w.getTitle()))?.webContents.id ?? null)
-  const area = await app.evaluate(({ screen, BrowserWindow }) => { const w = BrowserWindow.getAllWindows().find((x) => /Presenter/i.test(x.getTitle())); return screen.getDisplayMatching(w.getBounds()).workArea })
+  const presenterId = await evaluateMain(app, ({ BrowserWindow }) => BrowserWindow.getAllWindows().find((w) => /Presenter/i.test(w.getTitle()))?.webContents.id ?? null)
+  const area = await runInMain(app, ({ screen, BrowserWindow }) => { const w = BrowserWindow.getAllWindows().find((x) => /Presenter/i.test(x.getTitle())); return screen.getDisplayMatching(w.getBounds()).workArea })
   const same = (a, b) => a.length === b.length && a.every((w) => { const o = b.find((x) => x.id === w.id); return o && o.x === w.x && o.y === w.y && o.width === w.width && o.height === w.height })
   const layout = () => presenter.evaluate(() => {
     const r = (s) => { const b = document.querySelector(s)?.getBoundingClientRect(); return b && b.width && b.height ? b : null }
@@ -106,7 +107,7 @@ try {
   })
   for (const width of [1024, 1280, 1512]) {
     const w = Math.min(width, area.width)
-    await app.evaluate(({ BrowserWindow }, { id, w, area }) => {
+    await runInMain(app, ({ BrowserWindow }, { id, w, area }) => {
       const win = BrowserWindow.getAllWindows().find((x) => x.webContents.id === id)
       win?.setBounds({ x: area.x, y: area.y, width: w, height: Math.min(900, area.height) })
     }, { id: presenterId, w, area })

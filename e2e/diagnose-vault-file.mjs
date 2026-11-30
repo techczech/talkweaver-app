@@ -19,6 +19,7 @@
 //
 // Screenshots go to ignored artefacts. --record-evidence restores the design evidence destination.
 // Run: cd talk-weaver && npm run build >/dev/null 2>&1 && TW_E2E=1 node e2e/diagnose-vault-file.mjs
+import { runInMain } from './lib/main-process-evaluate.mjs'
 import { createAppScratch, launchApp } from './lib/launch-app.mjs'
 import { ensureTalksMode, openTalkByTitle, showTalksBeforeOpening } from './lib/talklist.mjs'
 import { fileURLToPath } from 'url'
@@ -75,7 +76,7 @@ const looksAbsolute = (s) => /^([/~\\]|[a-zA-Z]:[\\/]|file:)/.test(s.trim())
 async function launch() {
   const { app, page } = await launchApp({ scratch: appScratch, userData: userDataDir })
   await page.waitForLoadState('domcontentloaded')
-  await app.evaluate(({ BrowserWindow }) => { for (const w of BrowserWindow.getAllWindows()) w.setSize(1440, 900) })
+  await runInMain(app, ({ BrowserWindow }) => { for (const w of BrowserWindow.getAllWindows()) w.setSize(1440, 900) })
   await page.waitForTimeout(1200)
   const talks = await showTalksBeforeOpening(page)
   await talks.locator('[data-vault-header]').first().waitFor({ timeout: 10000 })
@@ -83,7 +84,7 @@ async function launch() {
 }
 /** The next folder or file picker answers with path (the real picker is the system dialog). */
 async function nextPick(app, path) {
-  await app.evaluate(({ dialog }, p) => {
+  await runInMain(app, ({ dialog }, p) => {
     const original = dialog.showOpenDialog
     dialog.showOpenDialog = async () => { dialog.showOpenDialog = original; return { canceled: false, filePaths: [p] } }
   }, path)

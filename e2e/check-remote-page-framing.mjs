@@ -12,6 +12,7 @@
 //      address plays from the player's origin, a refusing page shows the refusal, and the audience
 //      slide keeps its "Open <host> ↗" link to the address as written.
 // Run: node e2e/check-remote-page-framing.mjs   (REFUSING_PAGE_URL=https://… for a real refusing site on the slide)
+import { runInMain } from './lib/main-process-evaluate.mjs'
 import { _electron as electron } from 'playwright'
 import { ensureFreshBuild } from './lib/ensure-fresh-build.mjs'
 import { createCheckLedger } from './lib/check-ledger.mjs'
@@ -83,7 +84,7 @@ delete env.ELECTRON_RUN_AS_NODE
 const app = await electron.launch({ args: ['.', '--user-data-dir=' + userData], cwd: REPO, env })
 let exitCode = 1
 // What each named frame of a hidden window holds after it settles: its URL and the start of its text.
-const framesOf = (url, partition) => app.evaluate(async ({ BrowserWindow, session }, { url, partition }) => {
+const framesOf = (url, partition) => runInMain(app, async ({ BrowserWindow, session }, { url, partition }) => {
   const win = new BrowserWindow({ show: false, webPreferences: { backgroundThrottling: false, ...(partition ? { session: session.fromPartition(partition) } : {}) } })
   try {
     await win.loadURL(url).catch(() => {})

@@ -81,6 +81,12 @@ dialog.merge-cards {
 .merge-cards-meta > div:first-child { min-width: 0; display: flex; align-items: center; flex-wrap: wrap; gap: 7px; }
 .merge-cards-meta > div:first-child > span { color: var(--muted); }
 .merge-cards-meta .tw-review-diff { font: 11px/1.4 var(--font-mono); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 7em; overflow: auto; }
+.merge-cards-talk-details { display: grid; justify-content: stretch; }
+.merge-cards-detail-fields { width: 100%; table-layout: fixed; border-collapse: collapse; }
+.merge-cards-detail-fields :is(th, td) { text-align: start; vertical-align: top; padding: 3px 6px; overflow-wrap: anywhere; }
+.merge-cards-detail-fields thead th { color: var(--muted); border-bottom: 1px solid var(--line); }
+.merge-cards-detail-fields th:first-child { width: 24%; }
+.merge-cards-detail-fields td { white-space: pre-wrap; }
 .merge-cards-choice-pair { display: flex; gap: 6px; flex-wrap: wrap; }
 .merge-cards-group + .merge-cards-group { margin-top: 14px; }
 .merge-cards-group > h3 { margin-bottom: 7px; font-size: 12px; color: var(--muted); }

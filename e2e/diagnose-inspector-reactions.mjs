@@ -8,6 +8,7 @@
 //   2. Standard · Choose · Custom · Off each write exactly their token to the outline on disk
 //      (Standard none), through the ordinary option commit and autosave;
 //   3. the written outline round-trips: re-reading it lights the same mode, chips and labels.
+import { runInMain } from './lib/main-process-evaluate.mjs'
 import { _electron as electron } from 'playwright'
 import { openTalkByTitle } from './lib/talklist.mjs'
 import { ensureFreshBuild } from './lib/ensure-fresh-build.mjs'
@@ -57,7 +58,7 @@ try {
   page.on('pageerror', (e) => console.log('PAGEERROR:', e.message.slice(0, 150)))
   await page.waitForLoadState('domcontentloaded')
   await page.waitForTimeout(2500)
-  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1440, 900))
+  await runInMain(app, ({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1440, 900))
   await page.waitForTimeout(1000)
   await openTalkByTitle(page, 'Reactions in the Inspector')
   await page.waitForTimeout(3000)

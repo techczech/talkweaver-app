@@ -4,6 +4,7 @@
 // TW_REC_TEST), a throwaway profile and vault with a generated talk; never the owner's. Needs `npm run build`.
 // TW_SHOTS_DIR overrides the evidence folder.
 //   node e2e/diagnose-recording-follow-ups.mjs
+import { runInMain } from './lib/main-process-evaluate.mjs'
 import { createRequire } from 'node:module'
 import { spawnSync } from 'node:child_process'
 import { _electron as electron } from 'playwright'
@@ -240,7 +241,7 @@ try {
   await tools.locator('[data-row="2"] .tre-takes').scrollIntoViewIfNeeded()
   await shot(tools, 'take-used')
   // Export with the new take.
-  await app.evaluate(({ dialog }, file) => { dialog.showSaveDialog = async () => ({ canceled: false, filePath: file }) }, join(out, 'with-take.mp4'))
+  await runInMain(app, ({ dialog }, file) => { dialog.showSaveDialog = async () => ({ canceled: false, filePath: file }) }, join(out, 'with-take.mp4'))
   await tools.locator('.tre-bar').getByRole('button', { name: /^Export…$/ }).click()
   await tools.locator('.twrp-sheet').getByRole('button', { name: 'Export…' }).click()
   await tools.getByText(/Saved: with-take\.mp4/).waitFor({ timeout: 600000 })
@@ -259,7 +260,7 @@ try {
   assert.match(await tools.locator('[data-row="2"] [data-take-missing]').textContent(), /cannot be found/)
   assert.match(await tools.locator('.tre-player .twrp-notice').textContent(), /player plays the first take there/, 'the player says it plays the first take')
   await shot(tools, 'take-missing')
-  await app.evaluate(({ dialog }, file) => { dialog.showSaveDialog = async () => ({ canceled: false, filePath: file }) }, join(out, 'refused.mp4'))
+  await runInMain(app, ({ dialog }, file) => { dialog.showSaveDialog = async () => ({ canceled: false, filePath: file }) }, join(out, 'refused.mp4'))
   await tools.locator('.tre-bar').getByRole('button', { name: /^Export…$/ }).click()
   await tools.locator('.twrp-sheet').getByRole('button', { name: 'Export…' }).click()
   await tools.locator('.twrp-sheet').getByText(/cannot be found, or some of its files are missing, so nothing was exported/).waitFor({ timeout: 30000 })

@@ -14,6 +14,7 @@
 //       unchanged, still on the setup screen.
 //
 // Run: cd talk-weaver && npm run build >/dev/null 2>&1 && node e2e/diagnose-example-vault.mjs
+import { runInMain } from './lib/main-process-evaluate.mjs'
 import { _electron as electron } from 'playwright'
 import { ensureFreshBuild } from './lib/ensure-fresh-build.mjs'
 import { ensureTalksMode, openTalkByTitle } from './lib/talklist.mjs'
@@ -70,7 +71,7 @@ async function launch(p) {
   const app = await electron.launch({ args: ['.', '--user-data-dir=' + p.userData], cwd: REPO, env: { ...process.env, TW_E2E: '1', TW_E2E_HOME: p.home } })
   const page = await app.firstWindow()
   await page.waitForLoadState('domcontentloaded')
-  await app.evaluate(({ BrowserWindow }) => { for (const w of BrowserWindow.getAllWindows()) w.setSize(1440, 900) })
+  await runInMain(app, ({ BrowserWindow }) => { for (const w of BrowserWindow.getAllWindows()) w.setSize(1440, 900) })
   return { app, page }
 }
 const startScreen = page => page.getByRole('region', { name: 'Vault Explorer', exact: true })
@@ -161,7 +162,7 @@ try {
     record('Personal is still the first vault; the example is added after it', vaults.length === 2 && vaults[0].root === realpathSync(personal) && vaults[1].example === true)
     await shot(page, '06-two-vaults.png')
     // Add vault… again: the example is listed, so the picker opens at once (cancelled here).
-    await app.evaluate(({ dialog }) => { const original = dialog.showOpenDialog; dialog.showOpenDialog = async () => { dialog.showOpenDialog = original; return { canceled: true, filePaths: [] } } })
+    await runInMain(app, ({ dialog }) => { const original = dialog.showOpenDialog; dialog.showOpenDialog = async () => { dialog.showOpenDialog = original; return { canceled: true, filePaths: [] } } })
     await page.locator('[data-add-vault]').click()
     await page.waitForTimeout(600)
     record('with the example listed, Add vault… goes straight to the folder picker', await page.locator('[data-vault-sheet="add"]').count() === 0)

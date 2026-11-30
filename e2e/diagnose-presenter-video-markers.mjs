@@ -1,4 +1,5 @@
 // Real hidden Electron presenter and audience. Only the presenter renders marker controls.
+import { evaluateMain } from './lib/main-process-evaluate.mjs'
 import assert from 'node:assert/strict'
 import { copyFileSync, mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -32,7 +33,7 @@ const current = presenter.frameLocator('#currentPreview > iframe[data-slide-id=c
 const marker = current.getByRole('button', { name: 'Jump to 0:08 Result' })
 await marker.waitFor()
 const [audience] = await Promise.all([app.waitForEvent('window'), presenter.keyboard.press('F5')])
-assert(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().every(window => !window.isVisible())))
+assert(await evaluateMain(app, ({ BrowserWindow }) => BrowserWindow.getAllWindows().every(window => !window.isVisible())))
 await audience.locator('#stage .slide.active video').waitFor()
 await presenter.keyboard.press('2')
 await audience.waitForFunction(() => {

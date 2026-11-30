@@ -128,10 +128,7 @@
 .tw-talk-draft-bar .toolbar-btn { flex-shrink: 0; }
 .tw-talk-settings { padding: 10px; }
 .tw-talk-settings .tw-right-pictures + .tw-right-page-head { margin-top: 12px; }
-.tw-slide-review { width: min(776px, calc(100vw - 36px)); }
-.tw-review-columns { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
 .tw-review-picture { position: relative; aspect-ratio: 16 / 9; overflow: hidden; background: var(--surface-2); border-radius: 6px; }
-.tw-review-columns h3 { font-size: 13px; margin: 0 0 5px; }
 .tw-review-diff { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 125px; overflow: auto; background: var(--surface-2); padding: 9px; border-radius: 5px; }
 .outline-merge-conflicts > .tw-review-diff { margin-bottom: 10px; }
 .tw-review-diff del { color: var(--danger, var(--crimson)); }

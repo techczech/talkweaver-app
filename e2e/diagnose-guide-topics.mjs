@@ -11,6 +11,7 @@
 //   - nothing is probed until the Features segment is opened;
 //   - the marks survive a restart.
 // Run: cd talk-weaver && npm run build >/dev/null 2>&1 && node e2e/diagnose-guide-topics.mjs
+import { runInMain } from './lib/main-process-evaluate.mjs'
 import { _electron as electron } from 'playwright'
 import { closeSettingsWindow } from './lib/settings-window.mjs'
 import { ensureFreshBuild } from './lib/ensure-fresh-build.mjs'
@@ -58,7 +59,7 @@ async function launch() {
   const app = await electron.launch({ args: ['.', '--user-data-dir=' + userData], cwd: REPO, env: { ...process.env, TW_E2E: '1', TW_E2E_HOME: home, TW_E2E_MACHINE: JSON.stringify(MACHINE) } })
   const page = await app.firstWindow()
   await page.waitForLoadState('domcontentloaded')
-  await app.evaluate(({ BrowserWindow }) => { for (const w of BrowserWindow.getAllWindows()) w.setSize(1440, 900) })
+  await runInMain(app, ({ BrowserWindow }) => { for (const w of BrowserWindow.getAllWindows()) w.setSize(1440, 900) })
   return { app, page }
 }
 const waitFor = async (fn, timeout = 8000) => {

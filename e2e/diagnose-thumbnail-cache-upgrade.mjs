@@ -1,3 +1,4 @@
+import { evaluateMain } from './lib/main-process-evaluate.mjs'
 import assert from 'node:assert/strict'
 import { createAppScratch, launchApp } from './lib/launch-app.mjs'
 import { mkdirSync, writeFileSync, readFileSync, readdirSync, existsSync, statSync, utimesSync } from 'node:fs'
@@ -70,7 +71,7 @@ try {
   const second = await page.evaluate(async ({outlinePath,source}) => window.tw.talk.thumbnails(outlinePath, source), {outlinePath,source})
   assert.deepEqual(second, first.thumbs, 'same-version thumbnails remain reusable')
   assert.deepEqual(files.map(f=>statSync(f,{bigint:true}).mtimeNs), before, 'cache hits do not rewrite PNGs')
-  const windows = await app.evaluate(({BrowserWindow}) => BrowserWindow.getAllWindows().map(w => ({visible:w.isVisible(),alive:!w.isDestroyed()})))
+  const windows = await evaluateMain(app, ({BrowserWindow}) => BrowserWindow.getAllWindows().map(w => ({visible:w.isVisible(),alive:!w.isDestroyed()})))
   assert.ok(windows.every(w => !w.visible && w.alive))
   console.log('PASS cache upgrade: retired cache removed, current thumbnails reused, unrelated profile file preserved', { count, elapsedMs:first.elapsedMs })
 } finally {

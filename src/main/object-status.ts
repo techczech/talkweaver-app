@@ -30,7 +30,7 @@ import { O_NOFOLLOW_ANY } from './live-page-capture-core.ts'
 import { SERVED_POOL_NAME } from './image-search/vault-pictures.ts'
 import {
   LIVE_PAGE_CAPTURES_DIR, MAX_CAPTURE_ENTRY_BYTES, MAX_CAPTURES_TOTAL, earlierCapturesFor, galleryFromEntries,
-  isCaptureEntryName, normaliseCaptureUrl, parseCaptureEntry
+  isCaptureEntryName, normaliseCaptureUrl, parseCaptureEntry, publicCapturesFor
 } from '../../compiler/scripts/lib/live-page-captures.mjs'
 
 export type ObjectStatusState = 'present' | 'missing' | 'outside' | 'remote' | 'invalid' | 'unchecked'
@@ -304,7 +304,7 @@ export async function answerEarlierViews(
   senderId: number,
   outlinePath: unknown,
   pageUrl: unknown,
-  deps: Omit<ObjectStatusDeps, 'ipcMain'> & { earlierFs?: EarlierViewsFs; platformSupported?: boolean }
+  deps: Omit<ObjectStatusDeps, 'ipcMain'> & { earlierFs?: EarlierViewsFs; platformSupported?: boolean; researchFirstViews?: boolean }
 ): Promise<EarlierViewsAnswer> {
   if (typeof outlinePath !== 'string' || typeof pageUrl !== 'string' || pageUrl.length > MAX_STATUS_REF_LENGTH) return { ok: false, reason: 'invalid-input' }
   const page = normaliseCaptureUrl(pageUrl)
@@ -318,7 +318,7 @@ export async function answerEarlierViews(
   const budget = startBudget(deps.budgetMs ?? STATUS_BUDGET_MS)
   let answer: EarlierViewsAnswer | typeof TIMED_OUT
   try {
-    answer = await budget.race(readEarlierViews(ctx, page, deps.earlierFs ?? nodeEarlierFs, budget.expired))
+    answer = await budget.race(readEarlierViews(ctx, page, deps.earlierFs ?? nodeEarlierFs, budget.expired, deps.researchFirstViews === true))
   } catch {
     answer = { ok: false, reason: 'unreadable' }
   } finally { budget.end() }
@@ -327,7 +327,7 @@ export async function answerEarlierViews(
   return answer
 }
 
-async function readEarlierViews(ctx: ObjectStatusContext, page: string, fs: EarlierViewsFs, stop: () => boolean): Promise<EarlierViewsAnswer> {
+async function readEarlierViews(ctx: ObjectStatusContext, page: string, fs: EarlierViewsFs, stop: () => boolean, researchFirstViews: boolean): Promise<EarlierViewsAnswer> {
   const unreadable: EarlierViewsAnswer = { ok: false, reason: 'unreadable' }
   // The talk folder's real path once; every later look names a path below it with no link in it.
   let realTalk: string
@@ -347,7 +347,14 @@ async function readEarlierViews(ctx: ObjectStatusContext, page: string, fs: Earl
     if (entry) entries.push({ ...entry, name })
   }
   if (stop()) return unreadable
-  return { ok: true, views: earlierCapturesFor(galleryFromEntries(entries), page) }
+  const gallery = galleryFromEntries(entries)
+  if (researchFirstViews) {
+    // Explicit Research actions can reuse an earlier picture after Undo or a refused insertion.
+    // The ordinary earlier-views reader and compiler still require the outline's {capture} line.
+    const candidates = (gallery.pages[page] ?? []).filter(view => view.researchFirstView)
+    return { ok: true, views: publicCapturesFor({ pages: { [page]: candidates }, total: candidates.length }, page) }
+  }
+  return { ok: true, views: earlierCapturesFor(gallery, page) }
 }
 
 export function registerObjectStatusIpc(deps: ObjectStatusDeps): void {

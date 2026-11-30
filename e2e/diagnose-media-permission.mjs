@@ -1,4 +1,5 @@
 // Isolated Electron probe: compare fake UI with the actual permission-handler path.
+import { evaluateMain, runInMain } from './lib/main-process-evaluate.mjs'
 import { createAppScratch, launchApp } from './lib/launch-app.mjs'
 import assert from 'node:assert/strict'
 import { writeFileSync } from 'node:fs'
@@ -17,10 +18,10 @@ try {
     })).app
     const page = await app.firstWindow(); await page.waitForLoadState('domcontentloaded')
     const result = await page.evaluate(async()=>{try{const stream=await navigator.mediaDevices.getUserMedia({video:true,audio:false});stream.getTracks().forEach(t=>t.stop());return 'granted'}catch(e){return e.name}})
-    const questions=await app.evaluate(()=>global.questions)
+    const questions=await evaluateMain(app, ()=>global.questions)
     console.log(JSON.stringify({fakeUi,result,questions}))
     assert.equal(result,fakeUi?'granted':'NotAllowedError')
     assert.equal(questions.some(q=>q.kind==='request'),!fakeUi)
-    await app.evaluate(({app})=>app.exit(0));await appScratch.closeApp(app).catch(()=>{});app=null
+    await runInMain(app, ({app})=>app.exit(0));await appScratch.closeApp(app).catch(()=>{});app=null
   }
-} finally { if(app){await app.evaluate(({app})=>app.exit(0)).catch(()=>{});await appScratch.closeApp(app).catch(()=>{})} }
+} finally { if(app){await runInMain(app, ({app})=>app.exit(0)).catch(()=>{});await appScratch.closeApp(app).catch(()=>{})} }

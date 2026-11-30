@@ -2,6 +2,7 @@
 // No jsdom/linkedom/happy-dom dependency is available, so this follows the existing hidden-Electron
 // e2e idiom. The builder authors it but does not run it; the driver runs:
 //   npm run test:object-widgets:e2e
+import { evaluateMain } from './lib/main-process-evaluate.mjs'
 import { _electron as electron } from 'playwright'
 import { ensureFreshBuild } from './lib/ensure-fresh-build.mjs'
 import { createCheckLedger } from './lib/check-ledger.mjs'
@@ -662,7 +663,7 @@ try {
     mermaidLabelsVisible
   )
 
-  const hidden = await app.evaluate(({ BrowserWindow }) =>
+  const hidden = await evaluateMain(app, ({ BrowserWindow }) =>
     BrowserWindow.getAllWindows().every((window) => !window.isVisible())
   )
   record('the DOM suite keeps every Electron test window hidden', hidden)

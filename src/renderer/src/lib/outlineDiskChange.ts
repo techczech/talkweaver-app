@@ -140,7 +140,12 @@ export async function reloadFromDisk(outlinePath: string, deps: OutlineDiskResol
   const before = deps.readBuffer(outlinePath)
   if (before === null) return { ok: false, error: NOT_READY }
   const revision = deps.revision?.()
-  const unchanged = () => deps.readBuffer(outlinePath) === before && deps.revision?.() === revision
+  // Taking back the IDs from a completed save changes the bytes without changing the authored
+  // revision. Keep watching that revision from the click through acceptance, including the wait.
+  const unchanged = () => {
+    const live = deps.readBuffer(outlinePath)
+    return live !== null && (revision === undefined ? live === before : deps.revision?.() === revision)
+  }
   const edited = { ok: false as const, error: 'The editor changed during Reload. Your edits were kept; choose again.' }
   await deps.settled(outlinePath)
   const disk = await deps.diskVersion(outlinePath)
@@ -153,11 +158,12 @@ export async function reloadFromDisk(outlinePath: string, deps: OutlineDiskResol
       return refused(accepted)
     }
     if (!unchanged()) return edited
+    const replacedEdits = deps.readBuffer(outlinePath) !== disk.text
     if (!deps.replaceBuffer(outlinePath, disk.text, { fromDisk: true, diskHash: disk.hash })) return { ok: false, error: NOT_READY }
     deps.store.clear(outlinePath, disk.hash)
     // The person chose the disk version. Only a completed adoption retires the mutable copy.
     await deps.discardRecovery?.(outlinePath).catch(() => false)
-    return { ok: true, replacedEdits: before !== disk.text }
+    return { ok: true, replacedEdits }
   })
 }
 

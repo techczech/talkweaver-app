@@ -1,3 +1,4 @@
+import { evaluateMain, runInMain } from './lib/main-process-evaluate.mjs'
 import assert from 'node:assert/strict'
 import { _electron as electron } from 'playwright'
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from 'node:fs'
@@ -69,7 +70,7 @@ app = await electron.launch({
   args: [...(executablePath ? [] : ['.']), '--user-data-dir=' + ud],
   cwd: resolve('.'), env: { ...process.env, TW_E2E: '1', TW_REC_TEST: '1', TW_LIVE_LOCAL: '1' }
 })
-  await app.evaluate(({ app, BrowserWindow }) => {
+  await runInMain(app, ({ app, BrowserWindow }) => {
     const hide = win => { win.setPosition(-20000, -20000); win.hide() }
     BrowserWindow.getAllWindows().forEach(hide)
     app.on('browser-window-created', (_event, win) => hide(win))
@@ -89,7 +90,7 @@ app = await electron.launch({
   await presenter.waitForFunction(() => document.querySelector('#liveGoButton')?.classList.contains('is-live'))
   await presenter.locator('#liveGoPanelClose').click()
   const phoneWindow = app.waitForEvent('window')
-  await app.evaluate(({BrowserWindow, session}, url)=>{
+  await runInMain(app, ({BrowserWindow, session}, url)=>{
     const probe = session.fromPartition('handout-probe')
     probe.webRequest.onBeforeRequest((request, done)=>{
       const target = new URL(request.url)
@@ -140,11 +141,11 @@ app = await electron.launch({
     await presenter.waitForFunction(() => document.querySelector('#presenterPollChip')?.textContent === 'Poll closed · 1')
   }
   assert.deepEqual(errors, [])
-  assert.ok(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().every(win => !win.isVisible())))
+  assert.ok(await evaluateMain(app, ({ BrowserWindow }) => BrowserWindow.getAllWindows().every(win => !win.isVisible())))
 } finally {
   // This fixture tests poll delivery, not the interactive recording/close workflow.
   if(app){
-    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().forEach(win => win.destroy())).catch(() => {})
+    await runInMain(app, ({ BrowserWindow }) => BrowserWindow.getAllWindows().forEach(win => win.destroy())).catch(() => {})
     await app.close().catch(() => {})
   }
   if(web) await new Promise(resolve=>web.close(()=>resolve()))

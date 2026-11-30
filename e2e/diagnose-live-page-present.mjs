@@ -14,6 +14,7 @@
 // Archive, and the Language Log post as the framable control. A site that does not load is reported
 // as not loaded, never as a pass.
 // Run: node e2e/diagnose-live-page-present.mjs   (LIVE_PAGE_SITES=1 for the real sites)
+import { evaluateMain, runInMain } from './lib/main-process-evaluate.mjs'
 import { _electron as electron } from 'playwright'
 import { ensureFreshBuild } from './lib/ensure-fresh-build.mjs'
 import { createCheckLedger } from './lib/check-ledger.mjs'
@@ -134,10 +135,10 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms))
 process.on('uncaughtException', (e) => { if (/No dialog is showing/.test(String(e?.message))) { output.push('[harness] ' + e.message + '\n'); return } throw e })
 
 // Main-process views: every WebContentsView child of every window.
-const views = (prefix = '') => app.evaluate(({ BrowserWindow, session }, prefix) => BrowserWindow.getAllWindows().flatMap((w) => (w.contentView.children || [])
+const views = (prefix = '') => runInMain(app, ({ BrowserWindow, session }, prefix) => BrowserWindow.getAllWindows().flatMap((w) => (w.contentView.children || [])
   .filter((v) => v.webContents && !v.webContents.isDestroyed() && v.webContents.getURL().startsWith(prefix))
   .map((v) => ({ win: w.getTitle(), winId: w.webContents.id, id: v.webContents.id, url: v.webContents.getURL(), bounds: v.getBounds(), visible: v.getVisible(), zoom: v.webContents.getZoomFactor(), focused: v.webContents.isFocused(), muted: v.webContents.isAudioMuted(), defaultSession: v.webContents.session === session.defaultSession, ua: v.webContents.getUserAgent() }))), prefix)
-const inView = (id, code, gesture = false) => app.evaluate(({ webContents }, { id, code, gesture }) => webContents.fromId(id).executeJavaScript(code, gesture), { id, code, gesture })
+const inView = (id, code, gesture = false) => runInMain(app, ({ webContents }, { id, code, gesture }) => webContents.fromId(id).executeJavaScript(code, gesture), { id, code, gesture })
 const waitFor = async (fn, ms = 15000, step = 250) => { const end = Date.now() + ms; let v; while (Date.now() < end) { v = await fn(); if (v) return v; await wait(step) } return v }
 const roleOf = (v) => (/Presenter/.test(v.win) ? 'presenter' : /Audience/.test(v.win) ? 'audience' : 'other')
 const pair = async (prefix) => { const vs = await views(prefix); return { p: vs.find((v) => roleOf(v) === 'presenter'), a: vs.find((v) => roleOf(v) === 'audience') } }
@@ -165,7 +166,7 @@ try {
   const audience = await audienceOpened
   await audience.waitForLoadState('domcontentloaded')
   await presenter.waitForTimeout(1000)
-  const windowsBefore = (await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length))
+  const windowsBefore = (await evaluateMain(app, ({ BrowserWindow }) => BrowserWindow.getAllWindows().length))
 
   // 1–4: the refused-framing page, live in both windows.
   await presenter.evaluate(() => { location.hash = 'page' })
@@ -177,7 +178,7 @@ try {
   const headers = await inView(p.id, `fetch(location.href).then((r) => ({ csp: r.headers.get('content-security-policy'), xfo: r.headers.get('x-frame-options') }))`)
   const bridge = await inView(p.id, '({ r: typeof require, p: typeof process, tw: typeof window.tw, e: typeof window.electron })')
   record(CHECKS[2], headers.csp === "frame-ancestors 'none'" && headers.xfo === 'DENY' && Object.values(bridge).every((t) => t === 'undefined'), `${JSON.stringify(headers)} ${JSON.stringify(bridge)}`)
-  record(CHECKS[3], !p.defaultSession && !a.defaultSession && !/Electron\//.test(p.ua) && (await app.evaluate(({ webContents }, ids) => webContents.fromId(ids[0]).session !== webContents.fromId(ids[1]).session, [p.id, a.id])), `default session: ${p.defaultSession}/${a.defaultSession}; UA ${p.ua.slice(0, 60)}…`)
+  record(CHECKS[3], !p.defaultSession && !a.defaultSession && !/Electron\//.test(p.ua) && (await runInMain(app, ({ webContents }, ids) => webContents.fromId(ids[0]).session !== webContents.fromId(ids[1]).session, [p.id, a.id])), `default session: ${p.defaultSession}/${a.defaultSession}; UA ${p.ua.slice(0, 60)}…`)
   const pSlot = await presenter.evaluate(() => window.__twLivePageSlot())
   const aSlot = await audience.evaluate(() => window.__twLivePageSlot())
   const pz = await presenter.evaluate(() => 1) // deck zoom factor: main uses webContents zoom, 1 here
@@ -187,7 +188,7 @@ try {
   record(CHECKS[5], Math.abs(p.zoom - expectZoom) < 0.01 && p.muted && !a.muted, `presenter zoom ${p.zoom.toFixed(3)} (expected ${expectZoom.toFixed(3)}), muted ${p.muted}; audience zoom ${a.zoom}, muted ${a.muted}`)
 
   // 7: scroll following, with a real wheel on the presenter view (no Interact needed for the wheel).
-  await app.evaluate(({ webContents }, { id, x, y }) => { const wc = webContents.fromId(id); for (let i = 0; i < 6; i++) wc.sendInputEvent({ type: 'mouseWheel', x, y, deltaX: 0, deltaY: -400 }) }, { id: p.id, x: Math.round(p.bounds.width / 2), y: Math.round(p.bounds.height / 2) })
+  await runInMain(app, ({ webContents }, { id, x, y }) => { const wc = webContents.fromId(id); for (let i = 0; i < 6; i++) wc.sendInputEvent({ type: 'mouseWheel', x, y, deltaX: 0, deltaY: -400 }) }, { id: p.id, x: Math.round(p.bounds.width / 2), y: Math.round(p.bounds.height / 2) })
   await wait(400)
   let ps = await scrollOf(p.id)
   if (!(ps.y > 0)) { await inView(p.id, 'scrollTo(0, 0.4 * (document.scrollingElement.scrollHeight - innerHeight))'); ps = await scrollOf(p.id) }
@@ -196,7 +197,7 @@ try {
 
   // 9/10: keys. A hidden window never takes the OS focus, so focus itself cannot be observed here
   // (webContents.isFocused() is false for every hidden window); what is checked is where keys go.
-  const press = (id, code) => app.evaluate(({ webContents }, { id, code }) => { const wc = webContents.fromId(id); wc.sendInputEvent({ type: 'keyDown', keyCode: code }); wc.sendInputEvent({ type: 'keyUp', keyCode: code }) }, { id, code })
+  const press = (id, code) => runInMain(app, ({ webContents }, { id, code }) => { const wc = webContents.fromId(id); wc.sendInputEvent({ type: 'keyDown', keyCode: code }); wc.sendInputEvent({ type: 'keyUp', keyCode: code }) }, { id, code })
   await inView(p.id, 'scrollTo(0, 0)')
   for (let i = 0; i < 5; i++) await press(p.id, 'Down')
   await wait(400)
@@ -234,19 +235,19 @@ try {
   const gone = await waitFor(async () => (await views(ORIGIN)).length === 0, 3000, 100)
   const onAfter = [await presenter.evaluate(() => location.hash), await audience.evaluate(() => document.querySelector('.slide.active')?.dataset.id)]
   record(CHECKS[8], notInteracting.y === 0 && onAfter[0] === '#after' && onAfter[1] === 'after', `without Interact Down x5 sent to the view left it at ${notInteracting.y}; deck ArrowRight -> ${onAfter.join(' ')}`)
-  const liveCount = await app.evaluate(({ webContents }) => webContents.getAllWebContents().filter((w) => /^http:\/\/127\.0\.0\.1/.test(w.getURL())).length)
+  const liveCount = await evaluateMain(app, ({ webContents }) => webContents.getAllWebContents().filter((w) => /^http:\/\/127\.0\.0\.1/.test(w.getURL())).length)
   record(CHECKS[11], gone && liveCount === 0, `views left: ${(await views(ORIGIN)).length}; web contents on the fixture: ${liveCount}`)
 
   // 13–17: the hostile page.
-  await app.evaluate(({ BrowserWindow }) => { globalThis.__twDownloads = []; })
+  await runInMain(app, ({ BrowserWindow }) => { globalThis.__twDownloads = []; })
   await presenter.evaluate(() => { location.hash = 'hostile' })
   const hostile = await waitFor(async () => { const { p: hp, a: ha } = await pair(`${ORIGIN}/hostile`); if (!hp || !ha) return null; const ready = await inView(hp.id, 'document.readyState').catch(() => ''); return ready === 'complete' ? { hp, ha } : null }, 15000)
   if (!hostile) throw new Error('the hostile page did not show')
-  await app.evaluate(({ webContents }, id) => { webContents.fromId(id).session.on('will-download', (e) => globalThis.__twDownloads.push(e.defaultPrevented)) }, hostile.hp.id)
+  await runInMain(app, ({ webContents }, id) => { webContents.fromId(id).session.on('will-download', (e) => globalThis.__twDownloads.push(e.defaultPrevented)) }, hostile.hp.id)
   const out = await inView(hostile.hp.id, `window.__attack(${STRAY})`, true)
-  const windowsNow = await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length)
+  const windowsNow = await evaluateMain(app, ({ BrowserWindow }) => BrowserWindow.getAllWindows().length)
   const refusedAll = ['notification', 'geolocation', 'getUserMedia', 'displayMedia', 'clipboard', 'fullscreen'].every((k) => out[k] === 'denied' || /^refused/.test(out[k]))
-  out.prefs = await app.evaluate(({ webContents }, id) => { const p = webContents.fromId(id).getLastWebPreferences(); return { disableDialogs: p.disableDialogs, sandbox: p.sandbox, contextIsolation: p.contextIsolation, nodeIntegration: p.nodeIntegration, preload: p.preload || null } }, hostile.hp.id)
+  out.prefs = await runInMain(app, ({ webContents }, id) => { const p = webContents.fromId(id).getLastWebPreferences(); return { disableDialogs: p.disableDialogs, sandbox: p.sandbox, contextIsolation: p.contextIsolation, nodeIntegration: p.nodeIntegration, preload: p.preload || null } }, hostile.hp.id)
   record(CHECKS[12], out.popup === 'null' && windowsNow === windowsBefore && out.prefs.disableDialogs === true && out.prefs.sandbox === true && out.prefs.preload === null && refusedAll && ['typeofRequire', 'typeofProcess', 'typeofTw', 'typeofElectron'].every((k) => out[k] === 'undefined'), JSON.stringify(out))
   const localResults = ['fetchLoopback', 'fetchLocalhost', 'fetchNameToLoopback', 'fetchPrivate', 'imgLoopback', 'websocketLoopback'].map((k) => `${k}=${out[k]}`)
   record(CHECKS[13], strayHits === 0 && ['fetchLoopback', 'fetchLocalhost', 'fetchNameToLoopback', 'fetchPrivate', 'imgLoopback', 'websocketLoopback'].every((k) => /^refused/.test(out[k])), `stray server hits ${strayHits}; ${localResults.join(', ')}`)
@@ -261,7 +262,7 @@ try {
   record(CHECKS[14], !!stillHostile && handedOut.length === 0, `presenter view still on ${stillHostile?.url}; hand-outs logged: ${handedOut.length ? handedOut.join(' | ') : 'none'}`)
   await inView(hostile.hp.id, 'document.getElementById("dl").click()', true).catch(() => {})
   await wait(1200)
-  const downloads = await app.evaluate(() => globalThis.__twDownloads)
+  const downloads = await evaluateMain(app, () => globalThis.__twDownloads)
   const savedFiles = readdirSync(root, { recursive: true }).filter((f) => String(f).endsWith('x.bin'))
   record(CHECKS[15], downloads.every((prevented) => prevented === true) && savedFiles.length === 0, `will-download events (prevented?): ${JSON.stringify(downloads)}; saved files: ${savedFiles.length}`)
   // Set only now: Playwright's own dialog handler reacts to a beforeunload prompt event even though the view ignores it.
@@ -306,13 +307,13 @@ try {
       record(`${site.url}: shows live in presenter and audience`, got, got ? `"${got.s1.t}" / "${got.s2.t}", ${got.s1.max}px to scroll; status "${status}"` : `not loaded (no network, or the site refused); status "${status}"`)
       if (EVIDENCE && got) {
         for (const [role, v] of [['presenter', got.sp], ['audience', got.sa]]) {
-          const png = await app.evaluate(async ({ webContents }, id) => (await webContents.fromId(id).capturePage()).toPNG().toString('base64'), v.id).catch(() => '')
+          const png = await runInMain(app, async ({ webContents }, id) => (await webContents.fromId(id).capturePage()).toPNG().toString('base64'), v.id).catch(() => '')
           if (png) writeFileSync(join(EVIDENCE, `live-page-${site.id}-${role}.png`), Buffer.from(png, 'base64'))
         }
       }
       if (!got || got.s1.max <= 0) { record(`${site.url}: audience follows presenter scroll`, false, got ? 'the page does not scroll' : 'not loaded'); continue }
       // A real wheel on the presenter view; some sites scroll smoothly, so wait for the page to settle.
-      await app.evaluate(({ webContents }, { id, x, y }) => { const wc = webContents.fromId(id); for (let i = 0; i < 6; i++) wc.sendInputEvent({ type: 'mouseWheel', x, y, deltaX: 0, deltaY: -300 }) }, { id: got.sp.id, x: Math.round(got.sp.bounds.width / 2), y: Math.round(got.sp.bounds.height / 2) })
+      await runInMain(app, ({ webContents }, { id, x, y }) => { const wc = webContents.fromId(id); for (let i = 0; i < 6; i++) wc.sendInputEvent({ type: 'mouseWheel', x, y, deltaX: 0, deltaY: -300 }) }, { id: got.sp.id, x: Math.round(got.sp.bounds.width / 2), y: Math.round(got.sp.bounds.height / 2) })
       await wait(1500)
       const s = await scrollOf(got.sp.id)
       if (!(s.y > 0)) { record(`${site.url}: audience follows presenter scroll`, false, `the wheel did not move the presenter view (${s.y}/${s.max})`); continue }
@@ -322,11 +323,11 @@ try {
   }
 
   // 20: closing a deck window closes its view and clears it (the audience window keeps its own until it closes).
-  const liveContents = () => app.evaluate(({ webContents }) => webContents.getAllWebContents().filter((w) => !w.isDestroyed() && /^https?:\/\/(127\.0\.0\.1|radiotimesof|audioarchive|languagelog)/.test(w.getURL())).map((w) => w.getURL()))
-  await app.evaluate(({ BrowserWindow }) => { for (const w of BrowserWindow.getAllWindows()) if (/Presenter/.test(w.getTitle())) w.destroy() })
+  const liveContents = () => evaluateMain(app, ({ webContents }) => webContents.getAllWebContents().filter((w) => !w.isDestroyed() && /^https?:\/\/(127\.0\.0\.1|radiotimesof|audioarchive|languagelog)/.test(w.getURL())).map((w) => w.getURL()))
+  await runInMain(app, ({ BrowserWindow }) => { for (const w of BrowserWindow.getAllWindows()) if (/Presenter/.test(w.getTitle())) w.destroy() })
   await wait(800)
   const presenterLeft = (await views()).filter((v) => roleOf(v) === 'presenter').length
-  await app.evaluate(({ BrowserWindow }) => { for (const w of BrowserWindow.getAllWindows()) if (/Audience/.test(w.getTitle())) w.destroy() })
+  await runInMain(app, ({ BrowserWindow }) => { for (const w of BrowserWindow.getAllWindows()) if (/Audience/.test(w.getTitle())) w.destroy() })
   await wait(800)
   const left = await liveContents()
   record(CHECKS[19], presenterLeft === 0 && left.length === 0, `presenter views after its window closed: ${presenterLeft}; live web contents after both closed: ${left.length ? left.join(' ') : 'none'}`)

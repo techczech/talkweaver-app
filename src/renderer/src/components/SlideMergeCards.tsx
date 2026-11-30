@@ -1,7 +1,8 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { AlertTriangle, Check, CircleCheck, CodeXml, FileDiff, FileText, HardDrive, Monitor, ShieldCheck, Undo2 } from 'lucide-react'
-import type { SlideMergeChoice, SlideMergeChoices, SlideMergeDiffSpan, SlideMergeSide } from '../../../shared/outline-merge'
+import { normalizeOutlineMergeText, type SlideMergeChoice, type SlideMergeChoices, type SlideMergeDetails, type SlideMergeDiffSpan, type SlideMergeSide } from '../../../shared/outline-merge'
 import { summarizeSlideMerge, WHOLE_TALK_MERGE_KEY, type SlideMergeReview, type SlideMergeReviewRow } from '../../../shared/outline-slide-merge'
+import { locateFrontmatter, parseFrontmatterPairs } from '../../../shared/frontmatter-editor'
 import { changedAtLabel } from '../lib/outlineDiskChange'
 import { openSlideMergeReview } from '../lib/slideMergeTransaction'
 import { mergeResultText, mergeSideName, mergeStatusLabel, revealMergeArchive, slideChoiceWarning, slideSourceLabel } from './outlineMergeCopy'
@@ -66,69 +67,99 @@ function SlidePicture({ row, side, selected, picture, saved, disk }: {
   return <figure className="merge-cards-picture" data-side={side}>
     <figcaption><Icon size={14} /><div><strong>{mergeSideName[side]}</strong><small>{slideSourceLabel(row, side, saved, disk)}</small></div></figcaption>
     <div className="merge-cards-stage" data-selection={tag ? isChosen ? 'chosen' : 'unused' : undefined}>
-      {version && url ? <img src={url} loading="lazy" alt={`${version.title} — ${mergeSideName[side]}`} />
+      {version && url ? <img src={url} loading="lazy" alt={`${version.title || 'Untitled slide'} — ${mergeSideName[side]}`} />
         : <span>{!version ? caption : picture ? 'Preview unavailable' : 'Loading picture…'}</span>}
       {tag && <small className="merge-cards-picture-tag">{tag}</small>}
     </div>
   </figure>
 }
 
-function SlideCard({ row, pictures, selected, chosenByUser, saved, disk, disabled, choose }: {
+function SlideCard({ row, pictures, selected, chosenByUser, saved, disk, disabled, choose, readOnly }: {
   row: SlideMergeReviewRow; pictures: Pictures; selected?: SlideMergeChoice; chosenByUser: boolean
-  saved: string; disk: string; disabled: boolean; choose: Choose
+  saved: string; disk: string; disabled: boolean; choose: Choose; readOnly: boolean
 }) {
   const [fullText, setFullText] = useState(false)
   const shown = row.mine ?? row.disk ?? row.base!
   const section = row.sections.mine ?? row.sections.disk ?? row.sections.base
-  const reviewRequired = row.defaultChoice === undefined
+  const reviewRequired = !readOnly && row.defaultChoice === undefined
   const captions = {
     mine: row.mine ? row.base ? "Keep this window's version" : "Keep this window's new slide" : 'Leave it out, as in this window',
     disk: row.disk ? row.base ? 'Take the disk version' : 'Take the new slide from disk' : 'Leave it out, as on disk',
   }
   return <article className="merge-cards-card" data-merge-key={row.key} data-needs-choice={!selected || undefined}>
     <header>
-      <span className="merge-cards-pill">{shown.number}</span><h3>{shown.title}</h3>
+      <span className="merge-cards-pill">{shown.number}</span><h3>{shown.title || 'Untitled slide'}</h3>
       {section && <span>in {section}</span>}
       <span className="merge-cards-pill" data-warning={reviewRequired || undefined}>{mergeStatusLabel[row.status]}</span>
-      <span className="merge-cards-pill" data-warning={!selected || undefined}>
+      {!readOnly && <span className="merge-cards-pill" data-warning={!selected || undefined}>
         {!selected ? 'Choose' : chosenByUser ? 'Chosen' : 'Set for you'}
-      </span>
+      </span>}
       <button type="button" className="merge-cards-link" aria-expanded={fullText} disabled={disabled} onClick={() => setFullText(!fullText)}>
         <CodeXml size={14} />{fullText ? 'Hide full text' : 'Show full text'}
       </button>
     </header>
-    <div className="merge-cards-card-body">
+    <div className={readOnly ? undefined : "merge-cards-card-body"}>
       <div className="merge-cards-pictures">
         {sides.map(side => <SlidePicture key={side} row={row} side={side} selected={selected} picture={pictures[side]} saved={saved} disk={disk} />)}
       </div>
-      <div className="merge-cards-choices" role="group" aria-label={`Version for ${shown.title}`}>
+      {!readOnly && <div className="merge-cards-choices" role="group" aria-label={`Version for ${shown.title}`}>
         {sides.map(side => <ChoiceButton key={side} choice={side} selected={selected} label={captions[side]}
           description={row[side] ? side === 'mine' ? 'The file gets the slide shown under This window.' : 'The file gets the slide shown under On disk.' : 'The slide is left out of the file.'}
           warning={slideChoiceWarning(row, side)} disabled={disabled} onClick={() => choose(row.key, side)} />)}
         {row.mine && row.disk && <ChoiceButton choice="both" selected={selected} label="Keep both (disk version added after)"
           description="The file gets two slides, with the disk version after this window’s version." disabled={disabled} onClick={() => choose(row.key, 'both')} />}
-      </div>
+      </div>}
     </div>
     <WordChanges spans={row.diff} />
     {fullText && <SourceText withChanges sources={{ base: row.base?.text, mine: row.mine?.text, disk: row.disk?.text }} />}
   </article>
 }
 
+function TalkDetailChanges({ details }: { details: SlideMergeDetails }) {
+  const windowSource = normalizeOutlineMergeText(details.mine)
+  const diskSource = normalizeOutlineMergeText(details.disk)
+  const fields = (text: string) => new Map(parseFrontmatterPairs(text).map(({ key, value }) => [key, value]))
+  const mine = fields(windowSource), disk = fields(diskSource)
+  const keys = [...new Set([...mine.keys(), ...disk.keys()])].filter(key => mine.get(key) !== disk.get(key))
+  const value = (text: string | undefined) => text === undefined ? 'Not set' : text === '' ? 'Empty' : text
+  const preamble = (text: string) => {
+    const block = locateFrontmatter(text)
+    return text.slice(block ? block.to + 1 : 0).replace(/^(?:[ \t]*\n)+|\n+$/g, '')
+  }
+  const sourceDiff = <ReviewChangedLines before={details.mine} after={details.disk} />
+  return <>
+    {keys.length > 0 && <table className="merge-cards-detail-fields" aria-label="Changed talk details">
+      <thead><tr><th scope="col">Field</th><th scope="col">In this window</th><th scope="col">On disk</th></tr></thead>
+      <tbody>{keys.map(key => <tr key={key}>
+        <th scope="row">{key[0].toUpperCase() + key.slice(1).replaceAll('_', ' ')}</th>
+        <td>{value(mine.get(key))}</td>
+        <td>{value(disk.get(key))}</td>
+      </tr>)}</tbody>
+    </table>}
+    {preamble(windowSource) !== preamble(diskSource) && <p>Text before the first slide changed</p>}
+    {keys.length > 0 ? <details><summary>Show talk details source changes</summary>{sourceDiff}</details> : sourceDiff}
+  </>
+}
+
 interface Props {
   path: string; title: string; review: SlideMergeReview; busy: boolean; saving: boolean; stillWriting: boolean; dismissible: boolean
   stale: 'disk' | 'review' | null; error: string | null; wholeTalk: boolean
   onApply(generation: string, choices: SlideMergeChoices): void
+  onKeepDisk?(): void
+  onPutBack?(): void
   onDismiss(): void
   onRefresh(): void
 }
 
-export default function SlideMergeCards({ path, title, review, busy, saving, stillWriting, dismissible, stale, error, wholeTalk, onApply, onDismiss, onRefresh }: Props) {
+export default function SlideMergeCards({ path, title, review, busy, saving, stillWriting, dismissible, stale, error, wholeTalk, onApply, onKeepDisk, onPutBack, onDismiss, onRefresh }: Props) {
   const dialog = useRef<HTMLDialogElement>(null)
   const body = useRef<HTMLDivElement>(null)
   const heading = useRef<HTMLHeadingElement>(null)
   const [choices, setChoices] = useState<SlideMergeChoices>({})
   const [pictures, setPictures] = useState<Pictures>({})
   const [archiveMissing, setArchiveMissing] = useState(false)
+  const archive = review.recovery
+  const readOnly = !archive
   const whole = wholeTalk || review.duplicateIds.length > 0
   const [fullText, setFullText] = useState(false)
   const wholeChoice = choices[WHOLE_TALK_MERGE_KEY]
@@ -183,9 +214,12 @@ export default function SlideMergeCards({ path, title, review, busy, saving, sti
   }
 
   const decideLater = stillWriting ? 'Close this review. The merge will keep saving.'
-    : 'Nothing is written. The disk version stays in the file and this window keeps your unsaved text.'
+    : readOnly ? 'The file and this window stay as they are.'
+      : 'Nothing is written. The disk version stays in the file and this window keeps your unsaved text.'
   const details = review.details
   const order = review.order
+  const singleSlideName = onPutBack && review.rows[0]?.mine?.title
+  const keepLabel = onPutBack ? 'Keep the change' : 'Keep the changes'
   return <dialog ref={dialog} className="merge-cards" aria-labelledby="merge-cards-title" data-testid="outline-merge-sheet"
     onCancel={event => { event.preventDefault(); if (dismissible) onDismiss() }}
     onClose={event => {
@@ -196,7 +230,7 @@ export default function SlideMergeCards({ path, title, review, busy, saving, sti
       heading.current?.focus({ preventScroll: true })
     }}>
     <header className="merge-cards-titlebar tw-window-drag">
-      <FileDiff size={17} /><h2 id="merge-cards-title" ref={heading} tabIndex={-1}>This talk was changed outside TalkWeaver</h2>
+      <FileDiff size={17} /><h2 id="merge-cards-title" ref={heading} tabIndex={-1}>{singleSlideName ? `“${singleSlideName}” was changed outside TalkWeaver` : 'This talk was changed outside TalkWeaver'}</h2>
       <span className="merge-cards-talk-title" title={title}>{title}</span>
       {!whole && <button type="button" disabled={busy} onClick={() => { setFullText(!fullText); body.current?.scrollTo(0, 0) }}>
         <CodeXml size={15} />{fullText ? 'Back to the slides' : 'Show full text of both versions'}
@@ -206,9 +240,9 @@ export default function SlideMergeCards({ path, title, review, busy, saving, sti
       <div className="merge-cards-headline">
         <h3>{review.rows.length} of {total} slides {review.rows.length === 1 ? 'differs' : 'differ'}</h3>
         <span>between this window and the file on disk</span>
-        <button type="button" className="merge-cards-pill" data-warning={!ready || undefined} disabled={busy || ready || whole} onClick={nextChoice}>
+        {!readOnly && <button type="button" className="merge-cards-pill" data-warning={!ready || undefined} disabled={busy || ready || whole} onClick={nextChoice}>
           {ready ? <Check size={14} /> : <AlertTriangle size={14} />}{waitingText}
-        </button>
+        </button>}
       </div>
       <div className="merge-cards-counts">
         {Object.entries(mergeStatusLabel).map(([status, label]) => {
@@ -217,7 +251,7 @@ export default function SlideMergeCards({ path, title, review, busy, saving, sti
         })}
       </div>
       <div className="merge-cards-sources">
-        <span><Monitor size={14} /><strong>This window</strong> Edited since the last save at {saved}.</span>
+        <span><Monitor size={14} /><strong>This window</strong> {readOnly ? `Last saved at ${saved}.` : `Edited since the last save at ${saved}.`}</span>
         <span><HardDrive size={14} /><strong>On disk</strong> {review.fileName} changed at {disk}.</span>
       </div>
       {(stale || error) && <div className="merge-cards-notice" role="status">
@@ -233,17 +267,17 @@ export default function SlideMergeCards({ path, title, review, busy, saving, sti
         {choicePair(WHOLE_TALK_MERGE_KEY, wholeChoice, "Keep this window's whole talk", 'Take the whole talk from disk',
           'Discards every change made on disk.', 'Discards every edit you made in this window since the last save.')}
       </section> : <>
-        <section className="merge-cards-meta" data-needs-choice={details && summary.unresolved.includes(details.key) || undefined}>
-          <div><FileText size={15} /><strong>Talk details</strong> {details
-            ? <><span className="merge-cards-pill">{mergeStatusLabel[details.status]}</span><ReviewChangedLines before={details.mine} after={details.disk} /></>
-            : <span>The same in this window and on disk</span>}</div>
-          {details && choicePair(details.key, choices[details.key] ?? details.defaultChoice, "Keep this window's talk details", 'Take the talk details from disk',
+        {details && <section className="merge-cards-meta merge-cards-talk-details" aria-label="Talk details"
+          data-needs-choice={!readOnly && summary.unresolved.includes(details.key) || undefined}>
+          <div><FileText size={15} /><strong>Talk details</strong> <span className="merge-cards-pill">{mergeStatusLabel[details.status]}</span></div>
+          <TalkDetailChanges details={details} />
+          {!readOnly && choicePair(details.key, choices[details.key] ?? details.defaultChoice, "Keep this window's talk details", 'Take the talk details from disk',
             details.status !== 'changed-here' ? 'Discards the change made on disk to the talk details.' : undefined,
             details.diskDiscardsWindowEdits ? 'Discards your edit to the talk details.' : undefined)}
-        </section>
-        {order && <section className="merge-cards-meta" data-needs-choice={summary.unresolved.includes(order.key) || undefined}>
+        </section>}
+        {order && <section className="merge-cards-meta" data-needs-choice={!readOnly && summary.unresolved.includes(order.key) || undefined}>
           <div><strong>Slide order</strong> <span className="merge-cards-pill">{mergeStatusLabel[order.status]}</span></div>
-          {choicePair(order.key, choices[order.key] ?? order.defaultChoice, "Keep this window's slide order", 'Take the slide order from disk',
+          {!readOnly && choicePair(order.key, choices[order.key] ?? order.defaultChoice, "Keep this window's slide order", 'Take the slide order from disk',
             order.status !== 'changed-here' ? 'Discards the slide order on disk.' : undefined,
             order.status !== 'changed-on-disk' ? 'Discards your slide order.' : undefined)}
         </section>}
@@ -252,30 +286,32 @@ export default function SlideMergeCards({ path, title, review, busy, saving, sti
         <section key={group.label} className="merge-cards-group" aria-label={group.label}>
           {review.rows.length > 1 && <h3>{group.label} <span>{group.rows.length}</span></h3>}
           {group.rows.map(row => <SlideCard key={row.key} row={row} pictures={pictures}
-            selected={choices[row.key] ?? row.defaultChoice} chosenByUser={Object.hasOwn(choices, row.key)} saved={saved} disk={disk} choose={choose} disabled={busy} />)}
+            selected={readOnly ? undefined : choices[row.key] ?? row.defaultChoice} readOnly={readOnly} chosenByUser={Object.hasOwn(choices, row.key)} saved={saved} disk={disk} choose={choose} disabled={busy} />)}
         </section>)}
     </div>
     <footer className="merge-cards-footer">
-      <div className="merge-cards-receipt">
+      {archive ? <div className="merge-cards-receipt">
         <p role="status" className={ready ? undefined : 'merge-cards-warning'}>
           {stillWriting ? 'Still writing the merge… Editing is paused until the save finishes.' : saving ? 'Saving the merge… Editing is paused.' : ready
             ? <>After applying: <strong>{mergeResultText(summary)}</strong> {summary.unchanged} unchanged. The file will have {summary.total} {summary.total === 1 ? 'slide' : 'slides'}.</>
             : <><AlertTriangle size={14} /><strong>{waitingText}.</strong> {!whole && <button className="merge-cards-link" type="button" disabled={busy} onClick={nextChoice}>Show the next one</button>}</>}
         </p>
-        <p><ShieldCheck size={13} /><span>Recovery saved at {changedAtLabel(review.recovery.savedAt)} with all three versions: last save, this window and disk. <button type="button" className="merge-cards-link" disabled={busy}
-          onClick={() => { void revealMergeArchive(review.recovery.path).then(setArchiveMissing) }}>Show recovery copy</button></span></p>
+        <p><ShieldCheck size={13} /><span>Recovery saved at {changedAtLabel(archive.savedAt)} with all three versions: last save, this window and disk. <button type="button" className="merge-cards-link" disabled={busy}
+          onClick={() => { void revealMergeArchive(archive.path).then(setArchiveMissing) }}>Show recovery copy</button></span></p>
         {archiveMissing && <p role="status">The recovery copy could not be opened. It may have expired.</p>}
         <p><Undo2 size={13} /><span>Undo (⌘Z) restores this window. After Undo and autosave, disk edits are in the recovery copy. Older copies are kept for up to 14 days (20 copies per talk).</span></p>
-      </div>
+      </div> : <p className="merge-cards-receipt">Bring the disk version into this window.</p>}
       <div className="merge-cards-footer-actions">
         <button type="button" disabled={!dismissible} onClick={onDismiss} aria-label="Decide later" aria-description={decideLater}>
           <strong>Decide later</strong><small>{decideLater}</small>
         </button>
-        <button type="button" className="merge-cards-apply" disabled={busy || !!stale || !ready} onClick={() => onApply(review.generation, effectiveChoices)}
+        {onPutBack && <button type="button" onClick={onPutBack} disabled={busy || !!stale}>Put it back</button>}
+        {readOnly ? <button type="button" className="merge-cards-apply" onClick={onKeepDisk} disabled={busy || !!stale || !onKeepDisk}>{keepLabel}</button>
+          : <button type="button" className="merge-cards-apply" disabled={busy || !!stale || !ready} onClick={() => onApply(review.generation, effectiveChoices)}
           aria-label={saving ? 'Saving the merge' : 'Apply to the file'}>
           <strong><Check size={15} />{stillWriting ? 'Still writing…' : saving ? 'Saving the merge…' : 'Apply to the file'}</strong>
           <small>{saving ? 'Editing is paused' : stale ? 'Refresh the review first' : ready ? `Saves the talk with ${summary.total} ${summary.total === 1 ? 'slide' : 'slides'}` : waiting ? `Choose for ${waiting} more ${waiting === 1 ? 'slide' : 'slides'} first` : 'Finish choosing first'}</small>
-        </button>
+        </button>}
       </div>
     </footer>
   </dialog>

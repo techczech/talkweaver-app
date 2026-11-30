@@ -200,7 +200,10 @@ test('a merge keeping the exact editor text has its own Undo stop', () => {
 
 test('a BOM and CRLF in the loaded outline do not make a clean editor appear dirty', async t => {
   const f = fixture(t, { base: '\uFEFF' + base.replaceAll('\n', '\r\n'), mine: '\uFEFF' + base })
-  assert.equal((await f.plan()).reason, 'no-conflict')
+  const review = await f.plan()
+  assert.equal(review.ok, true)
+  assert.equal(review.recovery, null)
+  assert.equal((await f.apply({})).ok, false, 'a clean plan has no merge-write authority')
   assert.equal(f.writes(), 0)
 })
 

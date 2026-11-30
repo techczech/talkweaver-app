@@ -1,5 +1,6 @@
 // A real editor action queues thumbnail work; native Quit must save it, destroy every helper,
 // and reach normal process exit after one request. TW_QUIT_REPEATS=10 TW_QUIT_MATRIX=1 runs the release matrix.
+import { evaluateMain, runInMain } from './lib/main-process-evaluate.mjs'
 import assert from 'node:assert/strict'
 import { createAppScratch, launchApp } from './lib/launch-app.mjs'
 import { cpSync, mkdirSync, readFileSync, readlinkSync, rmSync, writeFileSync } from 'node:fs'
@@ -52,7 +53,7 @@ async function cleanup() {
   const owned = proc, handle = app
   let forced = false, detached = false
   if (owned.exitCode === null && owned.signalCode === null) {
-    void handle.evaluate(({ app }) => app.quit()).catch(() => {})
+    void runInMain(handle, ({ app }) => app.quit()).catch(() => {})
     try {
       await waitFor(() => {
         if (owned.exitCode !== null || owned.signalCode !== null) return true
@@ -104,14 +105,14 @@ try {
       proc.once('exit', () => { exitedAt = Date.now() })
       proc.stdout?.on('data', bytes => { if (bytes.toString().includes('[update-test] this save waits 1500 ms')) saveBegan = Date.now() })
       try { const socket = readlinkSync(join(userData, 'SingletonSocket')); if (/\/scoped_dir[^/]+\/SingletonSocket$/.test(socket)) sockets.add(dirname(socket)) } catch {}
-      const runtime = await app.evaluate(({ app, BrowserWindow }) => ({ version: app.getVersion(), electron: process.versions.electron, packaged: app.isPackaged, appPath: app.getAppPath(), userData: app.getPath('userData'), hidden: BrowserWindow.getAllWindows().every(w => !w.isVisible()) }))
+      const runtime = await evaluateMain(app, ({ app, BrowserWindow }) => ({ version: app.getVersion(), electron: process.versions.electron, packaged: app.isPackaged, appPath: app.getAppPath(), userData: app.getPath('userData'), hidden: BrowserWindow.getAllWindows().every(w => !w.isVisible()) }))
       record.runtime = runtime
       assert.equal(runtime.version, JSON.parse(readFileSync(join(repo, 'package.json'), 'utf8')).version)
       assert.equal(runtime.appPath, repo); assert.equal(runtime.userData, userData); assert.equal(runtime.hidden, true)
       const page = await app.firstWindow(); page.setDefaultTimeout(12000)
       let crashed = false
       page.once('crash', () => { crashed = true })
-      await app.evaluate((_, repo) => process.getBuiltinModule('module').createRequire(repo + '/package.json')(repo + '/e2e/lib/quit-lifecycle.cjs'), repo)
+      await runInMain(app, (_, repo) => process.getBuiltinModule('module').createRequire(repo + '/package.json')(repo + '/e2e/lib/quit-lifecycle.cjs'), repo)
       await openTalkByTitle(page, 'Garden notes', { view: 'outline' }); await page.locator('.cm-content').waitFor()
       const text = () => page.evaluate(() => document.querySelector('.cm-content').cmTile.root.view.state.doc.toString())
       if (scenario === 'move' || scenario === 'move-undo') {
@@ -132,7 +133,7 @@ try {
         }
         await page.getByTestId('outline-toggle').click()
       } else if (scenario === 'browser') {
-        await (await app.browserWindow(page)).evaluate(w => w.webContents.send('app:run-command', 'search'))
+        await runInMain(app, w => w.webContents.send('app:run-command', 'search'), undefined, (await app.browserWindow(page)))
         await page.locator('.lt').waitFor()
       } else {
         if (scenario === 'autosave') writeFileSync(delay, '1500')
@@ -186,7 +187,7 @@ try {
       if (route === 'quit') {
         // The native action can close Playwright before the trigger RPC replies. The owned
         // process and its lifecycle trace are the completion signal.
-        void app.evaluate(({ Menu, app }, { repo, userData, addon, pid }) => {
+        void runInMain(app, ({ Menu, app }, { repo, userData, addon, pid }) => {
           if (app.getAppPath() !== repo || app.getPath('userData') !== userData) throw Error('Wrong test app/profile')
           const group = Menu.getApplicationMenu().items.find(i => i.submenu?.items.some(j => j.role === 'quit'))
           const item = group?.submenu.items.find(i => i.role === 'quit')
@@ -199,7 +200,7 @@ try {
           quitRequestError = error
           record.quitRequestError = error.message
         })
-      } else await (await app.browserWindow(page)).evaluate(w => w.close())
+      } else await runInMain(app, w => w.close(), undefined, (await app.browserWindow(page)))
       await waitFor(() => {
         if (route === 'close') return closed
         const events = lifecycle(userData)
@@ -241,7 +242,7 @@ try {
       record.lifecycle = lifecycle(userData)
       if (expectedOutline !== undefined) record.savedOnDisk = readFileSync(outline).equals(expectedOutline)
       if (app && proc?.exitCode === null && proc.signalCode === null) {
-        record.windows = await Promise.race([app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().map(w => ({ id: w.id, visible: w.isVisible(), url: w.webContents.getURL() }))).catch(() => null), sleep(1000).then(() => null)])
+        record.windows = await Promise.race([evaluateMain(app, ({ BrowserWindow }) => BrowserWindow.getAllWindows().map(w => ({ id: w.id, visible: w.isVisible(), url: w.webContents.getURL() }))).catch(() => null), sleep(1000).then(() => null)])
       }
       console.error(`FAIL ${scenario} ${route} ${repeat}/${repeats}: ${error.message}`)
     } finally {

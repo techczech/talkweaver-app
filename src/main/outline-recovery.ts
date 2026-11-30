@@ -14,7 +14,7 @@
 // rename or move of a talk moves its copy with it (`rekey`), so a copy is always offered on the next
 // open of the talk it belongs to. Every operation is best-effort for the caller: it never blocks a save.
 import { createHash, randomUUID } from 'crypto'
-import { mkdir, open, readFile, readdir, rename, stat, unlink, writeFile } from 'fs/promises'
+import { lstat, mkdir, open, readFile, readdir, rename, stat, unlink, writeFile } from 'fs/promises'
 import { basename, join, sep } from 'path'
 import type { OutlineRecoveryCopy } from '../shared/outline-disk-change.ts'
 import { stageTextAtomic, stageTextAtomicAsync, writeTextAtomic, type StagedWrite } from './atomic-file.ts'
@@ -35,6 +35,11 @@ export interface OutlineRecovery {
   read(realPath: string): Promise<OutlineRecoveryCopy | null>
   /** Moves the mutable copy into another durable store while excluding save and clear. */
   take(realPath: string, preserve: (copy: OutlineRecoveryCopy) => void | Promise<void>): Promise<void>
+  /** Whether a move still has refused saves awaiting preservation. */
+  collisionPending(realPath: string, talkId?: string): Promise<boolean>
+  /** Runs due retries. Startup also arms the timer for future deadlines. */
+  retryCollisions(): Promise<void>
+  startCollisionRetries(): void
   /** Queues the copy move now, optionally waiting for the journal's move before touching either path.
    *  With `under`, moves copies of talks inside the folder. */
   rekey(from: string, to: string, opts?: { under?: boolean }, after?: Promise<void>): Promise<void>
@@ -42,6 +47,18 @@ export interface OutlineRecovery {
 
 interface IndexEntry { path: string | null; file: string; savedAt: number }
 type Index = Record<string, IndexEntry>
+interface CollisionReceipt {
+  from: string
+  to: string
+  talkId?: string
+  files: string[]
+  attempts: number
+  retryAt: number
+  frozen?: boolean
+}
+type Collision = { id: string; path: string; receipt: CollisionReceipt }
+const COLLISION_ID = /^[a-f0-9-]{36}$/
+const MAX_RETRY_DELAY = 5 * 60_000
 
 export const recoveryPathHash = (realPath: string): string => createHash('sha256').update(realPath, 'utf8').digest('hex').slice(0, 12)
 
@@ -55,9 +72,16 @@ const MERGE_FILE = /^.+-([0-9a-f]{12})-(?:(\d{4}-\d\d-\d\dT\d\d-\d\d-\d\d-\d{3}Z
 
 export function createOutlineRecovery(dir: string, now: () => number = Date.now, options: {
   syncDirectory?: (folder: string) => Promise<void>
-  preserveMoveCollision?: (target: string, copy: OutlineRecoveryCopy) => void | Promise<void>
+  preserveMoveCollision?: (target: string, copy: OutlineRecoveryCopy, owner: { talkId?: string; receiptId: string }) => void | Promise<void>
+  talkIdentity?: (target: string) => Promise<string | undefined>
+  collisionChanged?: () => void
 } = {}): OutlineRecovery {
   const indexPath = join(dir, 'index.json')
+  const collisionFolder = join(dir, 'move-collisions')
+  let retryTimer: ReturnType<typeof setTimeout> | undefined
+  let retriesStarted = false
+  let retrySchedule = 0
+  const retryBackoff = new Map<string, Pick<CollisionReceipt, 'retryAt' | 'attempts'>>()
   let index: Index | null = null
   let chain: Promise<unknown> = Promise.resolve()
   const serial = <T>(work: () => Promise<T>): Promise<T> => {
@@ -159,9 +183,140 @@ export function createOutlineRecovery(dir: string, now: () => number = Date.now,
     } catch { return null }
   }
 
+  function validCollision(value: CollisionReceipt): boolean {
+    if (!value || typeof value.from !== 'string' || typeof value.to !== 'string' ||
+        !Number.isSafeInteger(value.attempts) || value.attempts < 0 || !Number.isFinite(value.retryAt) ||
+        value.talkId !== undefined && !/^talk-[a-f0-9]{64}$/.test(value.talkId) ||
+        value.frozen !== undefined && typeof value.frozen !== 'boolean' ||
+        !Array.isArray(value.files) || value.files.length < 2) return false
+    const hashes = [recoveryPathHash(value.from), recoveryPathHash(value.to)]
+    return value.files.every(name => typeof name === 'string' && basename(name) === name &&
+      hashes.includes(FILE.exec(name)?.[2] ?? ''))
+  }
+
+  async function collisions(): Promise<{ pending: Collision[]; damaged: boolean }> {
+    const files = await readdir(collisionFolder, { withFileTypes: true }).catch(error => {
+      if (error.code !== 'ENOENT') throw error
+      return []
+    })
+    const pending: Collision[] = []
+    let damaged = false
+    const present = new Set<string>()
+    for (const entry of files) {
+      const id = entry.name.slice(0, -5)
+      if (!entry.isFile() || !entry.name.endsWith('.json') || !COLLISION_ID.test(id)) continue
+      const path = join(collisionFolder, entry.name)
+      present.add(id)
+      try {
+        const receipt = JSON.parse(await readFile(path, 'utf8')) as CollisionReceipt
+        if (!validCollision(receipt)) throw new Error('Invalid recovery move receipt')
+        const backoff = retryBackoff.get(id)
+        pending.push({ id, path, receipt: backoff ? { ...receipt, ...backoff } : receipt })
+      } catch (error) {
+        damaged = true
+        console.error('[outline-recovery] skipping damaged move receipt', id, error)
+      }
+    }
+    for (const id of retryBackoff.keys()) if (!present.has(id)) retryBackoff.delete(id)
+    return { pending, damaged }
+  }
+
+  const pinnedFiles = (pending: Collision[]): Set<string> =>
+    new Set(pending.flatMap(collision => collision.receipt.files))
+
+  async function writeCollision(path: string, receipt: CollisionReceipt): Promise<void> {
+    const staged = await stageTextAtomicAsync(path, JSON.stringify(receipt), 0o600)
+    await staged.commit()
+  }
+
+  async function attemptCollision(collision: Collision, idx: Index): Promise<void> {
+    const { id, path } = collision
+    let { receipt } = collision
+    try {
+      if (!receipt.frozen) {
+        if (!options.preserveMoveCollision) throw new Error('Recovery move needs a place to keep both drafts')
+        const failures: unknown[] = []
+        for (const name of receipt.files) {
+          try {
+            const file = join(dir, name)
+            if (!(await lstat(file)).isFile()) throw new Error('Recovery move input is not a regular file')
+            const text = await readFile(file, 'utf8')
+            await options.preserveMoveCollision(receipt.to, { text, savedAt: parseStamp(FILE.exec(name)![3]) }, {
+              talkId: receipt.talkId, receiptId: id,
+            })
+          } catch (error) { failures.push(error) }
+        }
+        if (failures.length) throw new AggregateError(failures, 'Some recovery copies could not be frozen')
+        // A crash during retirement can leave either input on disk. After this marker the
+        // copies are already durable, so no retry can re-offer data the person has answered.
+        receipt = { ...receipt, frozen: true }
+        await writeCollision(path, receipt)
+      }
+      const inputs = new Set(receipt.files)
+      const stale = Object.entries(idx).filter(([, entry]) => inputs.has(entry.file))
+      if (stale.length) {
+        const next = { ...idx }
+        for (const [hash] of stale) delete next[hash]
+        await store(next)
+        for (const [hash] of stale) delete idx[hash]
+      }
+      for (const name of inputs) {
+        await unlink(join(dir, name)).catch(error => { if (error.code !== 'ENOENT') throw error })
+        await unlink(noteOf(name)).catch(error => { if (error.code !== 'ENOENT') throw error })
+      }
+      await unlink(path)
+      retryBackoff.delete(id)
+    } catch (error) {
+      const delay = Math.min(MAX_RETRY_DELAY, 1000 * 2 ** Math.min(9, receipt.attempts))
+      const backoff = { attempts: receipt.attempts + 1, retryAt: now() + delay }
+      retryBackoff.set(id, backoff)
+      try {
+        await writeCollision(path, { ...receipt, ...backoff })
+        retryBackoff.delete(id)
+      } catch (writeError) {
+        console.error('[outline-recovery] could not persist retry deadline', writeError)
+      }
+      console.error('[outline-recovery] move collision', error)
+    }
+    options.collisionChanged?.()
+  }
+
+  function retryCollisions(): Promise<void> {
+    return serial(async () => {
+      const idx = await load()
+      for (const collision of (await collisions()).pending) {
+        if (collision.receipt.retryAt <= now()) await attemptCollision(collision, idx)
+      }
+    }).finally(armRetry)
+  }
+
+  async function armRetry(): Promise<void> {
+    if (!retriesStarted) return
+    const schedule = ++retrySchedule
+    const next = await collisions()
+      .then(({ pending }) => Math.min(...pending.map(collision => collision.receipt.retryAt)))
+      .catch(() => now() + MAX_RETRY_DELAY)
+    if (schedule !== retrySchedule) return
+    clearTimeout(retryTimer)
+    if (!Number.isFinite(next)) return
+    retryTimer = setTimeout(() => void retryCollisions().catch(error => {
+      console.error('[outline-recovery] retry', error)
+    }), Math.max(1000, next - now()))
+    retryTimer.unref()
+  }
+
   const removeAll = async (hash: string, keep?: string): Promise<void> => {
+    let protectedNames: Set<string>
+    try {
+      const { pending, damaged } = await collisions()
+      if (damaged) return // An unreadable receipt could name any of these originals.
+      protectedNames = pinnedFiles(pending)
+    } catch (error) {
+      console.error('[outline-recovery] could not verify old recovery files', error)
+      return
+    }
     for (const name of await filesFor(hash)) {
-      if (name === keep) continue
+      if (name === keep || protectedNames.has(name)) continue
       await unlink(join(dir, name)).catch(() => undefined)
       await unlink(noteOf(name)).catch(() => undefined)
     }
@@ -178,37 +333,49 @@ export function createOutlineRecovery(dir: string, now: () => number = Date.now,
 
   // Moves the copy of `fromPath` (if any) to `toPath`. Caller holds the chain.
   const move = async (idx: Index, fromPath: string, toPath: string): Promise<void> => {
+    const { pending } = await collisions()
+    const talkId = await options.talkIdentity?.(toPath)
+    for (const collision of pending) {
+      if (collision.receipt.from === fromPath && collision.receipt.to === toPath &&
+          collision.receipt.talkId === talkId) await attemptCollision(collision, idx)
+    }
+    const remaining = await collisions()
+    const protectedNames = pinnedFiles(remaining.pending)
     const fromHash = recoveryPathHash(fromPath)
     const entry = idx[fromHash]
-    const files = await filesFor(fromHash)
+    const movable = (hash: string) => filesFor(hash).then(files => files.filter(name =>
+      !protectedNames.has(name) && (!remaining.damaged || idx[hash]?.file === name)))
+    const files = await movable(fromHash)
     const newest = entry?.file && files.includes(entry.file) ? entry.file : files.sort().at(-1)
-    if (!newest) { if (entry) delete idx[fromHash]; return }
-    const savedAt = entry?.savedAt ?? (await stat(join(dir, newest)).then((s) => s.mtimeMs, () => now()))
-    const toHash = recoveryPathHash(toPath)
-    if (toHash === fromHash) return
-    const destination = await filesFor(toHash)
-    if (destination.length) {
-      // The destination can be vacant in the vault while still holding an earlier recovery copy.
-      // Keep every complete copy as an offer before consuming either key.
-      if (!options.preserveMoveCollision) throw new Error('Recovery move needs a place to keep both drafts')
-      for (const name of [...destination, ...files]) {
-        const text = await readFile(join(dir, name), 'utf8')
-        await options.preserveMoveCollision(toPath, { text, savedAt: parseStamp(FILE.exec(name)![3]) })
-      }
-      const next = { ...idx }
-      delete next[fromHash]
-      delete next[toHash]
-      await store(next)
-      delete idx[fromHash]
-      delete idx[toHash]
-      await removeAll(fromHash)
-      await removeAll(toHash)
+    if (!newest) {
+      if (entry && !protectedNames.has(entry.file)) delete idx[fromHash]
       return
     }
-    const file = `${slugOf(toPath)}-${toHash}-${stamp(savedAt)}-outline.md`
-    // Not a whole-file replacement: move the existing recovery copy to its new path hash.
-    await rename(join(dir, newest), join(dir, file))
-    await unlink(noteOf(newest)).catch(() => undefined)
+    let savedAt = parseStamp(FILE.exec(newest)![3])
+    const toHash = recoveryPathHash(toPath)
+    if (toHash === fromHash) return
+    const destination = await movable(toHash)
+    if (destination.length) {
+      const id = randomUUID()
+      const path = join(collisionFolder, id + '.json')
+      const receipt = { from: fromPath, to: toPath, talkId, files: [...destination, ...files], attempts: 0, retryAt: now() }
+      // Commit exact inputs before attempting anything in the journal store.
+      await writeCollision(path, receipt)
+      await attemptCollision({ id, path, receipt }, idx)
+      return
+    }
+    const nameAt = (at: number) => `${slugOf(toPath)}-${toHash}-${stamp(at)}-outline.md`
+    const existing = new Set(await filesFor(toHash))
+    while (existing.has(nameAt(savedAt))) savedAt++
+    const file = nameAt(savedAt)
+    if (remaining.damaged) {
+      // A damaged receipt cannot tell us whether it still needs this original.
+      const copy = await stageTextAtomicAsync(join(dir, file), await readFile(join(dir, newest), 'utf8'), 0o600)
+      await copy.commit()
+    } else {
+      await rename(join(dir, newest), join(dir, file))
+      await unlink(noteOf(newest)).catch(() => undefined)
+    }
     await writeNote(file, toPath).catch((e) => console.error('[outline-recovery] note', e))
     await removeAll(fromHash)
     await removeAll(toHash, file)
@@ -262,9 +429,13 @@ export function createOutlineRecovery(dir: string, now: () => number = Date.now,
     }),
     save: (realPath, text) => serial(async () => {
       const idx = await load()
-      const at = now()
+      let at = now()
       const hash = recoveryPathHash(realPath)
-      const file = `${slugOf(realPath)}-${hash}-${stamp(at)}-outline.md`
+      const existingNames = new Set(await filesFor(hash))
+      const nameAt = (at: number) => `${slugOf(realPath)}-${hash}-${stamp(at)}-outline.md`
+      // A new refusal may arrive immediately after a receipt pinned an earlier file.
+      while (existingNames.has(nameAt(at))) at++
+      const file = nameAt(at)
       const next = { ...idx, [hash]: { path: realPath, file, savedAt: at } }
       const writes: StagedWrite[] = []
       try {
@@ -285,7 +456,7 @@ export function createOutlineRecovery(dir: string, now: () => number = Date.now,
       const idx = await load()
       const hash = recoveryPathHash(realPath)
       const entry = idx[hash]
-      if (!entry) return
+      if (!entry || await collisions().then(({ pending }) => pinnedFiles(pending).has(entry.file), () => true)) return
       const text = await readFile(join(dir, entry.file), 'utf8')
       await preserve({ text, savedAt: entry.savedAt })
       await clear(hash, idx)
@@ -296,6 +467,16 @@ export function createOutlineRecovery(dir: string, now: () => number = Date.now,
       if (!entry) return null
       try { return { text: await readFile(join(dir, entry.file), 'utf8'), savedAt: entry.savedAt } } catch { return null }
     }),
+    collisionPending: (realPath, talkId) => serial(async () => {
+      return (await collisions()).pending.some(({ receipt }) =>
+        receipt.to === realPath || receipt.talkId !== undefined && receipt.talkId === talkId)
+    }),
+    retryCollisions,
+    startCollisionRetries: () => {
+      if (retriesStarted) return
+      retriesStarted = true
+      void retryCollisions().catch(error => console.error('[outline-recovery] retry', error))
+    },
     rekey: (from, to, opts = {}, after) => serial(async () => {
       if (after) await after
       const idx = await load()
@@ -313,6 +494,6 @@ export function createOutlineRecovery(dir: string, now: () => number = Date.now,
       if (pairs.length === 0) return
       for (const [a, b] of pairs) await move(idx, a, b).catch((e) => console.error('[outline-recovery] rekey', e))
       await store(idx)
-    }),
+    }).finally(armRetry),
   }
 }

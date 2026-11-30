@@ -10,6 +10,7 @@
 //   (e) Mark as delivered writes the Run (delivered on disk), the page and the list follow;
 //   (f) pre-work closed, post-work open and unpublished: the checklist matches the drawn state.
 // TW_SHOTS_DIR saves one screenshot per drawn state.
+import { evaluateMain, runInMain } from './lib/main-process-evaluate.mjs'
 import { createAppScratch, launchApp } from './lib/launch-app.mjs'
 import { mkdtempSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -143,14 +144,14 @@ const FOUR = [
     await tools.keyboard.press('Escape')
 
     // (c) Go live: the presenter is asked for, bound to this Run, before the session date
-    await app.evaluate(({ ipcMain }) => {
+    await runInMain(app, ({ ipcMain }) => {
       globalThis.__presented = []
       ipcMain.removeHandler('talk:present')
       ipcMain.handle('talk:present', (_e, outlinePath, _content, mode, startSlideId, pathwayId, plannedRunId) => { globalThis.__presented.push({ outlinePath, mode, startSlideId, pathwayId, plannedRunId }); return { success: true } })
     })
     await tools.locator('[data-run-action="go-live"]').click()
     await tools.waitForTimeout(600)
-    const presented = await app.evaluate(() => globalThis.__presented)
+    const presented = await evaluateMain(app, () => globalThis.__presented)
     rec('Go live presents the talk, bound to the Run, before its date', presented.length === 1 && presented[0].plannedRunId === 'said' && presented[0].mode === 'presenter' && presented[0].outlinePath.endsWith('ai-research-outline.md'), JSON.stringify(presented))
 
     // (d) Open file
@@ -296,13 +297,13 @@ async function browsePaletteCommands(tools) {
     rec('⌘4 shows Runs', (await view()) === 'runs')
     // Back on Runs the first Run is on show again (the one Runs view, batch 3): no Run selected is checked on an empty vault below.
     await select(tools, 'ai-research/said')
-    await app.evaluate(({ ipcMain }) => {
+    await runInMain(app, ({ ipcMain }) => {
       globalThis.__presented = []
       ipcMain.removeHandler('talk:present')
       ipcMain.handle('talk:present', (_e, outlinePath, _content, mode, startSlideId, pathwayId, plannedRunId) => { globalThis.__presented.push({ plannedRunId, mode }); return { success: true } })
     })
     await press('Meta+Alt+l')
-    const presented = await app.evaluate(() => globalThis.__presented)
+    const presented = await evaluateMain(app, () => globalThis.__presented)
     rec('Go live\'s key (⌘⌥L) presents the Run, as the button does', presented.length === 1 && presented[0].plannedRunId === 'said', JSON.stringify(presented))
     await press('Meta+Shift+p')
     await tools.locator('[data-command-menu] input').fill('take down')

@@ -6,6 +6,7 @@
 // Ticket 12: Stop pressed while the first push is held (a stand-in proxy in front of the Worker holds
 // the PUT) sends the close at once, closes the sheet, and leaves the talk unshared with no share_url.
 // No production credentials, remote Worker or user vault are used.
+import { runInMain } from './lib/main-process-evaluate.mjs'
 import assert from 'node:assert/strict'
 import { ensureTalksMode, openTalkByTitle } from './lib/talklist.mjs'
 import { createAppScratch, launchApp } from './lib/launch-app.mjs'
@@ -116,7 +117,7 @@ try {
     userData,
     env: { ...process.env, TW_LIVE_LOCAL: '1', TALKWEAVER_LIVE_ADMIN_SECRET: worker.adminSecret },
   })).app
-  await app.evaluate(({ app, BrowserWindow }) => {
+  await runInMain(app, ({ app, BrowserWindow }) => {
     const hide = (win) => { win.setPosition(-20000, -20000); win.hide() }
     BrowserWindow.getAllWindows().forEach(hide)
     app.on('browser-window-created', (_event, win) => hide(win))
@@ -254,7 +255,7 @@ try {
 
   assert.deepEqual(errors, [], 'no renderer errors')
 } finally {
-  await app?.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().forEach((win) => win.destroy())).catch(() => {})
+  await (app == null ? undefined : runInMain(app, ({ BrowserWindow }) => BrowserWindow.getAllWindows().forEach((win) => win.destroy())).catch(() => {}))
   await appScratch.closeApp(app).catch(() => {})
   await proxy?.stop()
   await worker?.stop()

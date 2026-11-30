@@ -12,6 +12,7 @@
 // Part 2, a seeded Run: hidden cards listed apart and Put back (R8), poll results (H1).
 // Screenshots: TW_SHOTS (default <OS temp>/tw-b06-shots).
 // Run: npm run build && node e2e/diagnose-run-board.mjs
+import { runInMain } from './lib/main-process-evaluate.mjs'
 import { _electron as electron, chromium } from 'playwright'
 import { ensureFreshBuild } from './lib/ensure-fresh-build.mjs'
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
@@ -108,7 +109,7 @@ const app = await electron.launch({ args: ['.', `--user-data-dir=${userData}`], 
 const phones = []
 let phoneBrowser = null
 try {
-  await app.evaluate(({ app: electronApp, BrowserWindow }) => {
+  await runInMain(app, ({ app: electronApp, BrowserWindow }) => {
     const hide = (win) => { win.setPosition(-20000, -20000); win.hide() }
     BrowserWindow.getAllWindows().forEach(hide)
     electronApp.on('browser-window-created', (_event, win) => hide(win))
@@ -124,7 +125,7 @@ try {
   record('the planned Run is presented', (await opened).success === true)
   await presenter.waitForLoadState('domcontentloaded')
   presenter.setDefaultTimeout(45_000)
-  await app.evaluate(({ BrowserWindow }) => { for (const win of BrowserWindow.getAllWindows()) win.setSize(1440, 900) })
+  await runInMain(app, ({ BrowserWindow }) => { for (const win of BrowserWindow.getAllWindows()) win.setSize(1440, 900) })
   await presenter.setViewportSize({ width: 1440, height: 900 }).catch(() => {})
   const errors = []
   presenter.on('pageerror', (error) => errors.push(error.message))
@@ -210,7 +211,7 @@ try {
   await editor.evaluate(() => window.dispatchEvent(new Event('tw-open-history')))
   const history = await historyPromise
   await history.waitForSelector('[data-tools-view="runs"] [data-sessions-row]')
-  await app.evaluate(({ BrowserWindow }) => { for (const win of BrowserWindow.getAllWindows()) win.setSize(1440, 900) })
+  await runInMain(app, ({ BrowserWindow }) => { for (const win of BrowserWindow.getAllWindows()) win.setSize(1440, 900) })
   await history.setViewportSize({ width: 1440, height: 900 }).catch(() => {})
   // A hidden window has no focus, so the web clipboard refuses it; the page's writes are recorded instead.
   await history.evaluate(() => {
@@ -351,7 +352,7 @@ try {
 } finally {
   for (const socket of phones) { try { socket.close() } catch {} }
   await phoneBrowser?.close().catch(() => {})
-  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().forEach((win) => win.destroy())).catch(() => {})
+  await runInMain(app, ({ BrowserWindow }) => BrowserWindow.getAllWindows().forEach((win) => win.destroy())).catch(() => {})
   await app.close().catch(() => {})
   await worker.stop()
   rmSync(tempRoot, { recursive: true, force: true })

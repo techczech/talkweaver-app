@@ -1,5 +1,6 @@
 // Hidden-Electron checks for the Task 8/13/18 object doors. The builder authors this file but
 // does not execute it; a separate tester owns app-driving runs.
+import { runInMain } from './lib/main-process-evaluate.mjs'
 import { _electron as electron } from 'playwright'
 import { ensureFreshBuild } from './lib/ensure-fresh-build.mjs'
 import { createCheckLedger } from './lib/check-ledger.mjs'
@@ -892,7 +893,7 @@ try {
     let compiledWindowId = null
     try {
       const compiledPagePromise = app.waitForEvent('window', { timeout: 3000 })
-      const compiledWindowPromise = app.evaluate(async ({ BrowserWindow }, url) => {
+      const compiledWindowPromise = runInMain(app, async ({ BrowserWindow }, url) => {
         const window = new BrowserWindow({
           show: false,
           width: 1280,
@@ -941,7 +942,7 @@ try {
         )
         && geometry.bars[0].width > geometry.bars[2].width
         && geometry.bars[2].width > geometry.bars[1].width
-      const hidden = await app.evaluate(({ BrowserWindow }, id) => {
+      const hidden = await runInMain(app, ({ BrowserWindow }, id) => {
         return BrowserWindow.fromId(id)?.isVisible() === false
       }, compiledWindowId)
       return {
@@ -954,7 +955,7 @@ try {
       }
     } finally {
       if (compiledWindowId !== null) {
-        await app.evaluate(({ BrowserWindow }, id) => {
+        await runInMain(app, ({ BrowserWindow }, id) => {
           BrowserWindow.fromId(id)?.close()
           if (globalThis.__twObjectDoorsCompiledWindow?.id === id) {
             delete globalThis.__twObjectDoorsCompiledWindow
@@ -1012,7 +1013,7 @@ try {
     const openShells = await page.locator('.oe').count()
     const openSlideMenus = await page.locator('[data-slide-menu]').count()
     const openDoctors = await page.getByRole('dialog', { name: 'Layout Doctor — Object Doors Fixture' }).count()
-    const windows = await app.evaluate(({ BrowserWindow }) => {
+    const windows = await runInMain(app, ({ BrowserWindow }) => {
       return BrowserWindow.getAllWindows().map((window) => ({
         hidden: !window.isVisible(),
         title: window.getTitle(),

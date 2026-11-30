@@ -6,6 +6,7 @@
 // profile exactly as an upgraded one looks (correct mtime, no compilerTag, render_hash values
 // from "another compiler"), opens the Browser on a six-slide talk and demands a real, distinct
 // picture on every card within a bounded time; a second opening must be served from the cache.
+import { evaluateMain } from './lib/main-process-evaluate.mjs'
 import { createAppScratch, launchApp } from './lib/launch-app.mjs'
 import { openTalkByTitle } from './lib/talklist.mjs'
 import { thumbAddressParts } from '../src/shared/thumb-url.ts'
@@ -143,7 +144,7 @@ try {
   record('second opening did not re-render (PNG set and mtimes unchanged)', JSON.stringify(after) === JSON.stringify(before), `${before.length} → ${after.length}`)
   if (SHOTS) await page.screenshot({ path: join(SHOTS, 'gate-second-open.png') })
 
-  const windows = await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().map((w) => w.isVisible()))
+  const windows = await evaluateMain(app, ({ BrowserWindow }) => BrowserWindow.getAllWindows().map((w) => w.isVisible()))
   record('every window stayed hidden (TW_E2E)', windows.every((v) => !v), JSON.stringify(windows))
 } catch (e) {
   record('harness completed without an exception', false, e?.stack || String(e))

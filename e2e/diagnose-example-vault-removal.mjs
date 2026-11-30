@@ -16,6 +16,7 @@
 //       chapters show the earlier counts.
 //
 // Run: cd talk-weaver && npm run build >/dev/null 2>&1 && node e2e/diagnose-example-vault-removal.mjs
+import { runInMain } from './lib/main-process-evaluate.mjs'
 import { createAppScratch, launchApp } from './lib/launch-app.mjs'
 import { openSettingsWindow, closeSettingsWindow } from './lib/settings-window.mjs'
 import { ensureTalksMode, openTalkByTitle, showTalkView } from './lib/talklist.mjs'
@@ -62,7 +63,7 @@ const config = (p) => JSON.parse(readFileSync(join(p.userData, 'config.json'), '
 async function launch(p) {
   const { app, page } = await launchApp({ scratch: appScratch, userData: p.userData, env: { ...process.env, TW_E2E_HOME: p.home, TW_E2E_BIN: p.bin } })
   await page.waitForLoadState('domcontentloaded')
-  await app.evaluate(({ BrowserWindow }) => { for (const w of BrowserWindow.getAllWindows()) w.setSize(1440, 900) })
+  await runInMain(app, ({ BrowserWindow }) => { for (const w of BrowserWindow.getAllWindows()) w.setSize(1440, 900) })
   return { app, page }
 }
 // Thumbnail capture also creates BrowserWindows. Only a renderer editor window can be
@@ -122,7 +123,7 @@ async function openExampleWindow(app, page, root, slug, title) {
 /** Close a window the way the person would (its own close route); nothing typed, so it closes at once. */
 async function closeWindow(app, win, title) {
   const closed = new Promise((done) => win.once('close', () => done(true)))
-  await app.evaluate(({ BrowserWindow }, t) => { for (const w of BrowserWindow.getAllWindows()) if (w.getTitle().includes(t)) w.close() }, title)
+  await runInMain(app, ({ BrowserWindow }, t) => { for (const w of BrowserWindow.getAllWindows()) if (w.getTitle().includes(t)) w.close() }, title)
   return Promise.race([closed, new Promise((done) => setTimeout(() => done(false), 15000))])
 }
 async function openConfirmFromMenu(page, { ready = true } = {}) {
@@ -198,7 +199,7 @@ try {
     record('the folder left Documents › TalkWeaver for the stand-in Bin', !existsSync(a.root) && readdirSync(a.bin).length === 1)
     const binned = join(a.bin, readdirSync(a.bin)[0] ?? 'x', 'the-saturday-market', 'the-saturday-market-outline.md')
     record('the change made to an example talk went to the Bin with the folder', existsSync(binned) && readFileSync(binned, 'utf8').includes('Changed before removal.'))
-    const windowsAfter = await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().map((w) => `${w.getTitle()}|${w.webContents.getURL().split('?')[0].split('/').pop()}`))
+    const windowsAfter = await runInMain(app, ({ BrowserWindow }) => BrowserWindow.getAllWindows().map((w) => `${w.getTitle()}|${w.webContents.getURL().split('?')[0].split('/').pop()}`))
     record('the editor windows are as before the removal (it opened none)', windowsAfter.filter((w) => w.endsWith('|index.html')).length === 1, JSON.stringify(windowsAfter))
     const c = config(a)
     record('app config: the example is off the list, the record is set, progress is as it was',

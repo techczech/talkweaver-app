@@ -1,3 +1,4 @@
+import { evaluateMain } from './lib/main-process-evaluate.mjs'
 import assert from 'node:assert/strict'
 import { createAppScratch, launchApp } from './lib/launch-app.mjs'
 import { mkdirSync, writeFileSync, readFileSync } from 'node:fs'
@@ -53,25 +54,10 @@ while (!readFileSync(path, 'utf8').includes(edit) && Date.now() < saveDeadline) 
   await new Promise(resolve => setTimeout(resolve, 100))
 }
 assert.ok(readFileSync(path, 'utf8').includes(edit), 'autosave reaches the actual outline file before shutdown')
-const main = app.process()
-const mainState = () => `pid=${main.pid}, exitCode=${main.exitCode}, signalCode=${main.signalCode}, pageClosed=${page.isClosed()}`
-const readWindows = () => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().map(window => ({
+const windows = await evaluateMain(app, ({ BrowserWindow }) => BrowserWindow.getAllWindows().map(window => ({
   visible: window.isVisible(),
   destroyed: window.isDestroyed(),
-})))
-const windows = await readWindows().catch(async error => {
-  if (!(error instanceof Error) || !error.message.includes('Execution context was destroyed')) throw error
-  if (main.exitCode !== null || main.signalCode !== null || page.isClosed()) {
-    throw new Error(`Hidden-window query lost Electron (${mainState()})`, { cause: error })
-  }
-  // Playwright reports a collected Node inspector promise as a destroyed execution context.
-  console.warn(`Hidden-window query lost its Playwright context (${mainState()}); retrying once`)
-  try {
-    return await readWindows()
-  } catch (retryError) {
-    throw new AggregateError([error, retryError], `Hidden-window query failed twice (${mainState()})`)
-  }
-})
+})), undefined, { page })
 assert.ok(windows.every(w=>!w.visible),'all test windows stay hidden')
 console.log(JSON.stringify({first:{compileMs:first.compileMs,totalMs:first.totalMs},edit:{compileMs:after.compileMs,totalMs:after.totalMs},reused,rapidCounts:rapid.map(m=>Object.keys(m).length),windows,root},null,2))
 console.log('PASS real Electron: 160-slide edit, cache reuse, rapid revisions, hidden windows')

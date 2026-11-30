@@ -25,6 +25,7 @@
 //                            Scratchpad, Tools views, Settings, Presenter), not all surfaces
 //        --record-evidence  write the default outputs beside the design review
 // Output (default): artefacts/diagnose-surface-tour/tour/{shots/,tour-report.json,tour-summary.md,contact-sheet.html}
+import { evaluateMain, runInMain } from './lib/main-process-evaluate.mjs'
 import { _electron as electron } from 'playwright'
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { join, relative, resolve } from 'node:path'
@@ -95,7 +96,7 @@ app.process().stdout.on('data', (c) => { mainOutput += c })
 app.process().stderr.on('data', (c) => { mainOutput += c })
 
 // Hidden, off-screen, fixed size; nothing leaves this computer; native dialogs recorded and declined.
-await app.evaluate(({ shell, app: electronApp, BrowserWindow, dialog, session, Menu, ipcMain }, size) => {
+await runInMain(app, ({ shell, app: electronApp, BrowserWindow, dialog, session, Menu, ipcMain }, size) => {
   shell.openExternal = async () => {}
   shell.showItemInFolder = () => {}
   shell.openPath = async () => ''
@@ -220,13 +221,13 @@ function makeTools(surface) {
     /** Window the screenshot is taken of. Recipes may change it (settings, tools, presenter). */
     shootPage: page, shootLabel: 'main', extraShots: [], notes: [], method: null, signal: null, skipReason: null, status: null,
     note(text) { t.notes.push(text) },
-    async dialogs() { return app.evaluate(() => globalThis.__tourDialogs ?? []) },
-    async clearDialogs() { await app.evaluate(() => { globalThis.__tourDialogs = [] }) },
+    async dialogs() { return evaluateMain(app, () => globalThis.__tourDialogs ?? []) },
+    async clearDialogs() { await runInMain(app, () => { globalThis.__tourDialogs = [] }) },
     /** Send a registry command the way the menu bar does (app:run-command) to a window's page. */
     async command(id, target = page) {
       if (target === page && /^tools-(view|open)/.test(id)) { const tools = await t.openTools(); t.shootPage = tools; t.shootLabel = 'tools'; target = tools }
       const url = target.url()
-      await app.evaluate(({ BrowserWindow }, { id: commandId, url: pageUrl }) => {
+      await runInMain(app, ({ BrowserWindow }, { id: commandId, url: pageUrl }) => {
         const win = BrowserWindow.getAllWindows().find((w) => !w.isDestroyed() && w.webContents.getURL() === pageUrl)
         win?.webContents.send('app:run-command', commandId)
       }, { id, url })
@@ -572,7 +573,7 @@ if (!flag('dark-only')) {
 
 // ---- dark pass over the seven windows ---------------------------------------------------------------------------
 if (!flag('no-dark') && (!only || flag('dark-only'))) {
-  await app.evaluate(({ nativeTheme }) => { nativeTheme.themeSource = 'dark' })
+  await runInMain(app, ({ nativeTheme }) => { nativeTheme.themeSource = 'dark' })
   colourScheme = 'dark'
   await prepare(page)
   report.dark = []
@@ -582,7 +583,7 @@ if (!flag('no-dark') && (!only || flag('dark-only'))) {
     report.dark.push(entry)
     console.log(`[tour] dark ${entry.status.padEnd(20)} ${surface.id}${entry.reason ? '  — ' + entry.reason.slice(0, 90) : ''}`)
   }
-  await app.evaluate(({ nativeTheme }) => { nativeTheme.themeSource = 'light' })
+  await runInMain(app, ({ nativeTheme }) => { nativeTheme.themeSource = 'light' })
   colourScheme = 'light'
   await prepare(page)
 }

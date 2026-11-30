@@ -13,6 +13,7 @@ export type LivePageCapture = {
   mode?: 'page'
   truncated?: true
   slideMarkup?: true
+  researchFirstView?: true
 }
 export type LivePageCaptureEntry = { pageUrl: string; capture: LivePageCapture }
 export type LivePageGallery = { pages: Record<string, LivePageCapture[]>; total: number }

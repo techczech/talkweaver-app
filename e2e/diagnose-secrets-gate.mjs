@@ -21,6 +21,7 @@
 //     nor searched for: nothing in this gate goes live.
 // The search itself is shown to find a planted value. No value is ever printed: a find is reported
 // by where it was found. Nothing here contacts Cloudflare, the installed app or its data.
+import { evaluateMain, runInMain } from './lib/main-process-evaluate.mjs'
 import assert from 'node:assert/strict'
 import { _electron as electron } from 'playwright'
 import { spawn } from 'node:child_process'
@@ -209,14 +210,14 @@ try {
   app = await electron.launch({ args: ['.', '--use-mock-keychain', `--user-data-dir=${userData}`], cwd: root, env })
   app.process().stdout.on('data', (chunk) => { output += chunk })
   app.process().stderr.on('data', (chunk) => { output += chunk })
-  await app.evaluate(({ app: electronApp, BrowserWindow }) => {
+  await runInMain(app, ({ app: electronApp, BrowserWindow }) => {
     const hide = (win) => { win.setPosition(-20000, -20000); win.hide() }
     BrowserWindow.getAllWindows().forEach(hide)
     electronApp.on('browser-window-created', (_event, win) => hide(win))
   })
   // Capture what the main process sends to any window. The values to look for go in with it, so
   // payloads (thumbnails, compiled talks) are searched where they are and never copied out.
-  const capturing = await app.evaluate(({ app: electronApp, ipcMain, webContents }, values) => {
+  const capturing = await runInMain(app, ({ app: electronApp, ipcMain, webContents }, values) => {
     const gate = { replies: 0, sends: 0, hits: [], configReply: false, cloudflareReply: false, cloudflarePush: false }
     globalThis.__secretsGate = gate
     const look = (channel, payload) => {
@@ -321,7 +322,7 @@ try {
     close: await window.tw.history.preworkClose('gate-probe', 'run-1'),
   }))
 
-  const captured = await app.evaluate(() => globalThis.__secretsGate)
+  const captured = await evaluateMain(app, () => globalThis.__secretsGate)
   await app.close()
   app = null
 

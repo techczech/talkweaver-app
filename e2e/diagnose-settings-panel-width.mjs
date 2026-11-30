@@ -12,6 +12,7 @@
 // A throwaway user-data folder and vault, a made-up token and the fake Cloudflare API on this
 // computer's loopback address. Nothing here contacts Cloudflare.
 // TW_SHOTS_DIR=<dir> saves pictures of the panel in each way it was opened.
+import { evaluateMain, runInMain } from './lib/main-process-evaluate.mjs'
 import { _electron as electron } from 'playwright'
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -67,7 +68,7 @@ try {
   }
   app = await electron.launch({ args: ['.', '--use-mock-keychain', `--user-data-dir=${userData}`], cwd: root, env })
   if (process.env.TW_E2E_SHOW !== '1') {
-    await app.evaluate(({ app: electronApp, BrowserWindow }) => {
+    await runInMain(app, ({ app: electronApp, BrowserWindow }) => {
       const hide = (win) => { win.setPosition(-20000, -20000); win.hide() }
       BrowserWindow.getAllWindows().forEach(hide)
       electronApp.on('browser-window-created', (_event, win) => hide(win))
@@ -77,8 +78,8 @@ try {
   page.setDefaultTimeout(30_000)
   await page.waitForLoadState('domcontentloaded')
   await page.waitForFunction(() => Boolean(window.tw?.cloudflare?.status))
-  const where = await app.evaluate(({ app: electronApp }) => electronApp.getPath('userData'))
-  const size = await app.evaluate(({ BrowserWindow }) => {
+  const where = await evaluateMain(app, ({ app: electronApp }) => electronApp.getPath('userData'))
+  const size = await runInMain(app, ({ BrowserWindow }) => {
     const win = BrowserWindow.getAllWindows().find((w) => w.webContents.getURL().includes('index.html')) ?? BrowserWindow.getAllWindows()[0]
     return win.getContentSize()
   })
@@ -87,7 +88,7 @@ try {
   const record0Detail = `window ${size.join(' × ')}; page ${viewport.join(' × ')}`
 
   const shot = async (sw, name) => { if (shots) await sw.screenshot({ path: join(shots, `${name}.png`) }).catch(() => {}) }
-  const pageSize = () => app.evaluate(({ BrowserWindow }) => {
+  const pageSize = () => runInMain(app, ({ BrowserWindow }) => {
     const win = BrowserWindow.getAllWindows().find((w) => w.webContents.getURL().includes('settings.html'))
     return win ? win.getContentSize() : null
   })

@@ -1,3 +1,4 @@
+import { evaluateMain, runInMain } from './lib/main-process-evaluate.mjs'
 import { closeSettingsWindow, findSettingsWindow, gotoSection } from './lib/settings-window.mjs'
 // Work-files-and-sessions ticket 31: the core pre-work journey, end to end in the real app
 // (journeys.md § Locked, journey 1 "Right when"). Hidden-window Electron on a throwaway
@@ -160,7 +161,7 @@ try {
   app.process().stdout.on('data', (chunk) => { output += chunk })
   app.process().stderr.on('data', (chunk) => { output += chunk })
   // Nothing leaves the app: calls that would open a browser or a folder are replaced.
-  await app.evaluate(({ shell, app: electronApp, BrowserWindow }) => {
+  await runInMain(app, ({ shell, app: electronApp, BrowserWindow }) => {
     shell.openExternal = async () => {}
     shell.showItemInFolder = () => {}
     shell.openPath = async () => ''
@@ -174,7 +175,7 @@ try {
   await page.setViewportSize({ width: 1280, height: 800 }).catch(() => {})
   await page.waitForLoadState('domcontentloaded')
   page.on('pageerror', (error) => console.log('PAGEERROR (editor):', error.message.slice(0, 200)))
-  const where = await app.evaluate(({ app: electronApp }) => electronApp.getPath('userData'))
+  const where = await evaluateMain(app, ({ app: electronApp }) => electronApp.getPath('userData'))
   const onThrowaway = realpathSync(where) === realpathSync(userData)
   record(0, onThrowaway && new URL(api.baseUrl).hostname === '127.0.0.1' && new URL(worker.baseUrl).hostname === '127.0.0.1')
   if (!onThrowaway) throw new Error('not on the throwaway user-data folder: stopping before any token is saved')
@@ -438,7 +439,7 @@ try {
   let text = String(error?.stack ?? error).split(TOKEN).join('[made-up token]')
   const said = output.slice(-1500).split(TOKEN).join('[made-up token]')
   console.log(`FAIL  the journey could not run: ${text}\n      the app's last output: ${said.replace(/\s+/g, ' ')}\n      requests the fake API got: ${api?.reached().slice(-8).join(' | ')}`)
-  const shimmed = await app?.evaluate(() => globalThis.__liveShim).catch(() => null)
+  const shimmed = await (app == null ? undefined : evaluateMain(app, () => globalThis.__liveShim).catch(() => null))
   if (shimmed) console.log(`      requests the live Worker got through the shim: ${shimmed.slice(-12).join(' | ')}`)
   try { ledger.summary('CORE JOURNEY') } catch { /* summary already printed */ }
   exitCode = 1

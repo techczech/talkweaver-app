@@ -3,6 +3,7 @@
 // Checks: the item is in the Insert menu; Cancel changes nothing; a page from outside the vault is
 // copied byte for byte into the talk's assets folder and its Embed line lands at the caret without
 // losing unsaved typing; one Undo takes back only the line; the slide compiles the page.
+import { evaluateMain, runInMain } from './lib/main-process-evaluate.mjs'
 import assert from 'node:assert/strict'
 import { openTalkByTitle } from './lib/talklist.mjs'
 import { _electron as electron } from 'playwright'
@@ -36,14 +37,14 @@ for (const mode of process.env.TW_TEST_EDITOR_MODE ? [process.env.TW_TEST_EDITOR
   try {
     await ensureFreshBuild(repo)
     app = await electron.launch({ args: ['.', `--user-data-dir=${userData}`], cwd: repo, env })
-    assert.equal(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().every((w) => !w.isVisible())), true, 'windows stay hidden')
+    assert.equal(await evaluateMain(app, ({ BrowserWindow }) => BrowserWindow.getAllWindows().every((w) => !w.isVisible())), true, 'windows stay hidden')
     const page = await app.firstWindow()
     page.setDefaultTimeout(15000)
     const errors = []
     page.on('pageerror', (e) => errors.push(e.message))
     const editorText = () => page.evaluate(() => document.querySelector('.cm-content')?.cmTile?.root?.view?.state.doc.toString())
-    const pick = (path) => app.evaluate((_electron, value) => { globalThis.__twE2eHtmlPagePick = value; globalThis.__twE2eHtmlPagePickOptions = undefined }, path)
-    const pickerOptions = () => app.evaluate(() => globalThis.__twE2eHtmlPagePickOptions ?? null)
+    const pick = (path) => runInMain(app, (_electron, value) => { globalThis.__twE2eHtmlPagePick = value; globalThis.__twE2eHtmlPagePickOptions = undefined }, path)
+    const pickerOptions = () => evaluateMain(app, () => globalThis.__twE2eHtmlPagePickOptions ?? null)
     const insertHtmlPage = async () => {
       await page.getByRole('button', { name: 'Insert', exact: true }).click()
       await page.getByRole('menuitem', { name: /HTML page…/ }).click()

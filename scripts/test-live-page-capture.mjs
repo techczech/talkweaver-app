@@ -13,6 +13,7 @@ import {
   encodeCaptureEntry, galleryFromEntries, normaliseCaptureUrl, parseCaptureEntry, publicCapturesFor
 } from '../compiler/scripts/lib/live-page-captures.mjs'
 import { writeCaptureInWorkingFolder } from '../src/main/live-page-capture-core.ts'
+import * as livePageCapture from '../src/main/live-page-capture.ts'
 import { createLivePageCaptureRunner, createLivePageCaptureSaver, encodeCapture, livePageCaptureJob, placeSavedView } from '../src/main/live-page-capture.ts'
 import { loadOutlineTools } from '../src/main/instant-slide-insert.ts'
 
@@ -335,6 +336,59 @@ await test('main: the talk comes from main\'s record of the window; outside the 
   assert.equal(most, 1, 'serialised')
   assert.deepEqual(answers.map((a) => a.ok), [true, true, false, false], 'a window main did not open for a talk saves nothing; a press no longer current is not written')
   assert.match(answers[3].message, /changed while capturing/)
+})
+
+await test('Research makes a first capture in the shared writer queue and inserts its reference later', async () => {
+  const t = talk('research-first')
+  const stage = { slideId: 'new-research-slide', pageUrl: PAGE }
+  const jobs = []
+  const saver = createLivePageCaptureSaver({
+    talkOf: () => null,
+    run: async job => {
+      jobs.push(job)
+      return { ok: true, image: 'assets/live-page-captures/00000000000000aa.jpg', how: 'written',
+        capture: { ...job.capture, image: 'assets/live-page-captures/00000000000000aa.jpg', bytes: 7 }, count: 1 }
+    },
+    place: async () => assert.fail('the slide has not been inserted yet')
+  })
+  const target = () => ({ root: t.root, outlinePath: t.outlinePath, bound: stage })
+  let current = true
+  const deps = {
+    isCurrent: () => current,
+    save: request => saver.saveForNewSlide(target, request),
+    capture: async url => {
+      assert.equal(url, PAGE)
+      return { image: { isEmpty: () => false, getSize: () => ({ width: 1280, height: 720 }), toJPEG: () => jpeg(3) },
+        currentUrl: PAGE + 'loaded', viewport: { w: 1280, h: 720, zoom: 1 } }
+    }
+  }
+  assert.equal(typeof livePageCapture.captureFirstResearchView, 'function', 'Research should use the saved-view writer')
+  const captured = await livePageCapture.captureFirstResearchView(stage, deps)
+  assert.equal(captured.ok, true)
+  assert.equal(captured.onSlide, undefined)
+  assert.equal(captured.image, 'assets/live-page-captures/00000000000000aa.jpg')
+  assert.equal(jobs.length, 1)
+  assert.equal(jobs[0].capture.slideId, stage.slideId)
+  assert.equal(jobs[0].capture.currentUrl, PAGE + 'loaded')
+  assert.equal(jobs[0].capture.source, 'window')
+  assert.equal(jobs[0].capture.slideMarkup, true)
+  assert.equal(jobs[0].capture.researchFirstView, true, 'the writer records an explicitly reusable Research view')
+  assert.deepEqual(jobs[0].jpeg, jpeg(3))
+  assert.doesNotMatch(fs.readFileSync(t.outlinePath, 'utf8'), /\{capture\}/)
+  const stale = await livePageCapture.captureFirstResearchView(stage, {
+    ...deps, capture: async url => { const frame = await deps.capture(url); current = false; return frame }
+  })
+  assert.equal(stale.ok, false)
+  assert.equal(jobs.length, 1, 'changing talks during capture never writes a view')
+  current = true
+  const retry = await livePageCapture.captureFirstResearchView({ ...stage, slideId: 'next-attempt' }, {
+    ...deps,
+    findReusable: async () => ({ ok: true, views: [{ image: captured.image, capturedAt: captured.capturedAt }] }),
+    capture: async () => assert.fail('a reusable capture does not open the page again')
+  })
+  assert.equal(retry.image, captured.image)
+  assert.equal(retry.how, 'reused')
+  assert.equal(jobs.length, 1, 'a retry after refusal or Undo leaves one record and JPEG')
 })
 
 await test('main: a Capture embed window saves only its own slide\'s page; a saved view is then placed on the slide (or says why not)', async () => {

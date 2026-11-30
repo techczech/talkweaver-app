@@ -6,6 +6,7 @@
 //   pw-js   Playwright attached, the step driven by webContents.executeJavaScript (no CDP input);
 //   app     Electron started directly with a main-process driver (-r), no Playwright, no debugging port.
 // Counts: TW_SWITCH_PW_LOC, TW_SWITCH_PW_JS, TW_SWITCH_APP (iterations). Exit 0 when nothing crashed.
+import { evaluateMain, runInMain } from './lib/main-process-evaluate.mjs'
 import assert from 'node:assert/strict'
 import { openTalkByTitle } from './lib/talklist.mjs'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync } from 'node:fs'
@@ -53,13 +54,13 @@ try {
   await page.emulateMedia({ colorScheme: colour })
   page.on('pageerror', error => { errors.push(error.message); console.error('[renderer]', error) })
   page.setDefaultTimeout(15000)
-  await app.evaluate(({ app, BrowserWindow, session, shell }, { documents, size }) => {
+  await runInMain(app, ({ app, BrowserWindow, session, shell }, { documents, size }) => {
     app.setPath('documents', documents)
     session.defaultSession.webRequest.onBeforeRequest({ urls: ['http://*/*', 'https://*/*'] }, (_request, reply) => reply({ cancel: true }))
     shell.showItemInFolder = () => {}
     for (const window of BrowserWindow.getAllWindows()) window.setContentSize(size[0], size[1])
   }, { documents, size })
-  assert.ok(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().every(window => !window.isVisible())))
+  assert.ok(await evaluateMain(app, ({ BrowserWindow }) => BrowserWindow.getAllWindows().every(window => !window.isVisible())))
   const shot = async name => {
     if (screenshots) await page.screenshot({ path: join(screenshots, `${size.join('x')}-${colour}-${name}.png`) })
   }
@@ -263,7 +264,7 @@ const exitOf = (child) => new Promise((r) => { if (child.exitCode !== null || ch
 async function preparePlaywright(electronApp) {
   const p = await electronApp.firstWindow()
   p.setDefaultTimeout(20000)
-  await electronApp.evaluate(({ app, BrowserWindow, session, shell }, { documents, size }) => {
+  await runInMain(electronApp, ({ app, BrowserWindow, session, shell }, { documents, size }) => {
     app.setPath('documents', documents)
     session.defaultSession.webRequest.onBeforeRequest({ urls: ['http://*/*', 'https://*/*'] }, (_request, reply) => reply({ cancel: true }))
     shell.showItemInFolder = () => {}
@@ -297,14 +298,14 @@ async function runPlaywrightArm(arm, total) {
     let p
     try {
       p = first ? page : await preparePlaywright(current)
-      await current.evaluate((electron, src) => { (0, eval)(src)(electron) }, INSTALL)
+      await runInMain(current, (electron, src) => { (0, eval)(src)(electron) }, INSTALL)
     } catch (error) { console.log(`[switch] ${arm} relaunch failed: ${error.message}`); driverErrors++; if (driverErrors > 5) break; continue }
     const start = i
     let outcome = 'done'
     for (; i < total; i++) {
       try {
         if (arm === 'pw-loc') await stepWithLocators(p)
-        else await current.evaluate(({ BrowserWindow }, step) => BrowserWindow.getAllWindows().find((w) => w.webContents.getURL().includes('/renderer/index.html')).webContents.executeJavaScript(step, true), STEP)
+        else await runInMain(current, ({ BrowserWindow }, step) => BrowserWindow.getAllWindows().find((w) => w.webContents.getURL().includes('/renderer/index.html')).webContents.executeJavaScript(step, true), STEP)
         process.stdout.write(`[switch] ${arm} iter=${i}\n`)
       } catch (error) {
         await new Promise((r) => setTimeout(r, 3000))
@@ -314,7 +315,7 @@ async function runPlaywrightArm(arm, total) {
       }
     }
     let counts = null
-    if (outcome !== 'exited') { counts = await current.evaluate(() => globalThis.__switchSnapshot()).catch(() => null); await current.close().catch(() => {}) }
+    if (outcome !== 'exited') { counts = await runInMain(current, () => globalThis.__switchSnapshot()).catch(() => null); await current.close().catch(() => {}) }
     const exit = await exitOf(child)
     const crashed = outcome === 'exited' || !!(exit.signal && exit.signal !== 'SIGTERM' && exit.signal !== 'SIGKILL')
     const record = { arm, pid, from: start, to: i, outcome, ...exit, crashed, counts }

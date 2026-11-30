@@ -18,6 +18,7 @@
 //
 // TW_SHOTS_DIR=<dir> saves pictures of the sheet, the "published without live features" notice and
 // the row after a refused publish.
+import { evaluateMain, runInMain } from './lib/main-process-evaluate.mjs'
 import { _electron as electron } from 'playwright'
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -164,18 +165,18 @@ try {
   app.process().stderr.on('data', (chunk) => { output += chunk })
   // Nothing leaves the app: a published link is not opened in a browser, a saved file's folder is
   // not shown. The calls are counted instead. Done before anything is pressed.
-  await app.evaluate(({ shell }) => {
+  await runInMain(app, ({ shell }) => {
     globalThis.__opened = { external: [], folders: [] }
     shell.openExternal = async (url) => { globalThis.__opened.external.push(String(url)) }
     shell.showItemInFolder = (path) => { globalThis.__opened.folders.push(String(path)) }
     shell.openPath = async () => ''
   })
-  const opened = () => app.evaluate(() => globalThis.__opened)
-  const replaced = await app.evaluate(({ shell }) => shell.openExternal.toString().includes('__opened') && shell.showItemInFolder.toString().includes('__opened'))
+  const opened = () => evaluateMain(app, () => globalThis.__opened)
+  const replaced = await evaluateMain(app, ({ shell }) => shell.openExternal.toString().includes('__opened') && shell.showItemInFolder.toString().includes('__opened'))
   if (!replaced) throw new Error('the calls that open a browser or a folder could not be replaced: stopping before anything is pressed')
   // Out of the way of whoever is at this computer. TW_E2E_SHOW=1 leaves the window visible.
   if (process.env.TW_E2E_SHOW !== '1') {
-    await app.evaluate(({ app: electronApp, BrowserWindow }) => {
+    await runInMain(app, ({ app: electronApp, BrowserWindow }) => {
       const hide = (win) => { win.setPosition(-20000, -20000); win.hide() }
       BrowserWindow.getAllWindows().forEach(hide)
       electronApp.on('browser-window-created', (_event, win) => hide(win))
@@ -183,7 +184,7 @@ try {
   }
   const page = await app.firstWindow()
   await page.waitForLoadState('domcontentloaded')
-  const where = await app.evaluate(({ app: electronApp }) => electronApp.getPath('userData'))
+  const where = await evaluateMain(app, ({ app: electronApp }) => electronApp.getPath('userData'))
   const onThrowaway = realpathSync(where) === realpathSync(userData)
   record(0, onThrowaway && replaced)
   if (!onThrowaway) throw new Error('not on the throwaway user-data folder: stopping before any token is saved')
@@ -215,7 +216,7 @@ try {
   /** Publish as the toolbar, the menu and the palette do: the app's own command, handled by the window. */
   // (Sent to the editor window itself: the app also keeps hidden windows that draw slide pictures.)
   const pressPublish = async () => {
-    const sent = await app.evaluate(({ BrowserWindow }, url) => {
+    const sent = await runInMain(app, ({ BrowserWindow }, url) => {
       const editor = BrowserWindow.getAllWindows().find((win) => !win.isDestroyed() && win.webContents.getURL() === url)
       editor?.webContents.send('app:command', 'publish-handout')
       return Boolean(editor)
@@ -431,7 +432,7 @@ try {
   app = await electron.launch({ args: ['.', `--user-data-dir=${userData}`], cwd: root, env })
   app.process().stdout.on('data', (chunk) => { output += chunk })
   app.process().stderr.on('data', (chunk) => { output += chunk })
-  await app.evaluate(({ shell, app: electronApp, BrowserWindow }) => {
+  await runInMain(app, ({ shell, app: electronApp, BrowserWindow }) => {
     shell.openExternal = async () => {}
     shell.showItemInFolder = () => {}
     shell.openPath = async () => ''
@@ -448,7 +449,7 @@ try {
   const notReadySheet = page2.locator('[data-testid="publish-not-ready"]')
   const noticeText = () => noticeSheet.locator('[data-testid="publish-work-notice-text"]').innerText().then((text) => text.replace(/\s+/g, ' ').trim())
   const pressPublish2 = async () => {
-    const sent = await app.evaluate(({ BrowserWindow }, url) => {
+    const sent = await runInMain(app, ({ BrowserWindow }, url) => {
       const editor = BrowserWindow.getAllWindows().find((win) => !win.isDestroyed() && win.webContents.getURL() === url)
       editor?.webContents.send('app:command', 'publish-handout')
       return Boolean(editor)

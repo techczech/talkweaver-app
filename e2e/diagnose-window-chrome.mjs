@@ -1,4 +1,5 @@
 // Real BrowserWindows and production routes. Captures show renderer content of hidden windows.
+import { evaluateMain, runInMain } from './lib/main-process-evaluate.mjs'
 import assert from 'node:assert/strict'
 import { showTalkView } from './lib/talklist.mjs'
 import { mkdirSync, writeFileSync } from 'node:fs'
@@ -66,24 +67,24 @@ async function launch(name, withVault) {
 
 async function closeApp() {
   if (!app) return
-  await app.evaluate(({ app }) => app.exit(0)).catch(() => {})
+  await runInMain(app, ({ app }) => app.exit(0)).catch(() => {})
   await scratch.closeApp(app).catch(() => {})
   app = undefined
 }
 
-async function state(win) {
-  return win.evaluate(w => ({
+async function state(page, win) {
+  return evaluateMain(app, w => ({
     bounds: w.getSize(), minimum: w.getMinimumSize(), content: w.getContentSize(),
     frameTop: w.getContentBounds().y - w.getBounds().y,
     visible: w.isVisible(), fullscreenable: w.isFullScreenable(),
     position: process.platform === 'darwin' ? w.getWindowButtonPosition() : null,
     simpleFullScreen: process.platform === 'darwin' && w.isSimpleFullScreen(),
     fullScreen: w.isFullScreen()
-  }))
+  }), undefined, { target: win, page })
 }
 
 async function check(page, win, name, mode, titles, native, explorer) {
-  const info = await state(win)
+  const info = await state(page, win)
   assert.equal(info.visible, false, name + ' must stay hidden')
   await page.waitForFunction(([w, h]) => innerWidth === w && innerHeight === h, info.content)
   const collisions = await page.evaluate(chromeCollisions, { native, titleSelector: titles })
@@ -142,22 +143,22 @@ async function nativeControls(page, info, custom) {
 
 async function inspect(page, name, { custom = true, titles = '[data-window-title]', fullscreen = true, explorer } = {}) {
   const win = await app.browserWindow(page)
-  const normal = await state(win)
+  const normal = await state(page, win)
   if (!baseline && custom) assert.equal(await page.evaluate(() => window.twMacInset), mac, name + ' preload and native chrome flag')
   const native = await nativeControls(page, normal, custom)
   const minimum = normal.minimum.every(n => n > 0) ? normal.minimum : normal.bounds
   try {
     await check(page, win, name, 'default', titles, native, explorer)
     if (normal.minimum.every(n => n > 0)) {
-      await win.evaluate((w, size) => w.setSize(...size), minimum)
-      if (explorer) assert.deepEqual((await state(win)).bounds, minimum, name + ' reached the minimum size')
+      await runInMain(app, (w, size) => w.setSize(...size), minimum, win)
+      if (explorer) assert.deepEqual((await state(page, win)).bounds, minimum, name + ' reached the minimum size')
       await check(page, win, name, 'minimum', titles, native, explorer)
     } else {
       console.log('N/A ' + name + ' / minimum (host has no app-defined minimum)')
     }
     if (shots) {
       for (const theme of ['light', 'dark']) {
-        await app.evaluate(({ nativeTheme }, value) => { nativeTheme.themeSource = value }, theme)
+        await runInMain(app, ({ nativeTheme }, value) => { nativeTheme.themeSource = value }, theme)
         await page.emulateMedia({ colorScheme: theme })
         await page.screenshot({ path: join(shots, name + '-' + theme + '.png'), animations: 'disabled' })
       }
@@ -169,20 +170,20 @@ async function inspect(page, name, { custom = true, titles = '[data-window-title
       console.log('N/A ' + name + ' / fullscreen (disabled by host)')
       return
     }
-    await win.evaluate((w, on) => {
+    await runInMain(app, (w, on) => {
       // Use the real host's simple full-screen on macOS to avoid switching the operator's Space.
       if (process.platform === 'darwin') w.setSimpleFullScreen(on)
       else w.setFullScreen(on)
-    }, true)
-    const full = await state(win)
+    }, true, win)
+    const full = await state(page, win)
     assert.ok(full.simpleFullScreen || full.fullScreen, name + ' did not enter Electron fullscreen')
     await check(page, win, name, 'fullscreen', titles, native, explorer)
   } finally {
-    await win.evaluate((w, size) => {
+    await runInMain(app, (w, size) => {
       if (process.platform === 'darwin' && w.isSimpleFullScreen()) w.setSimpleFullScreen(false)
       else if (w.isFullScreen()) w.setFullScreen(false)
       w.setSize(...size)
-    }, normal.bounds)
+    }, normal.bounds, win)
     await check(page, win, name, 'restored', titles, native, explorer)
     await win.dispose()
   }
@@ -218,7 +219,7 @@ try {
   await start.getByRole('heading', { name: 'Start a new talk', exact: true }).waitFor()
   if (!baseline) {
     const win = await app.browserWindow(editor)
-    const geometry = await state(win)
+    const geometry = await state(editor, win)
     await win.dispose()
     assert.deepEqual(geometry.minimum, [800, 600], 'the Explorer uses the editor window minimum')
     assert.ok(geometry.bounds[0] >= 1000, 'the Explorer launches at a full-width size')

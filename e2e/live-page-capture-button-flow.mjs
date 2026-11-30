@@ -6,6 +6,7 @@
 // Hidden: TW_E2E (show:false, backgroundThrottling:false), scratch vault and user data, loopback
 // fixture let through only by the test-only allowance; no real browser, no real talk.
 // Run: node e2e/live-page-capture-button-flow.mjs   (LIVE_PAGE_TRACE=1 prints main's capture log lines)
+import { runInMain } from './lib/main-process-evaluate.mjs'
 import { _electron as electron } from 'playwright'
 import { ensureFreshBuild } from './lib/ensure-fresh-build.mjs'
 import { createCheckLedger } from './lib/check-ledger.mjs'
@@ -57,7 +58,7 @@ app.process().stderr?.on('data', (d) => output.push(String(d)))
 let exitCode = 1
 const wait = (ms) => new Promise((r) => setTimeout(r, ms))
 const waitFor = async (fn, ms = 15000, step = 250) => { const end = Date.now() + ms; let v; while (Date.now() < end) { v = await fn(); if (v) return v; await wait(step) } return v }
-const views = () => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().flatMap((w) => (w.contentView.children || [])
+const views = () => runInMain(app, ({ BrowserWindow }) => BrowserWindow.getAllWindows().flatMap((w) => (w.contentView.children || [])
   .filter((v) => v.webContents && !v.webContents.isDestroyed())
   .map((v) => ({ win: w.getTitle(), id: v.webContents.id, url: v.webContents.getURL(), visible: v.getVisible() }))))
 const folder = join(talkDir, 'assets/live-page-captures')
@@ -81,7 +82,7 @@ try {
   if (!live) throw new Error('the live page did not show')
   const id = live[0].id
   // Scroll the page as a person would, then Interact on (the presenter's own button).
-  await app.evaluate(({ webContents }, id) => webContents.fromId(id).executeJavaScript('window.scrollTo(0, 1500)'), id)
+  await runInMain(app, ({ webContents }, id) => webContents.fromId(id).executeJavaScript('window.scrollTo(0, 1500)'), id)
   await wait(600)
   await presenter.locator('#currentPreview .live-page-interact').click()
   await wait(400)
@@ -92,7 +93,7 @@ try {
   // Stale protection kept: the page reloads (same address) while the picture is being taken.
   slow = 1500
   await presenter.locator('#currentPreview .live-page-capture').click()
-  await app.evaluate(({ webContents }, id) => { webContents.fromId(id).reload() }, id)
+  await runInMain(app, ({ webContents }, id) => { webContents.fromId(id).reload() }, id)
   await waitFor(async () => /changed while capturing|Saved this view/.test(await note(presenter)) && !/Capturing/.test(await note(presenter)), 10000, 100)
   await wait(500)
   const after = await note(presenter)

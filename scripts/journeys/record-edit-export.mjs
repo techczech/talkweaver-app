@@ -3,6 +3,7 @@
 // which the caller removes after the last phase (run.mjs does); evidence goes to artefacts/journey/<phase>/.
 //   TW_JOURNEY_STATE=<dir> TW_PHASE=record  node scripts/journeys/record-edit-export.mjs
 //   phases, in order: record · edit · reopen · export · sentence · retake · second-mac · delete
+import { runInMain } from '../../e2e/lib/main-process-evaluate.mjs'
 import { readFileSync, writeFileSync, readdirSync, statSync, existsSync, mkdirSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { execFileSync, spawnSync } from 'node:child_process'
@@ -485,7 +486,7 @@ try {
     const probe = (f) => JSON.parse(execFileSync('ffprobe', ['-v', 'error', '-show_entries', 'format=duration:stream=codec_type,codec_name,duration,width,height', '-show_chapters', '-of', 'json', f], { encoding: 'utf8' }))
     const exportOnce = async (name) => {
       const file = join(out, name + '.mp4')
-      await app.evaluate(({ dialog }, file) => { dialog.showSaveDialog = async () => ({ canceled: false, filePath: file }) }, file)
+      await runInMain(app, ({ dialog }, file) => { dialog.showSaveDialog = async () => ({ canceled: false, filePath: file }) }, file)
       const shown = await editedMs(tools)
       await tools.locator('.tre-bar').getByRole('button', { name: /^Export…$/ }).click()
       await tools.waitForSelector('.twrp-sheet')

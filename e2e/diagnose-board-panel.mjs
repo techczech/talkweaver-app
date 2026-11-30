@@ -11,6 +11,7 @@
 // closing the board window does the same; closing the presenter window closes the board window.
 // Screenshots: TW_SHOTS (defaults to the disposable fixture).
 // Run: npm run build && node e2e/diagnose-board-panel.mjs
+import { evaluateMain, runInMain } from './lib/main-process-evaluate.mjs'
 import { createAppScratch, launchApp } from './lib/launch-app.mjs'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -61,7 +62,7 @@ const app = (await launchApp({
 })).app
 const phones = []
 try {
-  await app.evaluate(({ app: electronApp, BrowserWindow, shell }) => {
+  await runInMain(app, ({ app: electronApp, BrowserWindow, shell }) => {
     shell.openExternal = async () => {}
     const hide = (win) => { win.setPosition(-20000, -20000); win.hide() }
     BrowserWindow.getAllWindows().forEach(hide)
@@ -77,7 +78,7 @@ try {
   record('the talk is presented', (await opened).success === true)
   await presenter.waitForLoadState('domcontentloaded')
   presenter.setDefaultTimeout(45_000)
-  await app.evaluate(({ BrowserWindow }) => { for (const win of BrowserWindow.getAllWindows()) win.setSize(1440, 900) })
+  await runInMain(app, ({ BrowserWindow }) => { for (const win of BrowserWindow.getAllWindows()) win.setSize(1440, 900) })
   await presenter.setViewportSize({ width: 1440, height: 900 }).catch(() => {})
   const errors = []
   presenter.on('pageerror', (error) => errors.push(error.message))
@@ -147,19 +148,19 @@ try {
   const worded = await until(() => [...ann.inbox].reverse().find((m) => m.type === 'poll.state' && m.pollId === pollId), (m) => m?.boardState?.groups?.[0]?.label === 'Hands-on time', 10_000, 'the phones see the wording').catch(() => null)
   record('Edit the group\'s wording reaches the worker and every phone (D13)', worded?.boardState?.groups?.[0]?.label === 'Hands-on time')
   // Only the blank page the presenter opens for its board may take the board window's name.
-  const countBefore = await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length)
+  const countBefore = await evaluateMain(app, ({ BrowserWindow }) => BrowserWindow.getAllWindows().length)
   const refused = await presenter.evaluate(url => window.open(url, 'tw-board-window') === null, worker.baseUrl + '/unexpected-board-popup')
   await sleep(500)
-  record('a page other than the blank board page is refused under the board window\'s name', refused && await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length) === countBefore)
+  record('a page other than the blank board page is refused under the board window\'s name', refused && await evaluateMain(app, ({ BrowserWindow }) => BrowserWindow.getAllWindows().length) === countBefore)
 
   // Pop out (D23): a window of its own, paired with the presenter window.
-  const windowsBefore = await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length)
+  const windowsBefore = await evaluateMain(app, ({ BrowserWindow }) => BrowserWindow.getAllWindows().length)
   const boardWindowPromise = app.waitForEvent('window')
   await presenter.click('#boardPopOut')
   const boardWindow = await boardWindowPromise
   await boardWindow.waitForLoadState('domcontentloaded').catch(() => {})
   await boardWindow.waitForSelector('#boardWindowPanel .bp-card', { timeout: 10_000 })
-  const paired = await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().map((win) => ({ title: win.getTitle(), minimum: win.getMinimumSize() })))
+  const paired = await evaluateMain(app, ({ BrowserWindow }) => BrowserWindow.getAllWindows().map((win) => ({ title: win.getTitle(), minimum: win.getMinimumSize() })))
   record('Pop out opens one more BrowserWindow', paired.length === windowsBefore + 1, JSON.stringify(paired.map((w) => w.title)))
   record('the board window is named by the board', paired.some((w) => w.title === 'Board · What should we keep, change, try? · TalkWeaver'), JSON.stringify(paired.map((w) => w.title)))
   record('the main process set the board window up (its minimum size)', paired.some((w) => w.minimum[0] === 900 && w.minimum[1] === 560))
@@ -186,7 +187,7 @@ try {
   await presenter.click('#boardPopOut')
   const boardWindow2 = await second
   await boardWindow2.waitForSelector('#boardWindowPanel .bp-card', { timeout: 10_000 })
-  await app.evaluate(({ BrowserWindow }) => { BrowserWindow.getAllWindows().find((win) => win.getTitle().startsWith('Board ·'))?.close() })
+  await runInMain(app, ({ BrowserWindow }) => { BrowserWindow.getAllWindows().find((win) => win.getTitle().startsWith('Board ·'))?.close() })
   await presenter.waitForFunction(() => !document.getElementById('presenterBoardPanel').hidden, null, { timeout: 5000 }).catch(() => {})
   record('closing the board window puts the board back beside the slide (D24)', !(await presenter.locator('#presenterBoardPanel').isHidden()))
   // Closing the presenter window closes a board window that is out.
@@ -195,16 +196,16 @@ try {
   const boardWindow3 = await third
   await boardWindow3.waitForSelector('#boardWindowPanel .bp-card', { timeout: 10_000 })
   record('no page error in the presenter', errors.length === 0, errors.join(' | '))
-  await app.evaluate(({ BrowserWindow }) => { BrowserWindow.getAllWindows().find((win) => win.getTitle().startsWith('TalkWeaver Presenter'))?.destroy() })
-  const left = await until(() => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().filter((win) => !win.isDestroyed()).map((win) => win.getTitle())), (titles) => !titles.some((t) => t.startsWith('Board ·')), 5000, 'the board window closes with its presenter window').catch((error) => [String(error)])
+  await runInMain(app, ({ BrowserWindow }) => { BrowserWindow.getAllWindows().find((win) => win.getTitle().startsWith('TalkWeaver Presenter'))?.destroy() })
+  const left = await until(() => evaluateMain(app, ({ BrowserWindow }) => BrowserWindow.getAllWindows().filter((win) => !win.isDestroyed()).map((win) => win.getTitle())), (titles) => !titles.some((t) => t.startsWith('Board ·')), 5000, 'the board window closes with its presenter window').catch((error) => [String(error)])
   record('closing the presenter window closes its board window', !left.some((t) => t.startsWith('Board ·')), JSON.stringify(left))
-  record('every window stayed hidden', await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().every((win) => !win.isVisible())))
+  record('every window stayed hidden', await evaluateMain(app, ({ BrowserWindow }) => BrowserWindow.getAllWindows().every((win) => !win.isVisible())))
 } catch (error) {
   failures += 1
   console.log(`FAIL harness — ${error?.stack || error}`)
 } finally {
   for (const socket of phones) { try { socket.close() } catch { /* closed */ } }
-  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().forEach((win) => win.destroy())).catch(() => {})
+  await runInMain(app, ({ BrowserWindow }) => BrowserWindow.getAllWindows().forEach((win) => win.destroy())).catch(() => {})
   await appScratch.closeApp(app).catch(() => {})
   await worker.stop()
 }

@@ -9,6 +9,7 @@ import { realpathSync } from 'node:fs'
 import { insertSlideAfterCaret } from '../src/shared/old-slide.ts'
 import { join } from 'node:path'
 import * as reader from '../src/main/research-reader.ts'
+import * as researchMedia from '../src/shared/research-parts.ts'
 import { researchPartSlide, researchParts, researchSelectionTable } from '../src/shared/research-parts.ts'
 import { researchSourceLabel, researchInsertText, researchSlideNotes, researchSlideText } from '../src/shared/research.ts'
 import { RESEARCH_INSERT_VERB, RESEARCH_MAKE_SLIDE_VERB, AGENT_VERBS, researchReadHandler } from '../src/main/agent-verbs.ts'
@@ -204,5 +205,29 @@ try {
     verb.run = async () => ({ ok: false, error: { code: 'stub', message: id } })
     try { assert.equal((await researchReadHandler(id, { talkDir: talk }, { ...deps, vaultRootFor: () => vault })).error.message, id) } finally { verb.run = original }
   }
+  const pageUrl = 'https://example.org/new-page'
+  const newView = { image: 'assets/live-page-captures/1234567890abcdef.jpg', capturedAt: '2026-11-29T12:00:00.000Z' }
+  let firstViews = 0
+  const firstView = async url => { assert.equal(url, pageUrl); firstViews++; return newView }
+  const noEarlier = async () => ({ ok: true, views: [] })
+  assert.equal(typeof researchMedia.researchPageMedia, 'function', 'the reader should choose a first view for a new remote page')
+  const media = await researchMedia.researchPageMedia('### Current slide', pageUrl, { earlierViews: noEarlier, firstView })
+  assert.deepEqual(media, { views: [newView] })
+  assert.equal(firstViews, 1)
+  const webSlide = researchPartSlide(item, { kind: 'link', text: '', target: pageUrl }, item.project, media)
+  assert.match(webSlide, /\[Embed: https:\/\/example\.org\/new-page\]\n<!--[^\n]+-->\n!\[[^\n]*\]\(assets\/live-page-captures\/1234567890abcdef\.jpg\)\{capture\}/)
+  assert.equal((await researchMedia.researchPageMedia(webSlide, pageUrl, { earlierViews: noEarlier, firstView })).views[0].image, newView.image)
+  assert.deepEqual(await researchMedia.researchPageMedia('', pageUrl, {
+    earlierViews: async () => ({ ok: true, views: [newView] }), firstView
+  }), { views: [newView] })
+  assert.equal(firstViews, 1, 'an existing saved view is reused')
+  assert.deepEqual(await researchMedia.researchPageMedia('', pageUrl, {
+    earlierViews: async () => ({ ok: false }), firstView
+  }), { firstViewFailed: true }, 'an unreadable gallery does not start another capture')
+  assert.equal(firstViews, 1)
+  assert.deepEqual(await researchMedia.researchPageMedia('', pageUrl, { earlierViews: noEarlier }), {}, 'Scratchpad does not start a capture')
+  assert.deepEqual(await researchMedia.researchPageMedia('', pageUrl, {
+    earlierViews: noEarlier, firstView: async () => null
+  }), { firstViewFailed: true }, 'a refused capture still lets the reader insert the embed')
   console.log('Research reader: containment, symlinks, malformed frontmatter, size caps, previews, scopes, usages, provenance and shared verbs pass')
 } finally { rmSync(root, { recursive: true, force: true }) }

@@ -7,6 +7,7 @@
 //       slide identity, which ticket 08 records as passive (it never reports, so it never ticks).
 // Screenshots only when asked for (TW_E2E_SHOTS=<folder>).
 // Run: cd talk-weaver && npm run build >/dev/null 2>&1 && node e2e/diagnose-example-talks.mjs
+import { runInMain } from './lib/main-process-evaluate.mjs'
 import { _electron as electron } from 'playwright'
 import { ensureFreshBuild } from './lib/ensure-fresh-build.mjs'
 import { ensureTalksMode, openTalkByTitle, talkRowByTitle } from './lib/talklist.mjs'
@@ -69,7 +70,7 @@ const app = await electron.launch({ args: ['.', '--user-data-dir=' + userData], 
 try {
   const page = await app.firstWindow()
   await page.waitForLoadState('domcontentloaded')
-  await app.evaluate(({ BrowserWindow }) => { for (const w of BrowserWindow.getAllWindows()) w.setSize(1440, 900) })
+  await runInMain(app, ({ BrowserWindow }) => { for (const w of BrowserWindow.getAllWindows()) w.setSize(1440, 900) })
 
   // ── (A) opening changes no byte ──
   await page.getByRole('region', { name: 'Vault Explorer', exact: true })

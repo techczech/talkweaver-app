@@ -13,6 +13,7 @@
 // finishes, the restart waits ("Restart to finish updating", Restart disabled while presenting) → presenting ends:
 // Restart restarts (logged) → the alpha switch offers the alpha and switching it off never offers a downgrade.
 // On Windows there is no in-place update in this release: the popover says so and offers the download page.
+import { evaluateMain } from './lib/main-process-evaluate.mjs'
 import { createAppScratch, launchApp } from './lib/launch-app.mjs'
 import { createHash, randomBytes } from 'node:crypto'
 import { createServer } from 'node:http'
@@ -222,7 +223,7 @@ try {
   await openPopover(page)
   const failed = await popText(page)
   record('it says the file did not match, that this version is unchanged, and offers Try again and the download page', /did not match the published one, so it was not used/.test(failed) && failed.includes(`TalkWeaver ${CURRENT_LABEL} is unchanged`) && /Try again/.test(failed) && /Download from talkweaver\.app/.test(failed), failed)
-  record('the app is still the same version and still running', (await app.evaluate(({ app: a }) => a.getVersion())) === CURRENT_VERSION && !page.isClosed())
+  record('the app is still the same version and still running', (await evaluateMain(app, ({ app: a }) => a.getVersion())) === CURRENT_VERSION && !page.isClosed())
   record('the refused file is not kept', cacheLeftovers().length === 0 && !out.join('').includes('restart into'), cacheLeftovers().join(', '))
 
   // ── 3b. A genuine file of another version under the offered name ──────────────────────────────────
@@ -264,7 +265,7 @@ try {
   const dropFailure = await visible(page, '[data-update-popover] [data-update-failed="network"]')
   const droppedText = await popText(page)
   const { install: droppedInstall } = await page.evaluate(() => window.tw.updates.get())
-  const versionAfterDrop = await app.evaluate(({ app: a }) => a.getVersion())
+  const versionAfterDrop = await evaluateMain(app, ({ app: a }) => a.getVersion())
   const dropLeftovers = cacheLeftovers()
   const dropHandedOver = /restart into|handing \S+ to Squirrel\.Mac|preparing \S+ \(Squirrel\.Mac/.test(out.join(''))
   record('the network dropping mid-download is reported, leaves no file and installs nothing',

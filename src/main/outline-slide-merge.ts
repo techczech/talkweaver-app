@@ -84,17 +84,18 @@ export function createOutlineSlideMerge(deps: SlideMergeDeps) {
         if (!disk || disk.mtime == null || outlineIdentity(path).key !== key) return staleDisk()
         const mine = await deps.readWindow(owner, path)
         if (!current()) return stalePlan()
-        if (disk.text === base.text || normalizeOutlineMergeText(mine) === normalizeOutlineMergeText(base.text)) {
-          return refuse('no-conflict', 'A slide merge requires both unsaved window edits and a changed file.')
+        if (disk.text === base.text) {
+          return refuse('no-conflict', 'The file is back to the last version opened in this window.')
         }
+        const clean = normalizeOutlineMergeText(mine) === normalizeOutlineMergeText(base.text)
         const sources = { base: base.text, mine, disk: disk.text }
         const plan = planSlideMerge(sources.base, sources.mine, sources.disk)
-        let recovery: { path: string; savedAt: number }
-        try {
+        let recovery: { path: string; savedAt: number } | null = null
+        if (!clean) try {
           const file = await deps.recovery.preserveMerge(outlineIdentity(path).realPath, sources, {
             owner: session,
             inUse: file => deps.guard.session(owner, path) === session && (
-              latest.get(session) === generation || reviews.get(session)?.view.recovery.path === file ||
+              latest.get(session) === generation || reviews.get(session)?.view.recovery?.path === file ||
               lastAppliedArchive.get(session) === file
             ),
           })
@@ -123,7 +124,7 @@ export function createOutlineSlideMerge(deps: SlideMergeDeps) {
         reviews.set(session, { view, plan, disk: { key, hash: disk.hash, mtime: disk.mtime }, current })
         return view
       } catch (error) {
-        return refuse('stale-plan', detail(error))
+        return current() ? refuse('plan-failed', detail(error)) : stalePlan()
       }
     },
 
@@ -140,6 +141,8 @@ export function createOutlineSlideMerge(deps: SlideMergeDeps) {
       if (!session || !vault) return ownership()
       const review = reviews.get(session)
       if (!review || review.view.generation !== generation || !review.current() || review.writing) return stalePlan()
+      const archive = review.view.recovery
+      if (!archive) return refuse('stale-plan', 'This review is for loading the disk version only.')
       const writing: PendingWrite = {}
       review.writing = writing
       let reserved: Set<string> | undefined
@@ -196,7 +199,7 @@ export function createOutlineSlideMerge(deps: SlideMergeDeps) {
         const existing = statSync(path, { throwIfNoEntry: false })
         if (!existing || outlineIdentity(path).key !== review.disk.key || existing.mtimeMs !== review.disk.mtime ||
             hashOutlineText(readFileSync(path, 'utf8')) !== review.disk.hash) return staleDisk()
-        if (!statSync(review.view.recovery.path, { throwIfNoEntry: false })) {
+        if (!statSync(archive.path, { throwIfNoEntry: false })) {
           return refuse('recovery-failed', 'The recovery copy is missing. Open a new merge review to save a fresh copy.')
         }
         writing.text = merged.text
@@ -255,7 +258,7 @@ export function createOutlineSlideMerge(deps: SlideMergeDeps) {
         finish(result: TalkWriteResult) {
           if (write.outcome) return
           write.outcome = result
-          if (result.ok) lastAppliedArchive.set(session, review.view.recovery.path)
+          if (result.ok && review.view.recovery) lastAppliedArchive.set(session, review.view.recovery.path)
           finish(result)
         },
       }

@@ -17,6 +17,7 @@
 //                  vault · History not available here" — the inserter, as the ledger records it.
 //
 // Run: cd talk-weaver && npm run build >/dev/null 2>&1 && TW_E2E=1 node e2e/diagnose-slides-across-vaults.mjs
+import { runInMain } from './lib/main-process-evaluate.mjs'
 import { _electron as electron } from 'playwright'
 import { ensureFreshBuild } from './lib/ensure-fresh-build.mjs'
 import { ensureTalksMode, openTalkByTitle } from './lib/talklist.mjs'
@@ -95,7 +96,7 @@ async function launch(dir) {
   const app = await electron.launch({ args: ['.', '--user-data-dir=' + dir], cwd: REPO, env: { ...process.env, TW_E2E: '1' } })
   const page = await app.firstWindow()
   await page.waitForLoadState('domcontentloaded')
-  await app.evaluate(({ BrowserWindow }) => { for (const w of BrowserWindow.getAllWindows()) w.setSize(1440, 900) })
+  await runInMain(app, ({ BrowserWindow }) => { for (const w of BrowserWindow.getAllWindows()) w.setSize(1440, 900) })
   await page.waitForTimeout(1200)
   return { app, page }
 }

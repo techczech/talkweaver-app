@@ -5,6 +5,7 @@
 // fields shows neither section. Isolated temp vault and userData; no network. Screenshots go to
 // the disposable fixture. Set TW_SHOTS to retain them at a chosen location.
 // Run: npm run test:run-feedback:e2e
+import { runInMain } from './lib/main-process-evaluate.mjs'
 import { createAppScratch, launchApp } from './lib/launch-app.mjs'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -80,7 +81,7 @@ try {
   await editor.evaluate(() => window.dispatchEvent(new Event('tw-open-history')))
   const history = await toolsPromise
   await history.waitForSelector('[data-tools-view="runs"] [data-sessions-row]')
-  await app.evaluate(({ BrowserWindow }) => { for (const win of BrowserWindow.getAllWindows()) if (win.webContents.getURL().includes('view=')) win.setSize(1440, 900) })
+  await runInMain(app, ({ BrowserWindow }) => { for (const win of BrowserWindow.getAllWindows()) if (win.webContents.getURL().includes('view=')) win.setSize(1440, 900) })
   await history.setViewportSize({ width: 1440, height: 900 }).catch(() => {})
   await history.waitForSelector('[data-sessions-row$="/run-feedback"]')
 

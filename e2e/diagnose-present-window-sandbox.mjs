@@ -5,6 +5,7 @@
 //     controls still mount;
 //   - the audience view is sandboxed and has no preload.
 // Run after `npm run build`: node e2e/diagnose-present-window-sandbox.mjs
+import { runInMain } from './lib/main-process-evaluate.mjs'
 import { _electron as electron } from 'playwright'
 import { ensureFreshBuild } from './lib/ensure-fresh-build.mjs'
 import { openTalkByTitle } from './lib/talklist.mjs'
@@ -35,7 +36,7 @@ const main = await app.firstWindow()
 await main.waitForLoadState('domcontentloaded')
 await main.waitForTimeout(1200)
 
-const prefsOf = (page) => app.evaluate(({ BrowserWindow }, url) => {
+const prefsOf = (page) => runInMain(app, ({ BrowserWindow }, url) => {
   const win = BrowserWindow.getAllWindows().find((w) => !w.isDestroyed() && w.webContents.getURL() === url)
   const prefs = win?.webContents.getLastWebPreferences() ?? null
   // Electron does not report the preload path here, so the preload is judged by what it mounts.

@@ -12,6 +12,7 @@
 // to the file holds Accept; markers on the slide pane count, tick and ghost a proposed new slide; a
 // marker opens the rail on its slide beside the pane; the ghost's Accept inserts the section and slide
 // right after the named slide.
+import { runInMain } from './lib/main-process-evaluate.mjs'
 import assert from 'node:assert/strict'
 import { showSlidesSidebar, openTalkByTitle } from './lib/talklist.mjs'
 import { _electron as electron } from 'playwright'
@@ -90,7 +91,7 @@ try {
     args: ['.', `--user-data-dir=${userData}`], cwd: root,
     env: { ...process.env, TW_E2E: '1', TW_LIVE_LOCAL: '1', TALKWEAVER_LIVE_ADMIN_SECRET: worker.adminSecret }, // TW_LIVE_LOCAL: a live service on this computer only when asked for (spec D8)
   })
-  await app.evaluate(({ app, BrowserWindow }) => {
+  await runInMain(app, ({ app, BrowserWindow }) => {
     const hide = (win) => { win.setPosition(-20000, -20000); win.hide() }
     BrowserWindow.getAllWindows().forEach(hide)
     app.on('browser-window-created', (_event, win) => hide(win))
@@ -394,7 +395,7 @@ try {
   assert.deepEqual(errors, [], 'no renderer errors')
   log('rail closes; no renderer errors')
 } finally {
-  await app?.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().forEach((win) => win.destroy())).catch(() => {})
+  await (app == null ? undefined : runInMain(app, ({ BrowserWindow }) => BrowserWindow.getAllWindows().forEach((win) => win.destroy())).catch(() => {}))
   await app?.close().catch(() => {})
   await proxy?.close().catch(() => {})
   await worker?.stop()

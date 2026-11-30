@@ -1,4 +1,5 @@
 // Hidden real workspace, synthetic 160-slide deck. Assert DOM continuity, not compile time.
+import { evaluateMain, runInMain } from './lib/main-process-evaluate.mjs'
 import assert from 'node:assert/strict'
 import { openTalkByTitle } from './lib/talklist.mjs'
 import { _electron as electron } from 'playwright'
@@ -28,7 +29,7 @@ try {
   if(evidenceDir)for(const stream of [app.process().stdout,app.process().stderr])stream?.on('data',chunk=>appendFileSync(join(evidenceDir,'checks-grid-continuity-runtime.log'),chunk))
   const page=await app.firstWindow(); page.setDefaultTimeout(30000)
   await page.waitForLoadState('domcontentloaded')
-  await app.evaluate(({ipcMain})=>{
+  await runInMain(app, ({ipcMain})=>{
     const compile=ipcMain._invokeHandlers.get('talk:compile')
     const thumbnails=ipcMain._invokeHandlers.get('talk:thumbnails')
     globalThis.__thumbnailWork=new Set()
@@ -77,7 +78,7 @@ try {
     from=titleOf(from);to=titleOf(to);landAfter=titleOf(landAfter)
     await card(to).evaluate(c=>{const v=c.closest('.grid-view');v.scrollTop+=c.getBoundingClientRect().top-v.getBoundingClientRect().top-v.clientHeight/2})
     await page.waitForTimeout(50)
-    await app.evaluate((_,ms)=>{globalThis.__delayCompile=ms},delay)
+    await runInMain(app, (_,ms)=>{globalThis.__delayCompile=ms},delay)
     await page.evaluate(()=>{
       const v=document.querySelector('.grid-view')
       window.__before=[...v.querySelectorAll('.grid-cell')].map(c=>({title:c.querySelector('img')?.alt,node:c,img:c.querySelector('img'),src:c.querySelector('img')?.src}))
@@ -99,7 +100,7 @@ try {
     }
     await page.waitForTimeout(settleMs)
     if(settleMs>=1600) {
-      await app.evaluate(async()=>{await Promise.all([...globalThis.__thumbnailWork])})
+      await runInMain(app, async()=>{await Promise.all([...globalThis.__thumbnailWork])})
       await page.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))))
     }
     const result=await page.evaluate(({from,to,offset})=>{
@@ -154,7 +155,7 @@ try {
     // Undo persists through the normal 1500ms autosave; assert the actual disk bytes afterwards.
     await page.waitForTimeout(1800)
     assert.equal(readFileSync(path,'utf8'),baseline,'one Undo restores exact source bytes')
-    await app.evaluate(async()=>{await Promise.all([...globalThis.__thumbnailWork])})
+    await runInMain(app, async()=>{await Promise.all([...globalThis.__thumbnailWork])})
     if(process.env.TW_GRID_DECODE_PROBE){await page.waitForTimeout(100);const missing=await page.locator('.grid-cell').count()-await page.locator('.grid-cell img').count();if(missing)throw new Error('completed request missing '+missing+' displayed images')}
     // Collapsing/remounting deliberately restores native lazy images; load this hidden fixture's offscreen cards before the next probe.
     await page.evaluate(()=>{for(const image of document.querySelectorAll('.grid-cell img'))image.loading='eager'})
@@ -181,7 +182,7 @@ try {
   assert.equal(section.active,'Section 1')
   await restore()
   // Keep all three rapid moves ahead of the compiler even if Studio takes longer to acknowledge a write.
-  await app.evaluate(()=>{globalThis.__gridCompileGate=Promise.withResolvers()})
+  await runInMain(app, ()=>{globalThis.__gridCompileGate=Promise.withResolvers()})
   try {
     for(const target of [72,73,74]) {
       const rapid=await probe(65,target,0,target,40)
@@ -190,7 +191,7 @@ try {
       assert.ok(rapid.firstRelocationMs<100)
     }
   } finally {
-    await app.evaluate(()=>{
+    await runInMain(app, ()=>{
       const gate=globalThis.__gridCompileGate
       globalThis.__gridCompileGate=null
       gate.resolve()
@@ -236,13 +237,13 @@ try {
   await restore()
   if(evidenceDir)writeFileSync(join(evidenceDir,'checks-grid-continuity-undo-evidence.json'),JSON.stringify(undoEvidence,null,2))
   if(evidenceDir)writeFileSync(join(evidenceDir,'checks-grid-continuity-decode-failures.json'),JSON.stringify(await page.evaluate(()=>window.decodeFailures),null,2))
-  if(evidenceDir)writeFileSync(join(evidenceDir,'checks-grid-continuity-row-history.json'),JSON.stringify(await app.evaluate(()=>globalThis.__rowHistory),null,2))
+  if(evidenceDir)writeFileSync(join(evidenceDir,'checks-grid-continuity-row-history.json'),JSON.stringify(await evaluateMain(app, ()=>globalThis.__rowHistory),null,2))
   if(evidenceDir)writeFileSync(join(evidenceDir,'checks-grid-continuity-evidence.json'),JSON.stringify(evidence,null,2)+'\n')
-  assert.ok(await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows().every(w=>!w.isVisible())))
+  assert.ok(await evaluateMain(app, ({BrowserWindow})=>BrowserWindow.getAllWindows().every(w=>!w.isVisible())))
   console.log('PASS grid movement DOM continuity')
 } catch(error) {
  if(app){
- if(evidenceDir)writeFileSync(join(evidenceDir,'checks-grid-continuity-row-history-failure.json'),JSON.stringify(await app.evaluate(()=>globalThis.__rowHistory),null,2))
+ if(evidenceDir)writeFileSync(join(evidenceDir,'checks-grid-continuity-row-history-failure.json'),JSON.stringify(await evaluateMain(app, ()=>globalThis.__rowHistory),null,2))
  const page=await app.firstWindow()
  const missing=await page.evaluate(()=>[...document.querySelectorAll('.grid-cell')].filter(c=>!c.querySelector('img')).map(c=>{
   const key=Object.keys(c).find(k=>k.startsWith('__reactFiber')),root=c[key]
@@ -260,7 +261,7 @@ try {
    for(const url of urls){const image=document.createElement('img');image.src=url;let decode;try{await image.decode();decode='ok'}catch(error){decode=error.message}results.push({url,decode,width:image.naturalWidth,complete:image.complete})}
    return results
  },[control,...missing.slice(0,3).map(m=>m.props?.candidate)].filter(Boolean))
- if(evidenceDir)writeFileSync(join(evidenceDir,'checks-grid-continuity-missing-images.json'),JSON.stringify({missing,diskProbe,loadProbe,outcomes:await app.evaluate(()=>globalThis.__thumbOutcomes)},null,2))
+ if(evidenceDir)writeFileSync(join(evidenceDir,'checks-grid-continuity-missing-images.json'),JSON.stringify({missing,diskProbe,loadProbe,outcomes:await evaluateMain(app, ()=>globalThis.__thumbOutcomes)},null,2))
  }
  throw error
 } finally { try {await app?.close()} finally {rmSync(scratch,{recursive:true,force:true})} }

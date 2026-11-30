@@ -6,6 +6,7 @@
 //   2. Granted: the same app on a profile the harness made for this run (e2e/lib/test-profile.mjs) starts,
 //      and a main-process request to a workers.dev address reaches the listener (the stand-in works).
 // Fixture values only; the owner's profile is never touched (every --user-data-dir is a fresh temp folder).
+import { runInMain } from './lib/main-process-evaluate.mjs'
 import assert from 'node:assert/strict'
 import { _electron as electron } from 'playwright'
 import { spawn } from 'node:child_process'
@@ -76,7 +77,7 @@ try {
   const harnessProfile = join(scratch, 'harness-profile')
   const env = { ...baseEnv, ...testProfileEnv(harnessProfile) }
   app = await electron.launch({ args: ['.', '--use-mock-keychain', `--user-data-dir=${harnessProfile}`], cwd: root, env, timeout: 60_000 })
-  const status = await app.evaluate(async () => (await fetch('https://talkweaver-live-sessions.fixture.workers.dev/computers')).status)
+  const status = await runInMain(app, async () => (await fetch('https://talkweaver-live-sessions.fixture.workers.dev/computers')).status)
   assert.equal(status, 200)
   assert.deepEqual(requests.filter((r) => r.url === '/computers'), [{ url: '/computers', host: 'talkweaver-live-sessions.fixture.workers.dev' }], 'the stand-in got the request, with the address it meant')
   assert.ok(readFileSync(join(harnessProfile, 'tw-e2e-profile-marker'), 'utf8').length > 0)

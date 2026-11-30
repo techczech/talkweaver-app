@@ -1,3 +1,4 @@
+import { runInMain } from './lib/main-process-evaluate.mjs'
 import { createAppScratch, launchApp } from './lib/launch-app.mjs'
 import assert from 'node:assert/strict'
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, rmSync, chmodSync, existsSync } from 'node:fs'
@@ -32,7 +33,7 @@ for (const scenario of ['ready','video-failed','dismiss','unavailable','retry'].
   const main=await app.firstWindow();await main.waitForLoadState('domcontentloaded');const opened=app.waitForEvent('window');await main.evaluate(({outline,content})=>window.tw.talk.present(outline,content,'presenter'),{outline,content});const page=await opened;page.on('pageerror',error=>console.error('presenter error',error.message))
   await page.waitForSelector('#twrec-primary');await page.evaluate(()=>{window.fixtureWords=[];new MutationObserver(()=>{const text=document.querySelector('#twrec-words')?.textContent;if(text&&window.fixtureWords.at(-1)?.text!==text)window.fixtureWords.push({at:Date.now(),text})}).observe(document.querySelector('#twrec-words'),{childList:true,subtree:true})});await page.locator('#twrec-primary').click();await page.waitForSelector('.twrec-device-check');await page.waitForFunction(()=>!document.querySelector('[data-continue]').disabled);await page.locator('[data-continue]').click();await page.waitForFunction(()=>document.querySelector('#twrec-module').dataset.rec==='recording');await page.waitForTimeout(1800)
   if(scenario==='video-failed') {
-   await app.evaluate(({ipcMain})=>{ipcMain.removeHandler('recording:layers-append');ipcMain.handle('recording:layers-append',()=>{throw Error('Injected video append failure')})})
+   await runInMain(app, ({ipcMain})=>{ipcMain.removeHandler('recording:layers-append');ipcMain.handle('recording:layers-append',()=>{throw Error('Injected video append failure')})})
    await page.waitForFunction(()=>document.querySelector('#twrec-label').textContent.includes('Video interrupted'))
   }
   await page.locator('#twrec-stop').click();await page.waitForFunction(()=>document.querySelector('#twrec-module').dataset.rec==='saved')

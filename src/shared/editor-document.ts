@@ -6,7 +6,7 @@
 // (nothing applied; main may work the change out again against a fresh read).
 export type EditorDocumentRequestBody =
   | { kind: 'research-insert'; outlinePath: string; file: string; slide: boolean }
-  | { kind: 'read'; outlinePath: string }
+  | { kind: 'read'; outlinePath: string; authoredOnly?: boolean }
   | { kind: 'slide-merge'; outlinePath: string; base: string; next: string; generation: string; deadline: number }
   | { kind: 'apply'; outlinePath: string; base: string; next: string; origin?: string }
 export type EditorDocumentRequest = EditorDocumentRequestBody & { requestId: string }

@@ -22,6 +22,7 @@
 // All file assertions read the real files; editor assertions read CodeMirror's own document.
 //
 // Run: cd talk-weaver && npm run build >/dev/null 2>&1 && node e2e/diagnose-outline-disk-guard.mjs
+import { evaluateMain, runInMain } from './lib/main-process-evaluate.mjs'
 import { createAppScratch, launchApp } from './lib/launch-app.mjs'
 import { openTalkByTitle, showTalkView, waitForTalkList } from './lib/talklist.mjs'
 import { fileURLToPath } from 'url'
@@ -191,7 +192,7 @@ try {
   if (process.env.TW_E2E_SHOT && barAfter !== null) await page.screenshot({ path: process.env.TW_E2E_SHOT })
   await review().waitFor()
   const unchangedBeforeChoice = (await editorText()) !== theirs && disk() === theirs
-  await review().getByRole('button', { name: 'Keep the changes', exact: true }).click()
+  await review().getByRole('button', { name: /^Keep the changes?$/ }).click()
   const adopted = await waitFor(async () => (await editorText()) === theirs, 4000)
   record('an independent disk edit stays out of the editor until Keep the changes',
     barAfter !== null && /Disk edits are waiting to be merged.*Review merge/.test(text1) && unchangedBeforeChoice && adopted !== null && !(await review().isVisible()),
@@ -268,7 +269,7 @@ try {
   renameSync(temp, OUTLINE_PATH)
   const gridBar = await waitFor(barVisible, diskNoticeTimeout)
   const inGrid = await page.getByTestId('grid-toggle').evaluate(button => button.classList.contains('pane-btn--active'))
-  await review().getByRole('button', { name: 'Keep the changes', exact: true }).click()
+  await review().getByRole('button', { name: /^Keep the changes?$/ }).click()
   const gridAdopted = await waitFor(async () => !(await barVisible()), 3000)
   record('Grid view shows the bar for a rename-replace change',
     gridBar !== null && inGrid && gridAdopted !== null && disk() === renamedOver, 'after ' + gridBar + 'ms, grid=' + inGrid)
@@ -296,11 +297,11 @@ try {
   const editorWindow = await app.browserWindow(page)
   let pageClosed = false
   page.once('close', () => { pageClosed = true })
-  await editorWindow.evaluate((w) => w.close())
+  await runInMain(app, (w) => w.close(), undefined, editorWindow)
   await review().waitFor()
   const heldOpen = !pageClosed && disk() === closeConflict.outside
   await chooseVersion("Keep this window's version")
-  await editorWindow.evaluate((w) => w.close())
+  await runInMain(app, (w) => w.close(), undefined, editorWindow)
   const closed = await waitFor(async () => pageClosed, 5000)
   record('closing with a merge conflict keeps the window open; resolving it allows close with the edits saved',
     closeConflict.bar !== null && heldOpen && closed !== null && disk().includes('CLOSEMARK') && !disk().includes('DISKCLOSE'))
@@ -331,7 +332,7 @@ try {
   // each is offered in turn. Save every one as a copy; none may be dropped.
   const copiesDir = join(tempRoot, 'saved-copies')
   mkdirSync(copiesDir, { recursive: true })
-  await app.evaluate(({ dialog }, dir) => {
+  await runInMain(app, ({ dialog }, dir) => {
     let n = 0
     dialog.showSaveDialog = async () => ({ canceled: false, filePath: `${dir}/guard-talk-unsaved-${++n}.md` })
   }, copiesDir)
@@ -380,7 +381,7 @@ try {
   const laterDrafts = []
   const laterDir = join(tempRoot, 'saved-copies-x2')
   mkdirSync(laterDir, { recursive: true })
-  await app.evaluate(({ dialog }, dir) => {
+  await runInMain(app, ({ dialog }, dir) => {
     let n = 0
     dialog.showSaveDialog = async () => ({ canceled: false, filePath: `${dir}/guard-talk-later-${++n}.md` })
   }, laterDir)
@@ -427,7 +428,7 @@ try {
     !disk().includes('DISKRENAME') && recoveryCopies().length === 0, 5000)
   // Observe the durable buffer at the destination's first editor read. Once that read
   // adopts identical bytes, recovery is meant to remove the redundant handoff.
-  await app.evaluate(({ ipcMain }, { paths, recoveryDir }) => {
+  await runInMain(app, ({ ipcMain }, { paths, recoveryDir }) => {
     const fs = process.getBuiltinModule('node:fs')
     const { join } = process.getBuiltinModule('node:path')
     const handlers = ipcMain._invokeHandlers
@@ -462,9 +463,9 @@ try {
     if (moved === null) return null
     await showTalkView(page, 'outline')
     const loaded = await waitFor(async () =>
-      await app.evaluate((_electron, path) => globalThis.moveHandoffs.get(path)?.finished, to) &&
+      await evaluateMain(app, (_electron, path) => globalThis.moveHandoffs.get(path)?.finished, to) &&
       (await editorText())?.includes(marker), 10_000)
-    return loaded === null ? null : app.evaluate((_electron, path) => globalThis.moveHandoffs.get(path), to)
+    return loaded === null ? null : evaluateMain(app, (_electron, path) => globalThis.moveHandoffs.get(path), to)
   }
   const recoveryOffer = path => page.evaluate(path => window.tw.talk.outlineRecovery(path), path)
   try {
@@ -499,7 +500,7 @@ try {
         !existsSync(join(recoveryDir, differing.handoff)),
       `durable before opening=${durable}, outside edit kept=${outsideKept}, frozen offer=${!!frozen}, copy only=${frozen?.canRestore === false}`)
   } finally {
-    await app.evaluate(() => globalThis.stopMoveHandoffProbe())
+    await runInMain(app, () => globalThis.stopMoveHandoffProbe())
   }
 
   // (F) Rename the folder holding the open talk: the talk is re-selected at its new path.
@@ -532,7 +533,7 @@ try {
   const guardedThere = await waitFor(barVisible, diskNoticeTimeout)
   let adoptedThere = null
   if (guardedThere !== null) {
-    await review().getByRole('button', { name: 'Keep the changes', exact: true }).click()
+    await review().getByRole('button', { name: /^Keep the changes?$/ }).click()
     adoptedThere = await waitFor(async () => (await editorText()) === editedAfterMove && !(await barVisible()), 4000)
   }
   record('after the folder rename the talk is guarded at its new path (an outside change raises the bar)',

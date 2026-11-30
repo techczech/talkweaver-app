@@ -1,4 +1,5 @@
 // Real TalkWeaver, hidden windows and a synthetic vault. No OS keyboard or menu tracking claim.
+import { evaluateMain, runInMain } from './lib/main-process-evaluate.mjs'
 import assert from 'node:assert/strict'
 import { _electron as electron } from 'playwright'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
@@ -26,13 +27,13 @@ try {
   app = await electron.launch({ args: ['.', '--user-data-dir=' + ud], cwd: process.cwd(), env })
   const page = await app.firstWindow()
   await page.waitForLoadState('domcontentloaded')
-  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(1280, 800))
+  await runInMain(app, ({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(1280, 800))
   await openTalkByTitle(page, 'Command discovery')
   const editor = page.locator('[data-view="slide"] .cm-content')
   await editor.waitFor(); await editor.focus()
   async function check(name, fn) { await fn(); passed++; console.log(`PASS ${name}`) }
   await check('every Electron window stays hidden', async () => {
-    assert.equal(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().some(w => w.isVisible())), false)
+    assert.equal(await evaluateMain(app, ({ BrowserWindow }) => BrowserWindow.getAllWindows().some(w => w.isVisible())), false)
   })
   await check('palette shortcut opens eleven icon-led task rows in the built app', async () => {
     await page.keyboard.press('Meta+Shift+p')
@@ -76,7 +77,7 @@ try {
     assert.equal(await editor.evaluate(el => el.contains(document.activeElement)), true)
   })
   await check('actual native menu has eleven tasks and direct native Edit roles', async () => {
-    const tree = await app.evaluate(({ Menu }) => {
+    const tree = await runInMain(app, ({ Menu }) => {
       const walk = items => items.map(item => ({ label: item.label, role: item.role, id: item.id, accelerator: item.accelerator, children: item.submenu ? walk(item.submenu.items) : [] }))
       return walk(Menu.getApplicationMenu().items)
     })
@@ -103,7 +104,7 @@ try {
   await check('the native menu leaf runs the same View: Grid command', async () => {
     await page.getByTestId('slides-toggle').click()
     await editor.waitFor()
-    await app.evaluate(({ Menu, BrowserWindow }) => {
+    await runInMain(app, ({ Menu, BrowserWindow }) => {
       const window = BrowserWindow.getAllWindows().find(win => !win.isDestroyed())
       const item = Menu.getApplicationMenu()?.getMenuItemById('view-grid')
       if (!item?.enabled || !window) throw new Error('View: Grid is missing or disabled in the native menu')
@@ -114,7 +115,7 @@ try {
   })
   await check('Settings opened by its native shortcut also stays hidden in test mode', async () => {
     await openSettingsWindow(app, page)
-    assert.equal(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().some(w => w.isVisible())), false)
+    assert.equal(await evaluateMain(app, ({ BrowserWindow }) => BrowserWindow.getAllWindows().some(w => w.isVisible())), false)
     await closeSettingsWindow(app)
   })
   console.log(`${passed} built-app command-group checks passed`)

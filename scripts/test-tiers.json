@@ -8,6 +8,7 @@
     "test:section-colours-views-dom runs its print group only where pdfinfo and pdftoppm (poppler) are installed (the laptop); elsewhere it skips that group with a message and runs the rest."
   ],
   "unit": [
+    "test:main-process-evaluate",
     "test:editor-save-recovery",
     "test:open-talk-status",
     "test:tier-working-tree",
@@ -324,7 +325,6 @@
     "test:quote-forms-address-under-quote",
     "test:quote-forms-base-regression",
     "test:quote-link-form-edits-equivalence",
-    "test:layout-variant-thumbnail",
     "test:vault-availability",
     "test:talklist-show-filter",
     "test:conflict-copies",

@@ -1,6 +1,6 @@
 // Remote authoring previews are pixels, never a remote frame in the editor's session.
 // The actual interactive page remains in live-page-host's isolated view (Capture embed / Present).
-import { app, BrowserWindow, session } from 'electron'
+import { app, BrowserWindow, session, type NativeImage } from 'electron'
 import { randomUUID } from 'node:crypto'
 import { hardenLivePageSession, livePageWebPreferences, registerLivePageContents, type LivePageSession } from './live-page-host'
 import { createEmbedPreviewQueue } from './embed-preview-queue'
@@ -12,14 +12,20 @@ import { testNetworkOverride } from './test-network-startup'
 
 const cache = new Map<string, { image: string | null; expires: number }>()
 const enqueueCapture = createEmbedPreviewQueue(capturePreviewPage, 8)
+const viewport = { w: 1280, h: 720, zoom: 1 }
 
-async function capturePreviewPage(url: string, signal: AbortSignal): Promise<string | null> {
+type PageArtwork = { image: NativeImage; currentUrl: string; viewport: typeof viewport }
+
+/** Full viewport from the same isolated capture used for authoring previews. */
+export const captureResearchPageArtwork = enqueueCapture
+
+async function capturePreviewPage(url: string, signal: AbortSignal): Promise<PageArtwork | null> {
   if (signal.aborted || !authoringRendererAllowed('embed-preview-artwork')) return null
   const allowance = testLoopbackAllowance({ isPackaged: app.isPackaged, e2e: process.env.TW_E2E === '1', value: testNetworkOverride('TW_E2E_LIVE_PAGE_ALLOW') })
   if (!parseLivePageUrl(url, allowance)) return null
   const isolated = session.fromPartition(`tw-embed-preview:${randomUUID()}`)
   hardenLivePageSession(isolated as unknown as LivePageSession, { allowance, userAgent: isolated.getUserAgent() })
-  const win = new BrowserWindow({ show: false, width: 1280, height: 720, useContentSize: true,
+  const win = new BrowserWindow({ show: false, width: viewport.w, height: viewport.h, useContentSize: true,
     webPreferences: livePageWebPreferences(isolated, false) })
   markHiddenRenderer(win, 'embed-preview-artwork')
   const unregister = registerLivePageContents(win.webContents.id)
@@ -47,9 +53,11 @@ async function capturePreviewPage(url: string, signal: AbortSignal): Promise<str
         if (signal.aborted) return null
         await win.loadURL(url)
         await new Promise(resolve => setTimeout(resolve, 700))
-        if (win.isDestroyed() || !parseLivePageUrl(win.webContents.getURL(), allowance) || !await captureNetworkReady(win.webContents)) return null
+        if (win.isDestroyed() || !await captureNetworkReady(win.webContents)) return null
+        const currentUrl = win.webContents.getURL()
+        if (!parseLivePageUrl(currentUrl, allowance)) return null
         const image = await win.webContents.capturePage()
-        return image.isEmpty() ? null : image.resize({ width: 960 }).toDataURL()
+        return image.isEmpty() || win.webContents.getURL() !== currentUrl ? null : { image, currentUrl, viewport }
       })(),
       new Promise<null>(resolve => { timer = setTimeout(() => resolve(null), 6000) })
     ])
@@ -69,7 +77,9 @@ async function artwork(url: string, signal?: AbortSignal): Promise<string | null
   if (hit && hit.expires > Date.now()) return hit.image
   const captured = await enqueueCapture(url, signal)
   if (signal?.aborted) return null
-  const image = captured ?? hit?.image ?? null
+  let image = hit?.image ?? null
+  try { if (captured) image = captured.image.resize({ width: 960 }).toDataURL() }
+  catch { /* keep the previous preview */ }
   cache.delete(url)
   cache.set(url, { image, expires: Date.now() + (image ? 5 * 60_000 : 30_000) })
   while (cache.size > 24) cache.delete(cache.keys().next().value!)

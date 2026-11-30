@@ -6,6 +6,7 @@
 // carries the saved view from disk; with the site gone, the presenter falls back to it by itself.
 // Hidden: TW_E2E (show:false, backgroundThrottling:false), scratch user data, no real browser.
 // Run: node e2e/live-page-capture-present.mjs   (LIVE_PAGE_EVIDENCE=<dir> copies the saved picture there)
+import { runInMain } from './lib/main-process-evaluate.mjs'
 import { _electron as electron } from 'playwright'
 import { ensureFreshBuild } from './lib/ensure-fresh-build.mjs'
 import { createCheckLedger } from './lib/check-ledger.mjs'
@@ -60,7 +61,7 @@ process.on('uncaughtException', (e) => { if (/No dialog is showing/.test(String(
 let exitCode = 1
 const wait = (ms) => new Promise((r) => setTimeout(r, ms))
 const waitFor = async (fn, ms = 15000, step = 250) => { const end = Date.now() + ms; let v; while (Date.now() < end) { v = await fn(); if (v) return v; await wait(step) } return v }
-const views = () => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().flatMap((w) => (w.contentView.children || [])
+const views = () => runInMain(app, ({ BrowserWindow }) => BrowserWindow.getAllWindows().flatMap((w) => (w.contentView.children || [])
   .filter((v) => v.webContents && !v.webContents.isDestroyed())
   .map((v) => ({ win: w.getTitle(), id: v.webContents.id, url: v.webContents.getURL(), bounds: v.getBounds(), visible: v.getVisible() }))))
 const assets = () => (existsSync(join(talkDir, 'assets/live-page-captures')) ? readdirSync(join(talkDir, 'assets/live-page-captures')) : [])

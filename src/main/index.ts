@@ -13,9 +13,11 @@ import { AlignmentModels, readAlignmentManifests } from './alignment-models'
 import { cancelRecordingRefresh, prepareRecordingRefresh, registerPresenterRefresh } from './presenter-refresh'
 import { ImageEditRecipeSizeError, readImageEdit, saveImageEdit } from './image-edit'
 import { captureOfflinePage, offlineSource } from './offline-page-capture'
+import type { ResearchSavedView } from '../shared/research-parts'
+import { htmlPageImportSupportedOn } from './html-page-import-core'
 import { researchUsagePathResolver } from './research-reader'
 import { researchWebPicture } from './research-web-picture'
-import { artwork as embedPreviewArtwork } from './embed-preview-artwork'
+import { artwork as embedPreviewArtwork, captureResearchPageArtwork } from './embed-preview-artwork'
 import { scratchSnapshotDirectory, scratchSnapshotUrl, scratchSnapshotFileFor } from './scratchpad-disk'
 import { preservationMessage, type PreservationReason } from './publication-preservation'
 import { isPublicHandoutUrl, type MediaPublishChoice } from '../shared/publish-status'
@@ -232,7 +234,7 @@ import { createHtmlCapture } from './scratchpad-html-capture'
 import { researchCaptureHandler, researchRevealHandler, researchReadHandler } from './agent-verbs'
 import { createOutlineDiskGuard } from './outline-disk-guard'
 import { createOutlineSlideMerge } from './outline-slide-merge'
-import { createEditorJournal, editorTextHash } from './editor-journal'
+import { createEditorJournal, editorTextHash, recoveryTalkIdentity } from './editor-journal'
 import { createOutlineRecovery } from './outline-recovery'
 import { createDirectoryWatcherRegistry } from './talkTextWatchers'
 import type { PresenterShareLinkUpdate } from '../preload/index'
@@ -311,7 +313,7 @@ import { createVaultAvailability, nodeAvailabilityProbe, mkdirBelowRoot, writabl
 import { createVaultFileStore, fileText } from './vault-file'
 import { registerVaultSettingsIpc } from './vault-settings-ipc'
 import { HTML_PAGE_TEXT, checkHtmlPageSource, createHtmlPageImportRunner, importHtmlPage, registerHtmlPageImportIpc } from './html-page-import'
-import { registerObjectStatusIpc } from './object-status'
+import { answerEarlierViews, registerObjectStatusIpc } from './object-status'
 import { repairSlideWidget, type WidgetRepairOffer } from './widget-repair'
 import { copySlideWidgetDependencies } from './slide-local-files'
 import { ExampleVault, resolveExampleHome } from './example-vault'
@@ -503,7 +505,7 @@ import { createSearchIndexPersistence, sweepStaleSearchIndexTemps } from './sear
 import { createSearchRowsPreparation, StaleSearchRowsError } from './search-rows-off-process'
 import { writeGeneratedFile } from './generated-file-write'
 import { forkCompileChild, forkHandoutPagesChild, forkHtmlPageImportChild, forkLivePageCaptureChild } from './prepare-talk-utility-process'
-import { createLivePageCaptureRunner, createLivePageCaptureSaver, encodeCapture, placeSavedView } from './live-page-capture'
+import { captureFirstResearchView, createLivePageCaptureRunner, createLivePageCaptureSaver, encodeCapture, placeSavedView } from './live-page-capture'
 import { CAPTURE_EMBED_TEXT, captureEmbedInitScript, captureEmbedPageUrl, checkCaptureEmbedRequest, readCaptureEmbedViews } from './live-page-capture-window'
 import { slideSavedViews } from './live-page-saved-views'
 import { createHandoutPagesOffProcess } from './handout-pages-off-process'
@@ -1989,14 +1991,16 @@ registerVaultSettingsIpc({
 type E2eHtmlPick = { __twE2eHtmlPagePick?: string | null; __twE2eHtmlPagePickOptions?: Electron.OpenDialogOptions }
 // Object cards' file status (object-status.ts): only for the talk the asking editor window has open,
 // contained in the folders the compiler reads that talk's media from; never a read, listing or fetch.
-registerObjectStatusIpc({
-  ipcMain,
-  currentTalkOf: (senderId) => editorWindows.get(senderId)?.outlinePath ?? null,
-  contextFor: (outlinePath) => ({
+const objectStatusTalks = {
+  currentTalkOf: (senderId: number) => editorWindows.get(senderId)?.outlinePath ?? null,
+  contextFor: (outlinePath: string) => ({
     talkDir: dirname(outlinePath),
     roots: assetRootsFor(outlinePath),
     vaultRoot: talkVaultRoot(vaultRegistry, outlinePath) ?? undefined
-  }),
+  })
+}
+registerObjectStatusIpc({
+  ipcMain, ...objectStatusTalks,
   repairOffers: async (outlinePath, refs) => {
     const vault = writableRootFor(outlinePath)
     if (!vault) return new Map()
@@ -3285,6 +3289,7 @@ ipcMain.handle('layout:preview-thumbnails', async () => {
 // imported module so per-keystroke search and per-result svg() don't re-import it. Invalidated
 // when getCompilerPath() changes.
 type IconsModule = {
+  legacyIconNames: () => string[]
   searchIcons: (q: string, n?: number) => Array<{ key: string; source: string }>
   iconSvg: (key: string) => string
   normalizeIconOverrideKey: (key: string) => string | null
@@ -3300,6 +3305,11 @@ async function loadIconsModule(): Promise<IconsModule | null> {
   iconsModuleCache = { dir: compilerDir, mod }
   return mod
 }
+
+ipcMain.handle('icons:legacy-names', async () => {
+  const mod = await loadIconsModule()
+  return mod?.legacyIconNames() ?? null
+})
 
 ipcMain.handle('icons:search', async (_event, query: string) => {
   try {
@@ -7892,6 +7902,39 @@ ipcMain.handle('research:web-preview', async (event, outline: unknown, url: unkn
   const image = await (picture === true ? researchWebPicture(url) : embedPreviewArtwork(url))
   return editor.outlinePath === outline ? image : null
 })
+// Capture for the slide ID the reader is about to insert. Saving the file and adding its
+// reference are separate here so the reference arrives in the new slide's one Undo step.
+ipcMain.handle('research:first-page-view', async (event, raw: unknown): Promise<ResearchSavedView | null> => {
+  if (!htmlPageImportSupportedOn(process.platform)) return null
+  const checked = checkCaptureEmbedRequest(raw, { writableTalkRoot, allowance: livePageAllowance })
+  if (!checked.ok) return null
+  const { outlinePath, pageUrl, slideId } = checked.request
+  const sender = event.sender
+  const id = sender.id
+  const controller = new AbortController()
+  const stop = (): void => controller.abort()
+  const isCurrent = (): boolean => !controller.signal.aborted && editorWindows.get(id)?.outlinePath === outlinePath
+  if (!isCurrent()) return null
+  sender.once('destroyed', stop)
+  try {
+    const result = await captureFirstResearchView({ pageUrl, slideId }, {
+      isCurrent,
+      findReusable: async () => {
+        const answer = await answerEarlierViews(id, outlinePath, pageUrl, { ...objectStatusTalks, researchFirstViews: true })
+        if (!isCurrent() || !answer.ok) return { ok: false }
+        const view = answer.views.find(candidate => readCaptureEmbedViews(outlinePath, [candidate])[0]?.src)
+        return { ok: true, views: view ? [view] : [] }
+      },
+      capture: url => captureResearchPageArtwork(url, controller.signal),
+      save: request => saveLivePageCapture.saveForNewSlide(() => {
+        const root = isCurrent() ? writableTalkRoot(outlinePath) : undefined
+        return root ? { root, outlinePath, bound: { slideId, pageUrl } } : null
+      }, request)
+    })
+    return isCurrent() && result.ok && result.image ? { image: result.image, capturedAt: result.capturedAt } : null
+  } catch { return null }
+  finally { sender.removeListener('destroyed', stop) }
+})
 // Copy only a page the research reader validated for this item, into the sender's current talk.
 ipcMain.handle('research:copy-page', async (event, talkDir: unknown, file: unknown, page: unknown, outline: unknown) => {
   const editor = editorWindows.get(event.sender.id)
@@ -8233,10 +8276,10 @@ function requestEditorDocument(win: BrowserWindow, request: EditorDocumentReques
 }
 // Also the talk writer's editor route (talk-writer.ts EditorBuffer): `origin` names the writer so the
 // window words its refusal; "Add to talk" calls commit without one (its own words are kept).
-function editorOutlineDocument(win: BrowserWindow, outlinePath: string): OutlineDocument & EditorBuffer {
+function editorOutlineDocument(win: BrowserWindow, outlinePath: string, authoredOnly?: boolean): OutlineDocument & EditorBuffer {
   return {
     async read() {
-      const reply = await requestEditorDocument(win, { kind: 'read', outlinePath })
+      const reply = await requestEditorDocument(win, { kind: 'read', outlinePath, authoredOnly })
       if (!reply) throw new OutlineRefusal('The editor window with this talk did not respond. Nothing was added; try again.')
       if (!reply.ok || typeof reply.text !== 'string') throw new OutlineRefusal(reply.ok ? 'The editor did not return the talk.' : reply.error)
       return reply.text
@@ -8270,9 +8313,15 @@ function editorWindowForOutline(outlinePath: string): { win: BrowserWindow; outl
 // External-change guard (shared-talk ticket 01, outline-disk-guard.ts): watches each open talk's folder
 // (the same watcher registry as TalkText) and tells the window when its outline changed behind it.
 const outlineDiskWatchers = createDirectoryWatcherRegistry((directory, onChange) => watchDirectory(directory, {}, onChange))
-const editorJournal = createEditorJournal(join(app.getPath('userData'), 'recovery', 'journal'))
+const editorJournal = createEditorJournal(join(app.getPath('userData'), 'recovery', 'journal'), Date.now, recoveryTalkIdentity)
 const outlineRecovery = createOutlineRecovery(join(app.getPath('userData'), 'recovery'), Date.now, {
-  preserveMoveCollision: (target, copy) => editorJournal.freeze(target, copy),
+  talkIdentity: recoveryTalkIdentity,
+  preserveMoveCollision: (target, copy, owner) => editorJournal.freeze(target, copy, undefined, owner.talkId, owner.receiptId),
+  collisionChanged: () => {
+    for (const { win } of editorWindows.values()) {
+      try { if (!win.isDestroyed()) win.webContents.send('outline:recovery-retry-changed') } catch { /* editor closing */ }
+    }
+  },
 })
 // The app's own rename or move carries the editor journal's drafts and offers with the talk, beside
 // the outline recovery copy (vault-ipc.ts calls outlineRecovery.rekey for every such move).
@@ -8285,7 +8334,7 @@ const outlineRecovery = createOutlineRecovery(join(app.getPath('userData'), 'rec
 }
 const editorJournalSources = new Map<number, {
   outlinePath: string; realPath: string; baseDiskHash: string
-  acknowledgedSaveHash?: string
+  acknowledgedSaveHash?: string; talkId?: string
 }>()
 
 // Windows whose close the person confirmed (the close sheet), and whether ⌘Q is under way.
@@ -8368,7 +8417,7 @@ const outlineSlideMerge = createOutlineSlideMerge({
   async readWindow(owner, path) {
     const editor = editorWindows.get(Number(owner))
     if (!editor) throw new Error('The editor is no longer open.')
-    return editorOutlineDocument(editor.win, path).read()
+    return editorOutlineDocument(editor.win, path, true).read()
   },
   async reservedIds(root) {
     const ledger = await ledgerLib()
@@ -9439,7 +9488,10 @@ app.whenReady().then(async () => {
   // A second instance on this user-data folder is quitting (the lock above): it starts nothing.
   if (!holdsInstanceLock) return
   openTalks.reset()
-  void editorJournal.prune().catch(error => console.error('[editor-journal] prune', error))
+  outlineRecovery.startCollisionRetries()
+  const pruneEditorRecovery = () => void editorJournal.prune().catch(error => console.error('[editor-journal] prune', error))
+  pruneEditorRecovery()
+  setInterval(pruneEditorRecovery, 24 * 60 * 60_000).unref()
   if (vaultProbeTrigger) watchTestVaultProbeTrigger(vaultProbeTrigger)
   sweepTranscriptionTemps()
   // The agent skill: decide once whether this is a first run (before any vault exists), then refresh the

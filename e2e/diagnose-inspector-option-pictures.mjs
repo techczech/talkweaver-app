@@ -9,6 +9,7 @@
 //      editor (the click does not move focus into a form control that steals typing), and Rows is lit;
 //   3. "Change ⌘L" in the layout section opens the layout picker;
 //   4. a slide with another layout (a statement) keeps its buttons: no pictures.
+import { runInMain } from './lib/main-process-evaluate.mjs'
 import { _electron as electron } from 'playwright'
 import { openTalkByTitle } from './lib/talklist.mjs'
 import { ensureFreshBuild } from './lib/ensure-fresh-build.mjs'
@@ -63,7 +64,7 @@ try {
   page.on('pageerror', (e) => console.log('PAGEERROR:', e.message.slice(0, 150)))
   await page.waitForLoadState('domcontentloaded')
   await page.waitForTimeout(2500)
-  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1440, 900))
+  await runInMain(app, ({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1440, 900))
   await page.waitForTimeout(1000)
   await openTalkByTitle(page, 'Option pictures in the Inspector')
   await page.waitForTimeout(3000)

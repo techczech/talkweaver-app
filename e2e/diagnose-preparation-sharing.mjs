@@ -1,3 +1,4 @@
+import { evaluateMain, runInMain } from './lib/main-process-evaluate.mjs'
 import assert from 'node:assert/strict'
 import { createAppScratch, launchApp } from './lib/launch-app.mjs'
 import {mkdirSync,writeFileSync} from 'node:fs'
@@ -14,13 +15,13 @@ const page=await app.firstWindow();await page.waitForLoadState('domcontentloaded
 // requests only after the Explorer has received that thumbnail for the one talk in this vault.
 const recent = page.getByRole('region', { name: 'Vault Explorer' }).getByRole('group', { name: 'Recent talks' })
 await recent.locator('.vx-cover img').first().waitFor({ state: 'attached', timeout: 30_000 })
-const startupPreparations = await app.evaluate(() => {
+const startupPreparations = await runInMain(app, () => {
   const count = globalThis.__twPrepareCount ?? 0
   globalThis.__twPrepareCount = 0
   return count
 })
 const timing=await page.evaluate(async({path,source})=>{const t=performance.now();await Promise.all([window.tw.talk.compile(path,source),window.tw.slide.renderPreview(path,source),window.tw.talk.compile(path,source)]);return performance.now()-t},{path,source})
-const result=await app.evaluate(()=>({preparations:globalThis.__twPrepareCount,heap:process.memoryUsage().heapUsed}))
+const result=await evaluateMain(app, ()=>({preparations:globalThis.__twPrepareCount,heap:process.memoryUsage().heapUsed}))
 assert.equal(result.preparations,1,'concurrent editor and inspector requests prepare the same 500-slide document once')
 console.log(JSON.stringify({ ...result, startupPreparations }))
 console.log('simultaneousRequestsMs',timing)

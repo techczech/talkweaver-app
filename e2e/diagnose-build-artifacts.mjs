@@ -1,4 +1,5 @@
 // Compare generated outputs with hashes recorded from the previous main-process route.
+import { evaluateMain } from './lib/main-process-evaluate.mjs'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { cp, mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises'
@@ -31,7 +32,7 @@ try {
   })
   const page = await app.firstWindow()
   await page.waitForLoadState('domcontentloaded')
-  assert.equal(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().some(w => w.isVisible())), false)
+  assert.equal(await evaluateMain(app, ({ BrowserWindow }) => BrowserWindow.getAllWindows().some(w => w.isVisible())), false)
 
   const hashes = {}
   for (const folder of (await readdir(vault, { withFileTypes: true })).sort((a, b) => a.name.localeCompare(b.name))) {

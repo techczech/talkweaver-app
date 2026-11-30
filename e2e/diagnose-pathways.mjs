@@ -1,4 +1,5 @@
 // Main-window Pathways on a COPY of a bundled fixture talk. All Electron windows stay hidden.
+import { evaluateMain, runInMain } from './lib/main-process-evaluate.mjs'
 import assert from 'node:assert/strict'
 import { openTalkByTitle } from './lib/talklist.mjs'
 import { _electron as electron } from 'playwright'
@@ -26,7 +27,7 @@ try {
   page.setDefaultTimeout(25000)
   const errors = []
   page.on('pageerror', e => errors.push(e.message))
-  const hidden = () => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().every(w => !w.isVisible()))
+  const hidden = () => evaluateMain(app, ({ BrowserWindow }) => BrowserWindow.getAllWindows().every(w => !w.isVisible()))
   assert.equal(await hidden(), true); pass('editor opens hidden on its own profile')
   await openTalkByTitle(page, 'Garden notes')
   await page.locator('.cm-content').waitFor()
@@ -160,7 +161,7 @@ try {
   assert(existsSync(join(vault,slug,`${slug}-pathway-${manifest().pathways[0].id}-present.html`))); pass('filtered presenter file is written beside the copied talk')
   assert.equal(await hidden(),true); pass('every editor and presenter window remains hidden')
   assert.deepEqual(errors,[]); pass('main-window renderer reports no uncaught errors')
-  const idleProbe=await app.evaluate(async()=>{
+  const idleProbe=await runInMain(app, async()=>{
     const counter=()=>globalThis.__twPrepareCount,before=counter(),intervalMs=50
     let expected=Date.now()+intervalMs,maxDriftMs=0
     const ticker=setInterval(()=>{const now=Date.now();maxDriftMs=Math.max(maxDriftMs,now-expected);expected=now+intervalMs},intervalMs)

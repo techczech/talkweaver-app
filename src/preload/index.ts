@@ -1,3 +1,4 @@
+import type { ResearchSavedView } from '../shared/research-parts'
 import type { SlideMergeChoices, SlideMergeSide } from '../shared/outline-merge'
 import type { SlideMergeApplyReply, SlideMergeApplyResult, SlideMergeReviewReply } from '../shared/outline-slide-merge'
 import type { PublishHistoryAttempt, PublishSiteCheck } from '../shared/publish-history'
@@ -1043,6 +1044,13 @@ const api = {
       ipcRenderer.invoke('talk:save-outline-copy', outlinePath, text),
     outlineRecovery: (outlinePath: string, offerId?: string): Promise<OutlineRecoveryOffer | null> =>
       ipcRenderer.invoke('talk:outline-recovery', outlinePath, offerId),
+    outlineRecoveryPending: (outlinePath: string): Promise<boolean> =>
+      ipcRenderer.invoke('talk:outline-recovery-pending', outlinePath),
+    onOutlineRecoveryRetryChanged: (cb: () => void): (() => void) => {
+      const listener = (): void => cb()
+      ipcRenderer.on('outline:recovery-retry-changed', listener)
+      return () => ipcRenderer.removeListener('outline:recovery-retry-changed', listener)
+    },
     discardOutlineRecovery: (outlinePath: string, offerId?: string): Promise<boolean> =>
       ipcRenderer.invoke('talk:outline-recovery-discard', outlinePath, offerId),
     // The talk was removed on disk and the person chose Discard: main stops guarding it.
@@ -1516,6 +1524,8 @@ const api = {
       ipcRenderer.invoke('research:usage-paths', outline, paths),
     webPreview: (outline: string, url: string, picture: boolean): Promise<string | null> =>
       ipcRenderer.invoke('research:web-preview', outline, url, picture),
+    firstPageView: (request: { outlinePath: string; slideId: string; pageUrl: string }): Promise<ResearchSavedView | null> =>
+      ipcRenderer.invoke('research:first-page-view', request),
     copyPage: (talkDir: string, file: string, page: string, outline: string): Promise<HtmlPageImport> => ipcRenderer.invoke('research:copy-page', talkDir, file, page, outline),
     destinations: (): Promise<{ path: string; title: string }[]> => ipcRenderer.invoke('research:destinations'),
     revealSource: (file: string): Promise<{ ok: true } | { ok: false; error: { code: string; message: string } }> => ipcRenderer.invoke('research:reveal-source', { file }),
@@ -1724,6 +1734,7 @@ const api = {
       ipcRenderer.invoke('layout:preview-thumbnails')
   },
   icons: {
+    legacyNames: (): Promise<string[] | null> => ipcRenderer.invoke('icons:legacy-names'),
     hasBrandPoints: (points: string[]): Promise<boolean> => ipcRenderer.invoke('icons:brand-points', points),
     // Free-text icon search over the engine's vocabulary (Lucide names/tags + SVGL brands +
     // the full Tabler collection), backed by 05-icons.mjs searchIcons. Returns the top matches as

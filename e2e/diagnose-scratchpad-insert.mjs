@@ -3,6 +3,7 @@
 // Undo in the editor. After each step: the editor text, the Slide outline list, the saved file, the status bar's
 // slide count and the editor's slide labels agree; the card says where the slide went, and after the Undo that it
 // is no longer in the talk. Change place closes when a place is picked.
+import { evaluateMain, runInMain } from './lib/main-process-evaluate.mjs'
 import assert from 'node:assert/strict'
 import { showSlidesSidebar, openTalkByTitle } from './lib/talklist.mjs'
 import { _electron as electron } from 'playwright'
@@ -61,7 +62,7 @@ let app
 try {
   await ensureFreshBuild(repo)
   app = await launch()
-  assert.equal(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().every((w) => !w.isVisible())), true, 'windows stay hidden')
+  assert.equal(await evaluateMain(app, ({ BrowserWindow }) => BrowserWindow.getAllWindows().every((w) => !w.isVisible())), true, 'windows stay hidden')
   const page = await app.firstWindow()
   page.setDefaultTimeout(15000)
   const errors = []
@@ -173,7 +174,7 @@ try {
   await page.locator('.grid-view').waitFor()
   await page.getByLabel('Select What is an agent?', { exact: true }).check()
   await page.getByLabel('Select Chart', { exact: true }).check()
-  await app.evaluate(({ ipcMain }) => {
+  await runInMain(app, ({ ipcMain }) => {
     globalThis.scratchpadBatchTrace = []
     for (const channel of ['scratchpad:prepare-insert', 'talk:insert-from-vault', 'talk:materialize-slide-assets', 'talk:write-outline', 'scratchpad:mark-inserted-many']) {
       const original = ipcMain._invokeHandlers.get(channel)
@@ -209,7 +210,7 @@ try {
     const headings = saved().split('\n').filter(line => /^#{2,6} /.test(line))
     const checked = await page.locator('.sp-card input:checked').evaluateAll(boxes => boxes.map(box => box.getAttribute('aria-label')))
     const events = await page.evaluate(() => globalThis.scratchpadBatchEvents)
-    const ipc = await app.evaluate(() => globalThis.scratchpadBatchTrace)
+    const ipc = await evaluateMain(app, () => globalThis.scratchpadBatchTrace)
     console.log('Scratchpad batch after save timeout', JSON.stringify({ headings, checked, events, ipc, errors }))
     throw error
   })
@@ -269,7 +270,7 @@ try {
   assert.equal(await page.locator('.sp-place-where').innerText(), 'Inserts after slide 2 · ‘Chart’', 'the place moved on to the new slide, numbered as the outline numbers it')
 
   // An agent page cannot leave its own preview address for another app page, and no frame shows a vault file.
-  const frames = () => app.evaluate(async ({ webContents }) => {
+  const frames = () => runInMain(app, async ({ webContents }) => {
     const out = []
     for (const wc of webContents.getAllWebContents()) {
       for (const f of wc.mainFrame.framesInSubtree) {
@@ -309,7 +310,7 @@ try {
   await page.locator('.sp-panel--docked').waitFor()
   await app.close()
   app = await launch()
-  assert.equal(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().every(w => !w.isVisible())), true)
+  assert.equal(await evaluateMain(app, ({ BrowserWindow }) => BrowserWindow.getAllWindows().every(w => !w.isVisible())), true)
   const reopened = await app.firstWindow()
   await openTalkByTitle(reopened, 'Target talk', { view: mode === 'plain' ? 'outline' : mode })
   await reopened.getByRole('tab', { name: 'Scratchpad', exact: true }).click()

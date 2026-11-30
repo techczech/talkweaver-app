@@ -1,4 +1,5 @@
 // Hidden Electron qualification with production IPC and a disposable vault. Set SHOTS to keep readback evidence.
+import { evaluateMain, runInMain } from './lib/main-process-evaluate.mjs'
 import assert from 'node:assert/strict'
 import { createAppScratch, launchApp } from './lib/launch-app.mjs'
 import { openTalkByTitle } from './lib/talklist.mjs'
@@ -26,8 +27,8 @@ const invoke=(group,method,...args)=>page.evaluate(({group,method,args})=>window
 try{
  const env={...process.env,HOME:home,CFFIXED_USER_HOME:home,TMPDIR:join(fixture,'tmp'),TMP:join(fixture,'tmp'),TEMP:join(fixture,'tmp'),XDG_CACHE_HOME:join(fixture,'cache'),XDG_CONFIG_HOME:join(fixture,'config'),NODE_COMPILE_CACHE:join(fixture,'compile-cache'),TW_E2E:'1',TW_REC_TEST:'1',TW_E2E_TRASH_DIR:trash};delete env.ELECTRON_RUN_AS_NODE
  app=(await launchApp({ scratch: appScratch, userData: ud, env, args: ['.', '--use-mock-keychain'] })).app;page=await app.firstWindow();page.setDefaultTimeout(12000)
- assert.equal(await app.evaluate(({app})=>app.getPath('userData')),ud);assert(await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows().every(w=>!w.isVisible())))
- await app.evaluate(async ({shell},{vault,trash})=>{const fs=process.getBuiltinModule('fs');shell.trashItem=async path=>{if(!path.startsWith(vault+'/'))throw Error('Fixture Trash boundary');fs.renameSync(path,trash+'/'+Date.now()+'-'+path.split('/').pop())}},{vault,trash})
+ assert.equal(await evaluateMain(app, ({app})=>app.getPath('userData')),ud);assert(await evaluateMain(app, ({BrowserWindow})=>BrowserWindow.getAllWindows().every(w=>!w.isVisible())))
+ await runInMain(app, async ({shell},{vault,trash})=>{const fs=process.getBuiltinModule('fs');shell.trashItem=async path=>{if(!path.startsWith(vault+'/'))throw Error('Fixture Trash boundary');fs.renameSync(path,trash+'/'+Date.now()+'-'+path.split('/').pop())}},{vault,trash})
  await page.route('http://**',route=>route.abort());await page.route('https://**',route=>route.abort())
  await openTalkByTitle(page,'Set aside fixture', { view: 'outline' })
  await typeAtOutlineLineEnd(page, 'Gamma body.', ' FINAL LATEST TYPED TEXT')
@@ -72,6 +73,6 @@ try{
  })
 }finally{
  // Preserve every recovery file and its hash before deleting this run's fixture.
- const snapshots=[];const walk=p=>{if(!fs.existsSync(p))return;for(const e of fs.readdirSync(p,{withFileTypes:true})){const f=join(p,e.name);if(e.isDirectory())walk(f);else snapshots.push({path:f.slice(fixture.length+1),sha256:createHash('sha256').update(fs.readFileSync(f)).digest('hex'),content:fs.readFileSync(f,'utf8')})}};walk(join(ud,'recovery'));fs.writeFileSync(join(out,'all-recovery-readback.json'),JSON.stringify(snapshots,null,2));fs.writeFileSync(join(out,'electron-results.json'),JSON.stringify(rows,null,2));if(app)await app.evaluate(({app})=>app.exit(0)).catch(()=>{});await appScratch.closeApp(app).catch(()=>{})
+ const snapshots=[];const walk=p=>{if(!fs.existsSync(p))return;for(const e of fs.readdirSync(p,{withFileTypes:true})){const f=join(p,e.name);if(e.isDirectory())walk(f);else snapshots.push({path:f.slice(fixture.length+1),sha256:createHash('sha256').update(fs.readFileSync(f)).digest('hex'),content:fs.readFileSync(f,'utf8')})}};walk(join(ud,'recovery'));fs.writeFileSync(join(out,'all-recovery-readback.json'),JSON.stringify(snapshots,null,2));fs.writeFileSync(join(out,'electron-results.json'),JSON.stringify(rows,null,2));if(app)await runInMain(app, ({app})=>app.exit(0)).catch(()=>{});await appScratch.closeApp(app).catch(()=>{})
 }
 if(rows.some(r=>r.state==='failed'))process.exitCode=1

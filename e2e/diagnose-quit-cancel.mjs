@@ -1,5 +1,6 @@
 // Real menu, deck close offer, editor merge review and restart-window ports. The test copy
 // exposes the updater's existing ports at its adapter boundary; no test hook ships in the app.
+import { evaluateMain, runInMain } from './lib/main-process-evaluate.mjs'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { createAppScratch, launchApp } from './lib/launch-app.mjs'
@@ -54,23 +55,24 @@ try {
       proc.stdout?.on('data', bytes => { record.stdout = ((record.stdout ?? '') + bytes).slice(-16000) })
       proc.stderr?.on('data', bytes => { record.stderr = ((record.stderr ?? '') + bytes).slice(-16000) })
       try { sockets.add(dirname(readlinkSync(join(userData, 'SingletonSocket')))) } catch {}
-      assert.equal(await app.evaluate(({ BrowserWindow, app }, ud) => app.getPath('userData') === ud && BrowserWindow.getAllWindows().every(w => !w.isVisible()), userData), true)
-      await app.evaluate(({ app }) => { globalThis.quitEvents = 0; app.on('before-quit', () => { globalThis.quitEvents++ }) })
+      assert.equal(await evaluateMain(app, ({ BrowserWindow, app }, ud) => app.getPath('userData') === ud && BrowserWindow.getAllWindows().every(w => !w.isVisible()), userData), true)
+      await runInMain(app, ({ app }) => { globalThis.quitEvents = 0; app.on('before-quit', () => { globalThis.quitEvents++ }) })
       let page = await app.firstWindow(); page.setDefaultTimeout(15000)
       await openTalkByTitle(page, 'Garden notes', { view: 'outline' }); await page.locator('.cm-content').waitFor()
       const quit = async () => {
-        const before = await app.evaluate(() => globalThis.quitEvents)
-        await app.evaluate(({ Menu, app }, { addon, pid, userData }) => {
+        const before = await evaluateMain(app, () => globalThis.quitEvents)
+        await runInMain(app, ({ Menu, app }, { addon, pid, userData }) => {
         if (app.getPath('userData') !== userData) throw Error('Wrong test profile')
         const item = Menu.getApplicationMenu().items.flatMap(i => i.submenu?.items ?? []).find(i => i.role === 'quit')
         if (addon) process.getBuiltinModule('module').createRequire(app.getAppPath() + '/package.json')(addon).clickQuit(pid, item.label)
         else setImmediate(() => item.click())
         }, { addon, pid: proc.pid, userData })
         await until(async () => {
-          try { return await app.evaluate(() => globalThis.quitEvents) > before }
-          catch (error) {
-            if (/Execution context was destroyed/.test(error.message)) return false
-            throw error
+          try { return await evaluateMain(app, () => globalThis.quitEvents) > before }
+          catch (failure) {
+            if (proc.exitCode === null && proc.signalCode === null && failure instanceof AggregateError &&
+                failure.errors.every(error => /Execution context was destroyed|Promise was collected/.test(error.message))) return false
+            throw failure
           }
         }, 'native Quit did not enter before-quit')
       }
@@ -91,7 +93,7 @@ try {
         await Promise.all([
           page.waitForEvent('close'),
           (async () => {
-            const closed = await app.evaluate(() => globalThis.quitTestPorts.closeWindowsForRestart())
+            const closed = await runInMain(app, () => globalThis.quitTestPorts.closeWindowsForRestart())
             assert.equal(closed, true, 'the updater adapter kept a window open before native install')
             if (!page.isClosed()) console.log('Restart closed the native window before Playwright received page close.')
           })(),
@@ -99,19 +101,19 @@ try {
         // Stand in for a native installer that enters before-quit but leaves the process alive. The veto holds
         // for the whole attempt: the quit sequence may defer the first before-quit for an async step (the
         // search-index flush) and replay app.quit(), and a one-shot veto would let that replay really quit.
-        await app.evaluate(({ app }) => {
+        await runInMain(app, ({ app }) => {
           globalThis.installerVeto = event => event.preventDefault()
           app.on('before-quit', globalThis.installerVeto)
         })
         stage('native Quit after restart closed editors')
         await quit()
         // Let any deferred replay of before-quit reach the veto before the restart is called off.
-        await until(() => app.evaluate(() => globalThis.quitEvents >= 2 || globalThis.quitTestAllowed()), 'the vetoed native quit never settled', 5000)
-        record.quitEvents = await app.evaluate(() => globalThis.quitEvents)
+        await until(() => runInMain(app, () => globalThis.quitEvents >= 2 || globalThis.quitTestAllowed()), 'the vetoed native quit never settled', 5000)
+        record.quitEvents = await evaluateMain(app, () => globalThis.quitEvents)
         stage('abandon restart')
-        await app.evaluate(({ app }) => { app.removeListener('before-quit', globalThis.installerVeto) })
-        await app.evaluate(() => globalThis.quitTestPorts.restartAbandoned())
-        record.gateAfterAbandon = await app.evaluate(() => globalThis.quitTestAllowed())
+        await runInMain(app, ({ app }) => { app.removeListener('before-quit', globalThis.installerVeto) })
+        await runInMain(app, () => globalThis.quitTestPorts.restartAbandoned())
+        record.gateAfterAbandon = await runInMain(app, () => globalThis.quitTestAllowed())
         assert.equal(record.gateAfterAbandon, true, 'native Quit and restart share one released hold')
         await restoredEditor()
         await picture()
@@ -181,26 +183,26 @@ try {
           await presenter.keyboard.press('End')
           await presenter.locator('.twrec-save-offer.show').waitFor({ state: 'visible' })
         }
-        const sourceId = scenario === 'recording' ? await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find(w => w.webContents.isOffscreen())?.id) : null
+        const sourceId = scenario === 'recording' ? await evaluateMain(app, ({ BrowserWindow }) => BrowserWindow.getAllWindows().find(w => w.webContents.isOffscreen())?.id) : null
         stage('native Quit')
         await quit()
         await presenter.locator('.twrec-close-modal').waitFor()
         await presenter.locator('#twrec-close-cancel').click()
         if (scenario === 'recording') {
-          await until(() => app.evaluate(({ BrowserWindow }, old) => BrowserWindow.getAllWindows().some(w => w.id !== old && w.webContents.isOffscreen()), sourceId), 'recording slides source was not restored')
-          await until(() => app.evaluate(({ BrowserWindow }) => { const source = BrowserWindow.getAllWindows().find(w => w.webContents.isOffscreen()); return source && !source.webContents.isLoadingMainFrame() }), 'restored slides did not finish loading')
+          await until(() => evaluateMain(app, ({ BrowserWindow }, old) => BrowserWindow.getAllWindows().some(w => w.id !== old && w.webContents.isOffscreen()), sourceId), 'recording slides source was not restored')
+          await until(() => runInMain(app, ({ BrowserWindow }) => { const source = BrowserWindow.getAllWindows().find(w => w.webContents.isOffscreen()); return source && !source.webContents.isLoadingMainFrame() }), 'restored slides did not finish loading')
           // Observe actual changed frames following navigation, beyond source existence.
-          await app.evaluate(({ BrowserWindow }) => {
+          await runInMain(app, ({ BrowserWindow }) => {
             globalThis.frameHashes = new Set()
             const source = BrowserWindow.getAllWindows().find(w => w.webContents.isOffscreen())
             source.webContents.on('paint', (_e, _rect, frame) => globalThis.frameHashes.add(process.getBuiltinModule('crypto').createHash('sha256').update(frame.toBitmap()).digest('hex')))
             source.webContents.invalidate()
           })
-          await until(() => app.evaluate(() => globalThis.frameHashes.size > 0), 'restored source sent no frame')
+          await until(() => evaluateMain(app, () => globalThis.frameHashes.size > 0), 'restored source sent no frame')
           await presenter.keyboard.press('End')
           const slide = await presenter.evaluate(() => location.hash)
-          await until(() => app.evaluate(async ({ BrowserWindow }, hash) => { const source = BrowserWindow.getAllWindows().find(w => w.webContents.isOffscreen()); return source && await source.webContents.executeJavaScript('location.hash') === hash }, slide), 'restored slides did not follow presenter navigation')
-          await until(() => app.evaluate(() => globalThis.frameHashes.size >= 2), 'recording slides did not update after cancelled Quit')
+          await until(() => runInMain(app, async ({ BrowserWindow }, hash) => { const source = BrowserWindow.getAllWindows().find(w => w.webContents.isOffscreen()); return source && await source.webContents.executeJavaScript('location.hash') === hash }, slide), 'restored slides did not follow presenter navigation')
+          await until(() => evaluateMain(app, () => globalThis.frameHashes.size >= 2), 'recording slides did not update after cancelled Quit')
           stage('stop and keep recording')
           await presenter.locator('#twrec-stop').click()
           await presenter.waitForFunction(() => ['confirm', 'saved'].includes(document.querySelector('#twrec-module').dataset.rec))
@@ -208,7 +210,7 @@ try {
           await presenter.waitForFunction(() => document.querySelector('#twrec-module').dataset.rec === 'saved')
         } else {
           if (page.isClosed()) {
-            await app.evaluate(({ ipcMain, BrowserWindow }) => {
+            await runInMain(app, ({ ipcMain, BrowserWindow }) => {
               const sender = BrowserWindow.getAllWindows().find(w => w.webContents.getURL().includes('presenter=1')).webContents
               return ipcMain._invokeHandlers.get('window:new')({ sender, senderFrame: sender.mainFrame })
             })
@@ -220,13 +222,13 @@ try {
       record.pass = true; console.log('PASS cancelled Quit: ' + scenario)
     } catch (error) {
       record.error = error.stack
-      if (app) record.state = await bounded(app.evaluate(({ BrowserWindow }) => ({ allowed: globalThis.quitTestAllowed(), foreground: globalThis.quitTestForeground(), windows: BrowserWindow.getAllWindows().map(w => ({ id: w.id, url: w.webContents.getURL(), loading: w.webContents.isLoadingMainFrame() })) })), 'diagnostics unavailable', 2000).catch(() => null)
+      if (app) record.state = await bounded(runInMain(app, ({ BrowserWindow }) => ({ allowed: globalThis.quitTestAllowed(), foreground: globalThis.quitTestForeground(), windows: BrowserWindow.getAllWindows().map(w => ({ id: w.id, url: w.webContents.getURL(), loading: w.webContents.isLoadingMainFrame() })) })), 'diagnostics unavailable', 2000).catch(() => null)
       console.error('FAIL cancelled Quit: ' + scenario + ': ' + (error.stack ?? error.message))
     }
     finally {
       if (app) {
         // Own test process only; bypass the test's intentionally retained conflict/recording sheet.
-        await app.evaluate(({ app }) => app.exit(0)).catch(() => {})
+        await runInMain(app, ({ app }) => app.exit(0)).catch(() => {})
         await Promise.race([appScratch.closeApp(app).catch(() => {}), pause(3000)])
         if (proc.exitCode === null && proc.signalCode === null) proc.kill('SIGKILL')
         app = null

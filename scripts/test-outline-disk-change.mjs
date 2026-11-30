@@ -171,6 +171,34 @@ try {
     guard.release('win')
   }
 
+  // A save can stamp IDs while Reload is waiting. Only an authored edit should stop Reload.
+  for (const typed of [false, true]) {
+    const path = talk()
+    const ed = editorFor(path, OUTLINE)
+    let revision = 1
+    ed.deps.revision = () => revision
+    const theirs = OUTLINE + '\n## Theirs\n'
+    writeFileSync(path, theirs)
+    let finishSave
+    const saving = queueOutlineWrite(path, async () => {
+      await new Promise(resolve => { finishSave = resolve })
+      ed.text = OUTLINE + '\n## Stamped {id=bb22}\n'
+      if (typed) {
+        ed.text += 'Typing during Reload\n'
+        revision += 1
+      }
+    })
+    while (!finishSave) await Promise.resolve()
+    const reloading = reloadFromDisk(path, ed.deps)
+    finishSave()
+    await saving
+    const result = await reloading
+    assert.equal(result.ok, !typed, typed ? 'Reload protects fresh typing' : 'Reload permits save stamp adoption')
+    assert.equal(ed.text, typed ? OUTLINE + '\n## Stamped {id=bb22}\nTyping during Reload\n' : theirs)
+    assert.equal(readFileSync(path, 'utf8'), theirs)
+    guard.release('win')
+  }
+
   // 4. A save queued before Reload's accept can never land after it.
   {
     const path = talk()

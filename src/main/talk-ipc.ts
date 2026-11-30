@@ -1,4 +1,4 @@
-import { editorTextHash, type EditorUndoSnapshot } from './editor-journal'
+import { editorTextHash, recoveryTalkIdentity, type EditorUndoSnapshot } from './editor-journal'
 import { normalizePositions } from '../shared/outline-normalize'
 import { TAKES_OFF_ERROR } from '../shared/recording-takes'
 import { slideKindPreservesOtherRoles } from '../shared/slide-text-kind'
@@ -337,7 +337,9 @@ export function registerTalkIpc(host: TalkIpcHost): void {
     const refusal = outlineRefused(outlinePath) // writes beside the outline: refuse one outside the vault
     if (refusal) return null
     try {
-      const savedAt = opts?.forEditor === true ? statSync(outlinePath).mtimeMs : undefined
+      const editorPath = opts?.forEditor === true ? canonicalOutlinePath(outlinePath) : undefined
+      const talkId = editorPath ? await recoveryTalkIdentity(editorPath) : undefined
+      const before = opts?.forEditor === true ? statSync(outlinePath) : undefined
       const text = await readFileAsync(outlinePath, 'utf8')
       const loaded = await maybeOfferOutlineMigration(outlinePath, text)
       if (opts?.forEditor === true && typeof loaded === 'string') {
@@ -347,8 +349,11 @@ export function registerTalkIpc(host: TalkIpcHost): void {
         if (claimed && outlineIdentity(claimed).key === outlineIdentity(outlinePath).key) {
           const stillOpening = () => editorWindows.get(event.sender.id) === openingEditor &&
             openingEditor.outlinePath === claimed && !openingEditor.win.isDestroyed()
-          const mtime = loaded === text ? savedAt : statSync(outlinePath, { throwIfNoEntry: false })?.mtimeMs
+          const after = statSync(outlinePath, { throwIfNoEntry: false })
           const realPath = canonicalOutlinePath(outlinePath)
+          if (realPath !== editorPath || !before || !after || before.dev !== after.dev ||
+              before.ino !== after.ino || before.birthtimeMs !== after.birthtimeMs) return null
+          const mtime = loaded === text ? before.mtimeMs : after.mtimeMs
           const baseDiskHash = editorTextHash(loaded)
           // Freeze before returning the file to an editor that can immediately type and autosave.
           const compilerDir = getCompilerPath()
@@ -367,11 +372,11 @@ export function registerTalkIpc(host: TalkIpcHost): void {
           try { await editorJournal.resumeMoves() } catch (error) { console.error('[editor-journal] resume move', error) }
           try {
             if (!stillOpening()) return null
-            await editorJournal.freezeCurrent(realPath, equivalent)
+            await editorJournal.freezeCurrent(realPath, equivalent, talkId)
             if (!stillOpening()) return null
             await outlineRecovery.take(realPath, async copy => {
               if (!stillOpening()) throw new Error('Editor changed while opening recovery')
-              if (!equivalent(copy.text)) await editorJournal.freeze(realPath, copy)
+              if (!equivalent(copy.text)) await editorJournal.freeze(realPath, copy, undefined, talkId)
             })
           } catch (error) {
             console.error('[editor-journal] could not preserve the previous draft', error)
@@ -379,7 +384,8 @@ export function registerTalkIpc(host: TalkIpcHost): void {
           }
           if (!stillOpening()) return null
           outlineDiskGuard.track(String(event.sender.id), outlinePath, loaded, mtime)
-          editorJournalSources.set(event.sender.id, { outlinePath, realPath, baseDiskHash })
+          editorJournalSources.set(event.sender.id, { outlinePath, realPath, baseDiskHash, talkId })
+          event.sender.send?.('outline:recovery-retry-changed')
           // The text loaded is the file's, at the editor's revision now (editor-revisions.ts).
           editorRevisions.loaded(event.sender.id, opts.revision)
         } else {
@@ -546,9 +552,9 @@ export function registerTalkIpc(host: TalkIpcHost): void {
         // accepted base is an undo to that baseline. Other clean reports keep a frozen copy.
         const verified = textHash === source.acknowledgedSaveHash ||
           (textHash === source.baseDiskHash && !outlineDiskGuard.pendingFor(String(event.sender.id)))
-        await editorJournal.clean(source.realPath, text, verified, history)
+        await editorJournal.clean(source.realPath, text, verified, history, source.talkId)
       } else {
-        await editorJournal.save({ outlinePath: source.realPath, baseDiskHash: source.baseDiskHash, appVersion: app.getVersion() }, text, history)
+        await editorJournal.save({ outlinePath: source.realPath, baseDiskHash: source.baseDiskHash, appVersion: app.getVersion(), talkId: source.talkId }, text, history)
       }
       return true
     } catch (error) { console.error('[editor-journal] save', error); return false }
@@ -564,11 +570,23 @@ export function registerTalkIpc(host: TalkIpcHost): void {
     const source = journalSource(event.sender.id, outlinePath)
     if (!source) return null
     try {
-      const offer = await editorJournal.offered(source.realPath, source.baseDiskHash, offerId)
+      const offer = await editorJournal.offered(source.realPath, source.baseDiskHash, offerId, source.talkId)
       if (journalSource(event.sender.id, outlinePath) !== source) return null
-      return offer && { ...offer, canRestore: !!offer.baseDiskHash && offer.baseDiskHash === source.baseDiskHash }
+      return offer && { ...offer, canRestore: offer.canRestore && offer.baseDiskHash === source.baseDiskHash }
     }
     catch (error) { console.error('[editor-journal] read offer', error); return null }
+  })
+
+  ipcMain.handle('talk:outline-recovery-pending', async (event, outlinePath: unknown) => {
+    const source = journalSource(event.sender.id, outlinePath)
+    if (!source) return false
+    try {
+      const pending = await outlineRecovery.collisionPending(source.realPath, source.talkId)
+      return journalSource(event.sender.id, outlinePath) === source && pending
+    } catch (error) {
+      console.error('[outline-recovery] inspect pending move', error)
+      return journalSource(event.sender.id, outlinePath) === source
+    }
   })
 
   ipcMain.handle('talk:outline-recovery-discard', async (event, outlinePath: unknown, offerId?: unknown) => {
@@ -576,7 +594,7 @@ export function registerTalkIpc(host: TalkIpcHost): void {
     try {
       if (offerId !== undefined) {
         const source = journalSource(event.sender.id, outlinePath)
-        return !!source && typeof offerId === 'string' && await editorJournal.dismissOffer(source.realPath, offerId)
+        return !!source && typeof offerId === 'string' && await editorJournal.dismissOffer(source.realPath, offerId, source.talkId)
       }
       const real = canonicalOutlinePath(outlinePath)
       await outlineRecovery.clear(real, editorJournal.discard(real))

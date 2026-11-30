@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent } from 'react'
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent } from 'react'
 import { ArrowLeftRight, ChevronDown, ChevronUp, GripVertical, Image as Picture, Maximize2, Minus, Search, X } from 'lucide-react'
 import { liveShortcutLabel } from '../keymap/store'
 import { surfaceKey } from '../keymap/surfaceKeys'
@@ -68,7 +68,8 @@ export default function TalkSearchPanel({
   talkPath, talkTitle, searchIndex, picked, thumbAt, onSelect, onReplace, replaceOpen,
   onCommand, onSearchAll, registerAction, host, inspector, findDockShown, options, onOptions, position, setPosition, collapsed, setCollapsed
 }: Props) {
-  const [query, setQuery] = useSlideQuery(talkPath, 'detail')
+  const [query, setQuery] = useSlideQuery(talkPath, options.regex ? 'regex' : 'detail')
+  const errorId = useId()
   const [filter, setFilter] = useState<Filter>('All')
   const [active, setActive] = useState(0)
   const [replacement, setReplacement] = useState('')
@@ -243,8 +244,9 @@ export default function TalkSearchPanel({
         <div className="talk-search__field">
           <Search size={15} aria-hidden />
           <input ref={input} type="search" value={query} aria-label="Search slides in this talk" placeholder="Find in this talk"
+            aria-invalid={current.error ? true : undefined} aria-describedby={current.error ? errorId : undefined}
             spellCheck={false} onChange={event => setQuery(event.target.value)} />
-          {current.active && <output aria-live="polite" aria-atomic="true">{hits.length ? `${selected + 1} of ${hits.length}` : '0 matches'}</output>}
+          {current.active && !current.error && <output aria-live="polite" aria-atomic="true">{hits.length ? `${selected + 1} of ${hits.length}` : '0 matches'}</output>}
         </div>
         <button type="button" className="talk-search__icon" aria-label="Previous match" disabled={!hits.length}
           title={keyTitle('Previous match', 'app.search-previous')} onClick={() => onCommand('search-previous')}><ChevronUp size={16} aria-hidden /></button>
@@ -255,6 +257,7 @@ export default function TalkSearchPanel({
         <button type="button" className="talk-search__icon" aria-label="Close search"
           title={keyTitle('Close search', 'talk-search-close')} onClick={() => onCommand('talk-search-close')}><X size={16} aria-hidden /></button>
       </div>
+      {current.error && <p id={errorId} className="talk-search__message" role="status">{current.error}</p>}
       {!collapsed && <>
         {replaceOpen && <div className="talk-search__replace">
           <div className="talk-search__replace-row">
@@ -271,7 +274,7 @@ export default function TalkSearchPanel({
             {value} <span>{counts[value]}</span>
           </button>)}
         </div>}
-        {current.active && !hits.length && <p className="talk-search__message" role="status">No matching text.</p>}
+        {current.active && !current.error && !hits.length && <p className="talk-search__message" role="status">No matching text.</p>}
         {hits.length > RESULT_LIMIT && <p className="talk-search__message" role="status">
           Showing {firstVisible + 1}–{lastVisible} of {hits.length} matches. Refine your search to narrow the list.
         </p>}
@@ -305,11 +308,13 @@ export default function TalkSearchPanel({
               onClick={() => onOptions({ ...options, matchCase: !options.matchCase })}>Match case</button>
             <button type="button" aria-pressed={Boolean(options.wholeWord)}
               onClick={() => onOptions({ ...options, wholeWord: !options.wholeWord })}>Whole word</button>
+            <button type="button" aria-pressed={Boolean(options.regex)} title="Use a regular expression"
+              onClick={() => onOptions({ ...options, regex: !options.regex })}>Regex</button>
           </div>
           <button type="button" aria-expanded={replaceOpen} onClick={() => onCommand('replace-in-talk')}>
             <ArrowLeftRight size={15} aria-hidden /> Replace
           </button>
-          {query.trim() && <button type="button" className="talk-search__all-talks" onClick={() => onSearchAll(query)}>Search all talks</button>}
+          {query.trim() && !options.regex && <button type="button" className="talk-search__all-talks" onClick={() => onSearchAll(query)}>Search all talks</button>}
         </div>
       </>}
     </aside>

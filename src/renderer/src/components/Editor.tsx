@@ -292,7 +292,7 @@ interface Props {
     // Scroll the editor to reveal the current cursor (selection head) WITHOUT changing the selection,
     // and focus it. Used when a view switch re-shows the editor so it lands on the slide you're on
     // (the cursor is wherever strip/grid/outline navigation last put it) instead of snapping to the top.
-    scrollCursorIntoView: () => void
+    scrollCursorIntoView: (takeFocus?: boolean) => void
     // Viewport coordinates of the caret (below the caret line), for anchoring the ⌘K slide
     // context menu near the caret's slide. Null when the caret is scrolled out of the viewport
     // (the caller falls back to a toolbar anchor).
@@ -1941,18 +1941,21 @@ export default function Editor({
           }
         }
       }),
-      scrollCursorIntoView: () => {
+      scrollCursorIntoView: (takeFocus = true) => {
         const v = viewRef.current
         if (!v) return
         // The Slide text panel sits below the slide in a scrolling Slide view: revealing the caret
         // would scroll that view past the slide. Keep the caret and take focus without scrolling.
-        if (v.dom.closest('.workspace-slide-text')) { v.contentDOM.focus({ preventScroll: true }); return }
+        if (v.dom.closest('.workspace-slide-text')) {
+          if (takeFocus) v.contentDOM.focus({ preventScroll: true })
+          return
+        }
         const head = v.state.selection.main.head
         v.dispatch({ effects: EditorView.scrollIntoView(head, { y: 'start' }) })
         // Apply the scroll now. CodeMirror's next hit-test would otherwise flush this measure
         // and scroll under a pointer aimed at the previous viewport.
         v.coordsAtPos(head)
-        v.focus()
+        if (takeFocus) v.focus()
       },
       cursorCoords: () => {
         const v = viewRef.current

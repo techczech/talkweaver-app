@@ -3,6 +3,7 @@
 // opens the example vault, then the Guide. No camera, microphone or recording is used.
 // Writes to evidence/guide-044-topics/ (or TW_E2E_SHOTS). Hard limit: 240 seconds; the app closes in finally.
 // Run: cd talk-weaver && node e2e/capture-guide-044-topics.mjs
+import { runInMain } from './lib/main-process-evaluate.mjs'
 import { _electron as electron } from 'playwright'
 import { ensureFreshBuild } from './lib/ensure-fresh-build.mjs'
 import { ensureTalksMode, openTalkByTitle } from './lib/talklist.mjs'
@@ -43,7 +44,7 @@ try {
   const page = await app.firstWindow()
   await page.waitForLoadState('domcontentloaded')
   const size = async (width, height) => {
-    await app.evaluate(({ BrowserWindow }, s) => { for (const w of BrowserWindow.getAllWindows()) w.setSize(s.width, s.height) }, { width, height })
+    await runInMain(app, ({ BrowserWindow }, s) => { for (const w of BrowserWindow.getAllWindows()) w.setSize(s.width, s.height) }, { width, height })
     await page.setViewportSize({ width, height })
     await page.waitForTimeout(400)
   }

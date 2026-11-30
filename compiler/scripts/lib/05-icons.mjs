@@ -1147,6 +1147,13 @@ export function normalizeIconOverrideKey(raw) {
   return resolved ? withIconCross(resolved, iconIsCrossed(key)) : null;
 }
 
+// Names that can make a trailing list-item brace group an icon.
+export function legacyIconNames() {
+  return [...new Set([
+    ...Object.keys(_lucide), ...Object.keys(_tabler), ...Object.keys(_brandIndex).filter(isBrandRenderable)
+  ])];
+}
+
 function normalizePlainIconKey(v) {
   if (!v) return null;
   if (v.startsWith("lucide:")) return _lucide[v.slice(7)] ? v : `${ICON_FALLBACK_PREFIX}${v}`;

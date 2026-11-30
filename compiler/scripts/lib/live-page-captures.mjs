@@ -93,7 +93,7 @@ const plainObject = (v) => !!v && typeof v === "object" && !Array.isArray(v) && 
 /** One capture, checked and copied field by field (nothing unknown survives), or null. */
 export function validateCapture(raw) {
   if (!plainObject(raw)) return null;
-  const { id, image, capturedAt, currentUrl, slideId, width, height, bytes, viewport, scroll, source, mode, truncated, slideMarkup } = raw;
+  const { id, image, capturedAt, currentUrl, slideId, width, height, bytes, viewport, scroll, source, mode, truncated, slideMarkup, researchFirstView } = raw;
   if (typeof id !== "string" || !CAPTURE_ID.test(id)) return null;
   if (!isCaptureImagePath(image)) return null;
   if (typeof capturedAt !== "string" || !ISO_TIME.test(capturedAt) || Number.isNaN(Date.parse(capturedAt))) return null;
@@ -105,6 +105,7 @@ export function validateCapture(raw) {
   // Made to be listed by the slide's {capture} lines (2026-10-27, live-page-capture-markup.mjs): once a
   // page has one such record, its gallery is its lines only, so deleting the last line leaves none.
   if (slideMarkup !== undefined && slideMarkup !== true) return null;
+  if (researchFirstView !== undefined && (researchFirstView !== true || slideMarkup !== true || source !== "window")) return null;
   if (!finite(bytes, 1, MAX_CAPTURE_IMAGE_BYTES) || !Number.isInteger(bytes)) return null;
   if (typeof slideId !== "string" || !SLIDE_ID.test(slideId)) return null;
   if (source !== "audience" && source !== "presenter" && source !== "window") return null;
@@ -116,6 +117,7 @@ export function validateCapture(raw) {
     id, image, capturedAt, ...(current ? { currentUrl: current } : {}), slideId, width, height, bytes, source,
     ...(mode === "page" ? { mode } : {}), ...(mode === "page" && truncated === true ? { truncated: true } : {}),
     ...(slideMarkup === true ? { slideMarkup: true } : {}),
+    ...(researchFirstView === true ? { researchFirstView: true } : {}),
     viewport: { w: viewport.w, h: viewport.h, zoom: viewport.zoom },
     scroll: { fx: scroll.fx, fy: scroll.fy }
   };

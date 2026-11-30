@@ -13,6 +13,7 @@
 // live service on loopback too (live-worker-double.mjs over HTTP, answering from the fake API's model;
 // src/main/live-service-stand-in.ts). A packaged build ignores both. A throwaway user-data folder and
 // vault, made-up secrets. Nothing here contacts Cloudflare, the installed app or its data.
+import { evaluateMain, runInMain } from './lib/main-process-evaluate.mjs'
 import { createAppScratch, launchApp } from './lib/launch-app.mjs'
 import { spawn, spawnSync } from 'node:child_process'
 import { createRequire } from 'node:module'
@@ -277,7 +278,7 @@ try {
   app.process().stderr.on('data', (chunk) => { appOutput += chunk })
   const hidden = process.env.TW_E2E_SHOW !== '1'
   if (hidden) {
-    await app.evaluate(({ app: electronApp, BrowserWindow }) => {
+    await runInMain(app, ({ app: electronApp, BrowserWindow }) => {
       const hide = (win) => { win.setPosition(-20000, -20000); win.hide() }
       BrowserWindow.getAllWindows().forEach(hide)
       electronApp.on('browser-window-created', (_event, win) => hide(win))
@@ -287,9 +288,9 @@ try {
   page.setDefaultTimeout(30_000)
   await page.waitForLoadState('domcontentloaded')
   await page.waitForFunction(() => Boolean(window.tw?.cloudflare?.status))
-  const where = await app.evaluate(({ app: electronApp }) => electronApp.getPath('userData'))
+  const where = await evaluateMain(app, ({ app: electronApp }) => electronApp.getPath('userData'))
   if (realpathSync(where) !== realpathSync(userData)) throw new Error('not on the throwaway user-data folder')
-  const windowState = () => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().map((win) => win.isVisible()))
+  const windowState = () => evaluateMain(app, ({ BrowserWindow }) => BrowserWindow.getAllWindows().map((win) => win.isVisible()))
 
   // Since 0.42 Settings is its own window: opened at its Cloudflare page as the app's own links open it.
   const settingsWindow = await openSettingsAtCloudflare(app, page)
@@ -297,7 +298,7 @@ try {
   const part = (name) => settingsWindow.locator(`[data-cloudflare="${name}"]`).first()
   await part('connection').waitFor({ state: 'attached' })
   // It shows itself once drawn: hidden again, as every other window of this hidden run is.
-  if (hidden) await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().forEach((win) => { win.setPosition(-20000, -20000); win.hide() }))
+  if (hidden) await runInMain(app, ({ BrowserWindow }) => BrowserWindow.getAllWindows().forEach((win) => { win.setPosition(-20000, -20000); win.hide() }))
   const text = async (name) => (await part(name).innerText()).replace(/\s+/g, ' ').trim()
   const connectedInWindow = await settingsWindow.waitForFunction(() => document.querySelector('[data-cloudflare="connection-label"]')?.textContent === 'Connected · Ada Lovelace', null, { timeout: 40_000 }).then(() => true, () => false)
   if (!connectedInWindow) {

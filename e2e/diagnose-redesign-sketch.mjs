@@ -1,4 +1,5 @@
 // ADR-0045 SK1–SK4, SP1 and CA1. Synthetic vault only, real hidden Electron and disk bytes.
+import { evaluateMain, runInMain } from './lib/main-process-evaluate.mjs'
 import assert from 'node:assert/strict'
 import { openTalkByTitle } from './lib/talklist.mjs'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync } from 'node:fs'
@@ -44,13 +45,13 @@ try {
   await page.emulateMedia({ colorScheme: colour })
   page.on('pageerror', error => { errors.push(error.message); console.error('[renderer]', error) })
   page.setDefaultTimeout(15000)
-  await app.evaluate(({ app, BrowserWindow, session, shell }, { documents, size }) => {
+  await runInMain(app, ({ app, BrowserWindow, session, shell }, { documents, size }) => {
     app.setPath('documents', documents)
     session.defaultSession.webRequest.onBeforeRequest({ urls: ['http://*/*', 'https://*/*'] }, (_request, reply) => reply({ cancel: true }))
     shell.showItemInFolder = () => {}
     for (const window of BrowserWindow.getAllWindows()) window.setContentSize(size[0], size[1])
   }, { documents, size })
-  assert.ok(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().every(window => !window.isVisible())))
+  assert.ok(await evaluateMain(app, ({ BrowserWindow }) => BrowserWindow.getAllWindows().every(window => !window.isVisible())))
   const shot = async name => {
     if (screenshots) await page.screenshot({ path: join(screenshots, `${size.join('x')}-${colour}-${name}.png`) })
   }

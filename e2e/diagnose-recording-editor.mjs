@@ -6,6 +6,7 @@
 // written beside it. Needs `npm run build` first.
 //   node e2e/diagnose-recording-editor.mjs            # the journey, screenshots in artefacts/diagnose-recording-editor/shots/
 //   node e2e/diagnose-recording-editor.mjs --long     # also measure an hour-long Run (80 slides)
+import { evaluateMain, runInMain } from './lib/main-process-evaluate.mjs'
 import { createRequire } from 'node:module'
 import { spawnSync } from 'node:child_process'
 import { _electron as electron } from 'playwright'
@@ -155,7 +156,7 @@ try {
         error => error.message.includes('No dialog is showing') || tools.isClosed() ? null : error
       ))
     })
-    await app.evaluate(({ dialog }) => {
+    await runInMain(app, ({ dialog }) => {
       globalThis.recordingCloseChoices = { original: dialog.showMessageBoxSync, calls: [], answer: 0 }
       dialog.showMessageBoxSync = (_win, options) => {
         const test = globalThis.recordingCloseChoices
@@ -163,7 +164,7 @@ try {
         return test.answer
       }
     })
-    const closeTools = () => window.evaluate(win => { win.close() })
+    const closeTools = () => runInMain(app, win => { win.close() }, undefined, window)
     holdLock()
     try {
       await dragWords(tools, from, from + 1)
@@ -178,7 +179,7 @@ try {
       await tools.locator('[data-tools-rail="runs"]').click()
       assert.equal(await tools.locator('[data-tools-rail="studio"]').getAttribute('aria-current'), 'page', 'the Tools rail cannot discard the cut')
       await closeTools()
-      const choices = () => app.evaluate(() => globalThis.recordingCloseChoices.calls)
+      const choices = () => evaluateMain(app, () => globalThis.recordingCloseChoices.calls)
       for (let i = 0; i < 50 && !(await choices()).length; i++) await sleep(50)
       assert.deepEqual(await choices(), [{
         message: 'Close with unsaved recording edits?',
@@ -209,13 +210,13 @@ try {
       await tools.keyboard.press('Backspace')
       await warning.waitFor({ timeout: 20000 })
       closeChoice = 1
-      await app.evaluate(() => { globalThis.recordingCloseChoices.answer = 1 })
+      await runInMain(app, () => { globalThis.recordingCloseChoices.answer = 1 })
       await Promise.all([tools.waitForEvent('close'), closeTools()])
-      assert.equal(await app.evaluate(() => globalThis.recordingCloseChoices.calls.length), 2)
+      assert.equal(await evaluateMain(app, () => globalThis.recordingCloseChoices.calls.length), 2)
       assert.deepEqual(readFileSync(editsFile), savedBytes, 'Discard and close preserves the confirmed bytes')
     } finally {
       releaseLock()
-      await app.evaluate(({ dialog }) => { dialog.showMessageBoxSync = globalThis.recordingCloseChoices.original })
+      await runInMain(app, ({ dialog }) => { dialog.showMessageBoxSync = globalThis.recordingCloseChoices.original })
     }
     assert.deepEqual((await Promise.all(browserDialogReplies)).filter(Boolean), [])
     pass('native Tools close: Stay keeps the unsaved edit and Discard and close preserves the saved bytes')
@@ -497,7 +498,7 @@ try {
     const editedShown = Number(await tools.locator('.tre-len').getAttribute('data-edited-ms'))
     const resolvedNow = resolveRecording({ durationMs: D, ctx, edits: s, runTrims: run.trims, marks: fx.marks })
     assert.equal(editedShown, Math.round(resolvedNow.editedMs))
-    await app.evaluate(({ dialog }, file) => { dialog.showSaveDialog = async () => ({ canceled: false, filePath: file }) }, join(out, 'edited.mp4'))
+    await runInMain(app, ({ dialog }, file) => { dialog.showSaveDialog = async () => ({ canceled: false, filePath: file }) }, join(out, 'edited.mp4'))
     await tools.getByRole('button', { name: /^Export…$/ }).first().click()
     await tools.locator('.twrp-sheet').getByRole('button', { name: 'Export…' }).click()
     await tools.getByText(/Saved: edited\.mp4/).waitFor({ timeout: 600000 })
@@ -514,7 +515,7 @@ try {
     measured.firstCutShownMs = firstCutMs
 
     // ---- Words that change while the editor is open: selection, popovers and drags from the old words go ----
-    const tell = (note) => app.evaluate(({ BrowserWindow }, { id, note }) => { for (const w of BrowserWindow.getAllWindows()) w.webContents.send('transcript:progress', { sessionId: id, note }) }, { id: run.id, note })
+    const tell = (note) => runInMain(app, ({ BrowserWindow }, { id, note }) => { for (const w of BrowserWindow.getAllWindows()) w.webContents.send('transcript:progress', { sessionId: id, note }) }, { id: run.id, note })
     const revWords = sidecar().revision
     const q1 = await freePair(tools, rows[1].firstWord)
     await dragWords(tools, q1, q1 + 1)
@@ -539,7 +540,7 @@ try {
 
     // ---- Words that cannot be read: refused, then "Export without captions" shows and exports the plan without words ----
     writeFileSync(transcriptFile, '{ not json')
-    await app.evaluate(({ dialog }, file) => { dialog.showSaveDialog = async () => ({ canceled: false, filePath: file }) }, join(out, 'without-words.mp4'))
+    await runInMain(app, ({ dialog }, file) => { dialog.showSaveDialog = async () => ({ canceled: false, filePath: file }) }, join(out, 'without-words.mp4'))
     await tools.locator('.tre-bar').getByRole('button', { name: /^Export…$/ }).click()
     await tools.locator('.twrp-sheet').getByRole('button', { name: 'Export…' }).click()
     await tools.getByText(/could not be read, so TalkWeaver cannot check the cuts/).waitFor({ timeout: 20000 })
@@ -590,7 +591,7 @@ try {
     unlinkSync(transcriptFile)
     await tools.close(); tools = await openTools(); await openEditor(tools)
     await pictureReady(tools)
-    const say = (note) => app.evaluate(({ BrowserWindow }, { id, note }) => { for (const w of BrowserWindow.getAllWindows()) w.webContents.send('transcript:progress', { sessionId: id, note }) }, { id: run.id, note })
+    const say = (note) => runInMain(app, ({ BrowserWindow }, { id, note }) => { for (const w of BrowserWindow.getAllWindows()) w.webContents.send('transcript:progress', { sessionId: id, note }) }, { id: run.id, note })
     await say("Preparing this Mac's speech model: 62%")
     await tools.waitForSelector('[data-recording-editor][data-state="writing-model"]')
     await shot(tools, 'writing-model')

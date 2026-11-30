@@ -6,7 +6,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { dismissToast, notify } from '../lib/notify'
 import { outlineWritesSettled, queueOutlineWrite } from '../lib/saveQueue'
 import {
-  changedAtLabel, guardLeave, outlineDiskChanges, resolveChoice, saveAfterDiskCleared, reloadFromDisk,
+  changedAtLabel, guardLeave, lookForRecovery, outlineDiskChanges, resolveChoice, saveAfterDiskCleared, reloadFromDisk,
   type DiskBufferOptions, type OutlineDiskChange, type OutlineDiskChoice,
 } from '../lib/outlineDiskChange'
 import type { RunTalkOpenStep } from '../lib/talkSelection'
@@ -14,7 +14,7 @@ import { closeFrozen } from '../lib/closeFreeze'
 import { dispatchCloseFreeze } from '../lib/closeFreezeEvent'
 import { editorRevision } from '../lib/editorRevision'
 import { updateRestartDraft } from '../lib/talkDrafts'
-import { applyOutlineMerge, prepareOutlineMerge, type OutlineMergeReview, type OutlineReconcileDeps } from '../lib/outlineReconcile'
+import { applyOutlineMerge, outlineMergeReview, prepareOutlineMerge, type OutlineMergeReview, type OutlineReconcileDeps } from '../lib/outlineReconcile'
 import { singleSlideDiskReview } from '../lib/slideDiskReview'
 import { trackSlideMergeSave } from '../lib/slideMergeTransaction'
 import { normalizeOutlineMergeText, type SlideMergeChoices } from '../../../shared/outline-merge'
@@ -48,6 +48,7 @@ export interface OutlineDiskChangeWiring {
 export interface OutlineDiskChangeState {
   /** The active talk's unresolved difference (the bar), or null. */
   change: OutlineDiskChange | null
+  recoveryPending: boolean
   busy: boolean
   mergeReview: OutlineMergeReview | null
   slideReview: SlideMergeReview | null
@@ -77,6 +78,7 @@ export function useOutlineDiskChange(wiring: OutlineDiskChangeWiring): OutlineDi
   wiringRef.current = wiring
   const { activeOutlinePath } = wiring
   const [change, setChange] = useState<OutlineDiskChange | null>(null)
+  const [recoveryPendingPath, setRecoveryPendingPath] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const busyRef = useRef(false)
   const [sheet, setSheet] = useState<OutlineDiskChange | null>(null)
@@ -155,6 +157,33 @@ export function useOutlineDiskChange(wiring: OutlineDiskChangeWiring): OutlineDi
     return outlineDiskChanges.subscribe(sync)
   }, [activeOutlinePath])
 
+  useEffect(() => {
+    if (!activeOutlinePath || !window.tw.talk.outlineRecoveryPending) return
+    let generation = 0
+    let wasPending = false
+    const refresh = () => {
+      const request = ++generation
+      void window.tw.talk.outlineRecoveryPending(activeOutlinePath).then(async pending => {
+        if (request !== generation) return
+        setRecoveryPendingPath(pending ? activeOutlinePath : null)
+        const completed = wasPending && !pending
+        wasPending = pending
+        if (!completed || outlineDiskChanges.recovery(activeOutlinePath)) return
+        // Offer the newly recovered text even when the editor stays open during the retry.
+        await lookForRecovery(activeOutlinePath, {
+          store: outlineDiskChanges,
+          recovery: async (path) => {
+            const offer = await window.tw.talk.outlineRecovery(path)
+            return request === generation && !outlineDiskChanges.recovery(path) ? offer : null
+          },
+        })
+      }).catch(() => undefined)
+    }
+    const stop = window.tw.talk.onOutlineRecoveryRetryChanged?.(refresh)
+    refresh()
+    return () => { generation++; stop?.() }
+  }, [activeOutlinePath])
+
   const depsRef = useRef<OutlineReconcileDeps | null>(null)
   if (!depsRef.current) {
     depsRef.current = {
@@ -221,6 +250,8 @@ export function useOutlineDiskChange(wiring: OutlineDiskChangeWiring): OutlineDi
           if (old?.path === path && refresh) {
             autoVersionRef.current = null
             closeSlideReview()
+            reviewRef.current = null
+            setMergeReview(null)
             diskReverted = !observed
           }
           return
@@ -234,69 +265,102 @@ export function useOutlineDiskChange(wiring: OutlineDiskChangeWiring): OutlineDi
           setSlideReview(old.review)
           return
         }
-        if (!clean) {
-          reviewRef.current = null; setMergeReview(null)
-          setSlideReviewError(null)
-          const planned = await window.tw.talk.planSlideMerge(path)
-          if (!currentPath()) return
-          if (planned.ok) {
-            const current = outlineDiskChanges.get(path)
-            // The stable plan can see newer bytes than the watcher. A notification that
-            // arrived during planning wins unless it names the snapshot we just received.
-            if (current === observed && current.hash !== planned.diskHash) {
-              outlineDiskChanges.report({ outlinePath: path, kind: 'changed', hash: planned.diskHash, changedAt: planned.diskChangedAt })
-            }
-            const newer = outlineDiskChanges.get(path)?.hash !== planned.diskHash
-            autoVersionRef.current = outlineDiskChanges.get(path)?.hash ?? null
-            recoveryFailedRef.current = null
-            slideReviewRef.current = { path, review: planned }
-            setSlideReviewWholeTalk(false)
-            setSlideReviewStale(newer ? 'disk' : null)
-            setSlideReview(planned)
-          } else if (planned.reason === 'no-conflict') {
-            const disk = await depsRef.current!.diskVersion(path)
-            if (!currentPath()) return
-            if (disk && normalizeOutlineMergeText(disk.text) === normalizeOutlineMergeText(doc.base)) {
-              wiringRef.current.cancelDebouncedSave?.(path)
-              autoVersionRef.current = null
-              outlineDiskChanges.clear(path, observed.hash)
-              closeSlideReview()
-              diskReverted = true
-            } else {
-              setSlideReviewError(planned.error)
-              notify(planned.error, 'warning', TOAST)
-            }
-          } else {
-            if (planned.reason === 'recovery-failed') recoveryFailedRef.current = path
-            if (planned.reason === 'stale-disk') {
-              const disk = await depsRef.current!.diskVersion(path)
-              if (!currentPath()) return
-              if (!disk) { closeSlideReview(); markRemoved(path); return }
-            }
-            const error = 'error' in planned ? planned.error : 'The talk could not be reviewed. Try again.'
-            setSlideReviewError(error)
-            notify(error, 'warning', TOAST)
-          }
+        setSlideReviewError(null)
+        let planned: Awaited<ReturnType<typeof window.tw.talk.planSlideMerge>>
+        try {
+          planned = await window.tw.talk.planSlideMerge(path)
+        } catch {
+          planned = { ok: false, reason: 'plan-failed', error: 'Could not prepare the slide cards.' }
+        }
+        if (!currentPath()) return
+        const live = wiringRef.current.readDoc()
+        if (live?.path !== path || live.text !== doc.text || live.base !== doc.base) {
+          autoVersionRef.current = null
+          if (old?.path === path) setSlideReviewStale('review')
           return
         }
-        if (old?.path === path) closeSlideReview()
-        for (let attempt = 0; attempt < 3; attempt++) {
-          const prepared = await prepareOutlineMerge(path, depsRef.current!)
-          if (!currentPath()) return
-          if (prepared.kind === 'retry') continue
-          if (prepared.kind === 'removed') { markRemoved(path); return }
-          if (prepared.kind === 'ready' || prepared.kind === 'conflict') {
-            if (prepared.review.mine !== prepared.review.base) {
-              // Typing began while the clean snapshot was being read. Use the slide plan
-              // on the next turn, before offering any write.
+        if (planned.ok) {
+          if (planned.sources.mine !== live.text) {
+            autoVersionRef.current = null
+            if (old?.path === path) setSlideReviewStale('review')
+            return
+          }
+          const current = outlineDiskChanges.get(path)
+          // A notification that arrived during planning wins unless it names this snapshot.
+          if (current === observed && current.hash !== planned.diskHash) {
+            outlineDiskChanges.report({ outlinePath: path, kind: 'changed', hash: planned.diskHash, changedAt: planned.diskChangedAt })
+          }
+          const newer = outlineDiskChanges.get(path)?.hash !== planned.diskHash
+          autoVersionRef.current = outlineDiskChanges.get(path)?.hash ?? null
+          recoveryFailedRef.current = null
+          reviewRef.current = null
+          setMergeReview(null)
+          if (!planned.recovery) {
+            const review = outlineMergeReview(doc.text, doc.text, planned.sources.disk, planned.diskHash)
+            const reason = planned.duplicateIds.length
+              ? 'Two or more slides have the same slide ID. TalkWeaver cannot match those slides reliably.'
+              : !planned.details && !planned.order && !planned.rows.length
+                ? 'Only file formatting changed. There are no slide or talk detail changes to show as cards.'
+                : null
+            if (reason && newer) {
               autoVersionRef.current = null
+              closeSlideReview()
               return
             }
-            reviewRef.current = { path, review: prepared.review }
-            setMergeReview(prepared.review)
-            autoVersionRef.current = prepared.review.hash
+            if (reason) review.fallback = { reason, compareWith: planned.sources.base, canAdopt: true }
+            reviewRef.current = { path, review }
+            setMergeReview(review)
+            if (reason) { closeSlideReview(); return }
+          }
+          slideReviewRef.current = { path, review: planned }
+          setSlideReviewWholeTalk(false)
+          setSlideReviewStale(newer ? 'disk' : null)
+          setSlideReview(planned)
+          return
+        }
+        if (planned.reason === 'no-conflict') {
+          // Main already read the exact acknowledged bytes. Clear only the report
+          // we planned against so a newer watcher version still gets its own review.
+          wiringRef.current.cancelDebouncedSave?.(path)
+          autoVersionRef.current = null
+          outlineDiskChanges.clear(path, observed.hash)
+          closeSlideReview()
+          reviewRef.current = null
+          setMergeReview(null)
+          diskReverted = true
+          return
+        }
+        if (planned.reason === 'stale-disk') {
+          const disk = await depsRef.current!.diskVersion(path)
+          if (!currentPath()) return
+          if (!disk) { closeSlideReview(); markRemoved(path); return }
+        }
+        if (planned.reason !== 'plan-failed') {
+          if (planned.reason === 'recovery-failed') recoveryFailedRef.current = path
+          const error = 'error' in planned ? planned.error : 'The talk could not be reviewed. Try again.'
+          setSlideReviewError(error)
+          notify(error, 'warning', TOAST)
+          return
+        }
+        // A failed card plan can still allow a text comparison. Dirty comparisons
+        // offer no apply action without the guarded merge plan and its recovery copy.
+        for (let attempt = 0; attempt < 3; attempt++) {
+          const prepared = await prepareOutlineMerge(path, depsRef.current!, true)
+          if (!currentPath()) return
+          if (prepared.kind === 'retry') continue
+          if (prepared.kind === 'removed') { closeSlideReview(); markRemoved(path); return }
+          if (prepared.kind === 'ready' || prepared.kind === 'conflict') {
+            const review = prepared.review
+            const canAdopt = clean && review.mine === review.base
+            const reason = canAdopt
+              ? 'TalkWeaver could not prepare the slide cards. You can compare the source text below.'
+              : 'TalkWeaver could not prepare the slide cards. Compare the source text below, or choose Review merge again to retry.'
+            review.fallback = { reason, compareWith: review.mine, canAdopt }
+            closeSlideReview()
+            reviewRef.current = { path, review }
+            setMergeReview(review)
+            autoVersionRef.current = review.hash
           } else if (prepared.kind === 'error') {
-            if (prepared.recoveryFailed) recoveryFailedRef.current = path
             notify(prepared.error, 'warning', TOAST)
           }
           return
@@ -345,7 +409,8 @@ export function useOutlineDiskChange(wiring: OutlineDiskChangeWiring): OutlineDi
   const applySlideReview = useCallback((generation: string, choices: SlideMergeChoices) => {
     const current = slideReviewRef.current
     if (!current || current.review.generation !== generation || current.path !== wiringRef.current.activeOutlinePath ||
-        busyRef.current || slideReviewStale) return
+        busyRef.current || slideReviewStale || !current.review.recovery) return
+    const archive = current.review.recovery
     const observed = outlineDiskChanges.get(current.path)
     if (observed?.hash !== current.review.diskHash) { setSlideReviewStale('disk'); return }
     busyRef.current = true; setBusy(true); setSavingMerge(true); setSlideReviewError(null)
@@ -374,7 +439,7 @@ export function useOutlineDiskChange(wiring: OutlineDiskChangeWiring): OutlineDi
           autoVersionRef.current = null
           if (slideReviewRef.current === current) closeSlideReview()
           notify(`Applied and saved at ${changedAtLabel(result.savedAt)}. ${mergeResultText(result.summary)}`, 'success', TOAST,
-            { label: 'Show recovery copy', onAction: () => { void revealMergeArchive(current.review.recovery.path) } })
+            { label: 'Show recovery copy', onAction: () => { void revealMergeArchive(archive.path) } })
         } else if (result.reason === 'unsafe-structure' || result.reason === 'duplicate-ids') {
           setSlideReviewWholeTalk(true)
         } else {
@@ -398,6 +463,7 @@ export function useOutlineDiskChange(wiring: OutlineDiskChangeWiring): OutlineDi
   const applyMerge = useCallback((generation: number, choices: Record<string, string>, decision: 'merge' | 'put-back' = 'merge'): void => {
     const current = reviewRef.current
     if (!current || generation !== current.review.generation || current.path !== wiringRef.current.activeOutlinePath || busyRef.current) return
+    if (current.review.fallback?.canAdopt === false || slideReviewStale) return
     if (decision === 'put-back' && !singleSlideDiskReview(current.review)) return
     const doc = wiringRef.current.readDoc()
     if (doc?.text !== current.review.mine || depsRef.current!.readBase(current.path) !== current.review.base) { void reconcile(); return }
@@ -406,7 +472,10 @@ export function useOutlineDiskChange(wiring: OutlineDiskChangeWiring): OutlineDi
     busyRef.current = true; setBusy(true)
     // The decision is made. Return focus so typing can continue while disk acknowledgement runs.
     // Conflict choices remain visible until saved so a failed save keeps the edited result in view.
-    if (!current.review.merge.conflicts.length) setMergeReview(null)
+    if (!current.review.merge.conflicts.length) {
+      closeSlideReview()
+      setMergeReview(null)
+    }
     const applying = applyOutlineMerge(current.path, current.review, choices, depsRef.current!, decision)
       .then(async result => {
         if (wiringRef.current.activeOutlinePath !== current.path) return
@@ -423,7 +492,7 @@ export function useOutlineDiskChange(wiring: OutlineDiskChangeWiring): OutlineDi
       })
       .finally(() => { applyingRef.current = null; busyRef.current = false; setBusy(false) })
     applyingRef.current = applying
-  }, [reconcile, markRemoved])
+  }, [closeSlideReview, reconcile, markRemoved, slideReviewStale])
   const dismissMerge = useCallback((): void => {
     if (busyRef.current && !refreshRef.current && !stillWritingRef.current) return
     if (refreshRef.current) {
@@ -451,14 +520,7 @@ export function useOutlineDiskChange(wiring: OutlineDiskChangeWiring): OutlineDi
     const outlinePath = wiringRef.current.activeOutlinePath
     const current = outlinePath ? outlineDiskChanges.get(outlinePath) : null
     if (!outlinePath || !current || busyRef.current) return
-    if (current.kind === 'changed') {
-      if (slideReviewRef.current?.path === outlinePath) { void reconcile(); return }
-      const previous = reviewRef.current
-      const doc = wiringRef.current.readDoc()
-      if (previous?.path === outlinePath && previous.review.hash === current.hash && doc?.text === previous.review.mine && (doc.dirty === false ? doc.text : doc.base) === previous.review.base) setMergeReview(previous.review)
-      else void reconcile()
-      return
-    }
+    if (current.kind === 'changed') { void reconcile(); return }
     busyRef.current = true
     setBusy(true)
     void resolveChoice(outlinePath, current, choice, depsRef.current!)
@@ -632,7 +694,7 @@ export function useOutlineDiskChange(wiring: OutlineDiskChangeWiring): OutlineDi
     })()
   }), [leave])
 
-  return { change, busy, choose, sheet, answerSheet, guardLeave: leave, mergeReview, applyMerge, dismissMerge,
+  return { change, recoveryPending: activeOutlinePath !== null && activeOutlinePath === recoveryPendingPath, busy, choose, sheet, answerSheet, guardLeave: leave, mergeReview, applyMerge, dismissMerge,
     slideReview: slideReviewRef.current?.path === activeOutlinePath ? slideReview : null, slideReviewStale, slideReviewError,
     slideReviewWholeTalk, savingMerge, stillWritingMerge, refreshSlideReview, applySlideReview,
     slideReviewDismissible: !busy || refreshingSlideReview || stillWritingMerge }

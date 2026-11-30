@@ -1,5 +1,6 @@
 // Real-Electron host gate for the Inspector pane (ADR-0011 Stage 4).
 // HOST-RUN ONLY: node e2e/diagnose-inspector.mjs
+import { runInMain } from './lib/main-process-evaluate.mjs'
 import { _electron as electron } from 'playwright'
 import { openTalkByTitle } from './lib/talklist.mjs'
 import { ensureFreshBuild } from './lib/ensure-fresh-build.mjs'
@@ -330,7 +331,7 @@ const activeCardVisibility = await page.locator('.tw-slide-card[data-active="tru
 rec('Inspector exit restores the active late card inside the visible strip area', activeCardVisibility.visible, JSON.stringify(activeCardVisibility))
 
 // 11. Deck menu item
-const menu = await app.evaluate(({ Menu }) => {
+const menu = await runInMain(app, ({ Menu }) => {
   const m = Menu.getApplicationMenu()
   const items = []
   const walk = (list) => list.forEach((i) => { items.push(i.label); if (i.submenu) walk(i.submenu.items) })

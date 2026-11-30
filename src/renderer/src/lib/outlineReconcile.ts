@@ -3,6 +3,7 @@ import type { OutlineDiskResolverDeps } from './outlineDiskChange.ts'
 
 export interface OutlineMergeReview {
   generation: number; base: string; mine: string; disk: string; hash: string; merge: OutlineMerge; recoveryPath?: string
+  fallback?: { reason: string; compareWith: string; canAdopt: boolean }
 }
 export interface OutlineReconcileDeps extends OutlineDiskResolverDeps {
   readBase(outlinePath: string): string | null
@@ -21,7 +22,11 @@ const recoveryError = (message: string): ReconcileResult => ({ kind: 'error', er
 const unchanged = (path: string, review: OutlineMergeReview, deps: OutlineReconcileDeps): boolean =>
   deps.readBuffer(path) === review.mine && deps.readBase(path) === review.base
 
-export async function prepareOutlineMerge(path: string, deps: OutlineReconcileDeps): Promise<ReconcileResult> {
+export function outlineMergeReview(base: string, mine: string, disk: string, hash: string): OutlineMergeReview {
+  return { generation: ++reviewGeneration, base, mine, disk, hash, merge: mergeOutline(base, mine, disk) }
+}
+
+export async function prepareOutlineMerge(path: string, deps: OutlineReconcileDeps, previewOnly = false): Promise<ReconcileResult> {
   try {
     await deps.settled(path)
     if (deps.store.get(path)?.kind === 'partial') return { kind: 'ignored' }
@@ -37,9 +42,9 @@ export async function prepareOutlineMerge(path: string, deps: OutlineReconcileDe
     if (pending?.kind === 'changed' && pending.hash !== disk.hash) {
       deps.store.report({ outlinePath: path, kind: 'changed', hash: disk.hash, changedAt: Date.now() })
     }
-    const review: OutlineMergeReview = { generation: ++reviewGeneration, base, mine, disk: disk.text, hash: disk.hash, merge: mergeOutline(base, mine, disk.text) }
+    const review = outlineMergeReview(base, mine, disk.text, disk.hash)
     if (!unchanged(path, review, deps)) return { kind: 'retry' }
-    if (mine !== base) {
+    if (!previewOnly && mine !== base) {
       const kept = await preserve(path, review, deps)
       if (!kept) return recoveryError('Could not keep both versions in recovery. Nothing was changed; retry the merge.')
       review.recoveryPath = kept

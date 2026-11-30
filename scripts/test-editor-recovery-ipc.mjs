@@ -22,12 +22,17 @@ try {
   let now = Date.now() + 1000
   let editorJournal = createEditorJournal(journalDir, () => now)
   let failCollisionCopy = false
-  const outlineRecovery = createOutlineRecovery(join(root, 'recovery'), () => now, {
+  let collisionFailures = 0
+  const openRecovery = () => createOutlineRecovery(join(root, 'recovery'), () => now, {
     preserveMoveCollision: async (target, copy) => {
-      if (failCollisionCopy && copy.text === failedDraft) throw new Error('injected collision write failure')
+      if (failCollisionCopy && copy.text === failedDraft) {
+        collisionFailures++
+        throw new Error('injected collision write failure')
+      }
       await editorJournal.freeze(target, copy)
     },
   })
+  let outlineRecovery = openRecovery()
   const editorJournalSources = new Map()
   const editor = { outlinePath: path, win: { isDestroyed: () => false } }
   const handlers = new Map()
@@ -201,6 +206,47 @@ try {
     }
     assert.deepEqual(texts.sort(), [draft, failedDraft].sort(), 'both refused buffers are offered after a move onto an occupied recovery key')
   }
+
+  // A crash after freezing one input keeps the transaction, both originals and a stable
+  // retry deadline. A new refusal or successful save at the old path cannot consume it.
+  await outlineRecovery.save(path, draft)
+  now += 1000
+  await outlineRecovery.save(olderOccupant, failedDraft)
+  failCollisionCopy = true
+  await outlineRecovery.rekey(olderOccupant, path)
+  editorJournal = createEditorJournal(journalDir, () => now)
+  outlineRecovery = openRecovery()
+  start()
+  assert.equal(await outlineRecovery.collisionPending(path), true, 'the failure is still visible after restart')
+  await load()
+  assert.equal(await invoke('outline-recovery-pending'), true, 'opening the editor exposes the persistent retry state')
+  const failuresAtRestart = collisionFailures
+  await outlineRecovery.retryCollisions()
+  assert.equal(collisionFailures, failuresAtRestart, 'restart must respect backoff')
+  now += 1000
+  await outlineRecovery.retryCollisions()
+  assert.equal(collisionFailures, failuresAtRestart + 1)
+  assert.equal(await outlineRecovery.collisionPending(path), true)
+  failCollisionCopy = false
+  now += 1000
+  await outlineRecovery.retryCollisions()
+  assert.equal(await outlineRecovery.collisionPending(path), true, 'the second failure doubles the delay')
+  now += 1000
+  await outlineRecovery.save(olderOccupant, 'new occupant, then saved')
+  await outlineRecovery.clear(olderOccupant)
+  await outlineRecovery.save(olderOccupant, 'new occupant, still unsaved')
+  await outlineRecovery.retryCollisions()
+  assert.equal(await outlineRecovery.collisionPending(path), false)
+  assert.equal((await outlineRecovery.read(olderOccupant))?.text, 'new occupant, still unsaved',
+    'retry only retires the files named in its durable receipt')
+  await outlineRecovery.clear(olderOccupant)
+  await load()
+  const recoveredAfterRestart = []
+  for (let copy = await offer(); copy; copy = await offer()) {
+    recoveredAfterRestart.push(copy.text)
+    assert.equal(await close(copy), true)
+  }
+  assert.deepEqual(recoveredAfterRestart.sort(), [draft, failedDraft].sort())
 
   // Use the real main claim transfer, vault handler and journal IPC. The fake realpath
   // models a case-insensitive vault even on a case-sensitive test volume.

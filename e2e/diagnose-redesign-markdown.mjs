@@ -1,4 +1,5 @@
 // ADR-0045 MD1/ST1/PA1. Hidden Electron, real outline writer and one shared history.
+import { evaluateMain, runInMain } from './lib/main-process-evaluate.mjs'
 import assert from 'node:assert/strict'
 import { showSlidesSidebar, openTalkByTitle } from './lib/talklist.mjs'
 import { mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
@@ -47,7 +48,7 @@ async function until(check, message) {
 }
 
 async function capture(app, page, browser, path, width, height, scheme) {
-  await app.evaluate(({ BrowserWindow }, size) => {
+  await runInMain(app, ({ BrowserWindow }, size) => {
     for (const window of BrowserWindow.getAllWindows()) window.setContentSize(...size)
   }, [width, height])
   await page.emulateMedia({ colorScheme: scheme })
@@ -62,7 +63,7 @@ async function capture(app, page, browser, path, width, height, scheme) {
     scroll: [...document.querySelectorAll('*')].flatMap((element, index) => element.scrollTop ? [[index, element.scrollTop]] : []),
     thumbs: [...new Set([...document.images].map(img => img.src).filter(src => src.startsWith('twthumb://')))]
   }))
-  const thumbs = await app.evaluate(async ({ net }, urls) => Object.fromEntries(await Promise.all(urls.map(async url => {
+  const thumbs = await runInMain(app, async ({ net }, urls) => Object.fromEntries(await Promise.all(urls.map(async url => {
     const response = await net.fetch(url)
     return [url, response.ok ? 'data:image/png;base64,' + Buffer.from(await response.arrayBuffer()).toString('base64') : '']
   }))), snapshot.thumbs)
@@ -97,11 +98,11 @@ try {
   const page = await app.firstWindow()
   const errors = []
   page.on('pageerror', error => errors.push(error.message))
-  await app.evaluate(({ BrowserWindow, session }) => {
+  await runInMain(app, ({ BrowserWindow, session }) => {
     session.defaultSession.webRequest.onBeforeRequest({ urls: ['http://*/*', 'https://*/*'] }, (_request, reply) => reply({ cancel: true }))
     for (const win of BrowserWindow.getAllWindows()) win.setContentSize(1440, 900)
   })
-  assert.ok(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().every(win => !win.isVisible())))
+  assert.ok(await evaluateMain(app, ({ BrowserWindow }) => BrowserWindow.getAllWindows().every(win => !win.isVisible())))
   await openTalkByTitle(page, 'Garden')
   await showSlidesSidebar(page)
   const panel = page.locator('.tw-structure-panel')
@@ -339,7 +340,7 @@ try {
   }
   console.log('PASS list continuation, nesting, stable-ID heading suggestions, and Enter after all three heading levels')
 
-  await app.evaluate(({ BrowserWindow }) => {
+  await runInMain(app, ({ BrowserWindow }) => {
     for (const win of BrowserWindow.getAllWindows()) win.setContentSize(1000, 631)
   })
   await page.emulateMedia({ colorScheme: 'dark' })

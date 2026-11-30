@@ -59,6 +59,20 @@ await test('only the page’s views saved before the markup, oldest first, publi
   assert.deepEqual(answer.views.map((v) => v.image), legacy.map((c) => c.image))
   assert.deepEqual(Object.keys(answer.views[0]).sort(), ['capturedAt', 'image'])
 })
+await test('Research can reuse an unreferenced capture from the same page without exposing it to existing embeds', async () => {
+  const page = 'https://example.org/research-first'
+  const first = capture({ source: 'window', slideMarkup: true, researchFirstView: true })
+  const folder = join(base, 'research-views')
+  const researchDir = join(folder, LIVE_PAGE_CAPTURES_DIR)
+  mkdirSync(researchDir, { recursive: true })
+  record(first, page, researchDir)
+  record(capture({ source: 'window', slideMarkup: true }), page, researchDir)
+  const researchDeps = { ...deps, contextFor: () => ({ talkDir: folder, roots: [folder], vaultRoot: folder }) }
+  assert.deepEqual((await answerEarlierViews(7, outline, page, researchDeps)).views, [])
+  const explicit = await answerEarlierViews(7, outline, page, { ...researchDeps, researchFirstViews: true })
+  assert.deepEqual(explicit.views, [{ image: first.image, capturedAt: first.capturedAt }])
+  assert.deepEqual((await answerEarlierViews(7, outline, PAGE, { ...researchDeps, researchFirstViews: true })).views, [])
+})
 await test('another window, another talk or a non-web address is not answered', async () => {
   assert.equal((await answerEarlierViews(8, outline, PAGE, deps)).reason, 'not-current-talk')
   assert.equal((await answerEarlierViews(7, join(base, 'other.md'), PAGE, deps)).reason, 'not-current-talk')

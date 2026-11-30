@@ -3,6 +3,7 @@
 // layer must start at the voice's origin (not after the page settles) and record the animation moving.
 // Hidden Electron, fake devices, throwaway profile. Needs `npm run build`.
 //   node e2e/diagnose-recording-opening.mjs
+import { evaluateMain, runInMain } from './lib/main-process-evaluate.mjs'
 import { createRequire } from 'node:module'
 import { spawnSync } from 'node:child_process'
 import { _electron as electron } from 'playwright'
@@ -32,7 +33,7 @@ try {
   await presenter.waitForFunction(() => !document.querySelector('[data-continue]').disabled, {}, { timeout: 20000 })
   // The opening slide carries a 6 s animation from the moment its page is ready (as authored content would),
   // added in main as soon as the hidden slides surface reaches dom-ready.
-  await app.evaluate(({ app: electronApp }) => {
+  await runInMain(app, ({ app: electronApp }) => {
     globalThis.__twAnimated = 0
     electronApp.on('browser-window-created', (_event, w) => {
       w.webContents.once('dom-ready', () => {
@@ -43,7 +44,7 @@ try {
   })
   await presenter.locator('[data-continue]').click()
   await presenter.waitForFunction(() => document.querySelector('#twrec-module').dataset.rec === 'recording', {}, { timeout: 20000 })
-  assert.ok(await app.evaluate(() => globalThis.__twAnimated) > 0, 'the animation was started on the slides surface')
+  assert.ok(await evaluateMain(app, () => globalThis.__twAnimated) > 0, 'the animation was started on the slides surface')
   await presenter.waitForTimeout(3000)
   await presenter.locator('#twrec-stop').click()
   await presenter.waitForFunction(() => document.querySelector('#twrec-module').dataset.rec === 'saved', {}, { timeout: 30000 })

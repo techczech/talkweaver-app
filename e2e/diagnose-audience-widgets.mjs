@@ -13,6 +13,7 @@
 //
 // Run: npm run test:audience-widgets:e2e   (SCEN=first-visit,fullscreen,... picks scenarios; TW_REPO=<other checkout with a build> to run that
 // build; SHOTS=<dir> keeps the audience captures; scratch user data and vault under the OS temp dir)
+import { runInMain } from './lib/main-process-evaluate.mjs'
 import { createAppScratch, launchApp } from './lib/launch-app.mjs'
 import sharp from 'sharp'
 import { fileURLToPath } from 'node:url'
@@ -192,7 +193,7 @@ try {
   log('windows open')
 
   // Main-process helpers: the deck windows by role, shown as a real presentation shows them.
-  const win = (role, fn, arg) => app.evaluate(({ BrowserWindow }, { role, fn, arg }) => {
+  const win = (role, fn, arg) => runInMain(app, ({ BrowserWindow }, { role, fn, arg }) => {
     const w = BrowserWindow.getAllWindows().find((b) => b.webContents.getURL().includes(role + '=1'))
     if (!w) return null
     // eslint-disable-next-line no-new-func

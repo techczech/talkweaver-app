@@ -34,6 +34,7 @@
 // bucket are the Recording page's rows (set here through the editor's call, which main still answers).
 //
 // TW_SHOTS_DIR=<dir> saves a picture of the Cloudflare screen in each state.
+import { evaluateMain, runInMain } from './lib/main-process-evaluate.mjs'
 import { _electron as electron } from 'playwright'
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -142,7 +143,7 @@ try {
   app.process().stderr.on('data', (chunk) => { output += chunk })
   // Out of the way of whoever is at this computer (as the secrets gate does). TW_E2E_SHOW=1 leaves the window visible.
   if (process.env.TW_E2E_SHOW !== '1') {
-    await app.evaluate(({ app: electronApp, BrowserWindow }) => {
+    await runInMain(app, ({ app: electronApp, BrowserWindow }) => {
       const hide = (win) => { win.setPosition(-20000, -20000); win.hide() }
       BrowserWindow.getAllWindows().forEach(hide)
       electronApp.on('browser-window-created', (_event, win) => hide(win))
@@ -152,7 +153,7 @@ try {
   page.setDefaultTimeout(30_000)
   await page.waitForLoadState('domcontentloaded')
   await page.waitForFunction(() => Boolean(window.tw?.cloudflare?.status))
-  const where = await app.evaluate(({ app: electronApp }) => electronApp.getPath('userData'))
+  const where = await evaluateMain(app, ({ app: electronApp }) => electronApp.getPath('userData'))
   const onThrowaway = realpathSync(where) === realpathSync(userData)
   record(0, onThrowaway)
   if (!onThrowaway) throw new Error('not on the throwaway user-data folder: stopping before any token is saved')

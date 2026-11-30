@@ -29,7 +29,7 @@ import { changeNoun, INSTANT_SLIDE_ORIGIN } from '../../../shared/editor-documen
 /** The open editor's buffer (WorkspaceLayout wires it to the Editor's registered read / replace). */
 export interface OutlineEditorBuffer {
   /** The editor's live text for `outlinePath`, or null when the editor does not hold that talk's loaded text. */
-  read(outlinePath: string): string | null
+  read(outlinePath: string, authoredOnly?: boolean): string | null
   /** Puts `next` into the buffer as one minimal change, supersedes the pending debounced autosave (the
    *  caller saves the whole buffer at once) and returns the buffer text to save, or null when the
    *  editor is not ready. */
@@ -90,7 +90,7 @@ export interface OutlineMutator<R extends OutlineSaveReply> {
    *  stands through the file's queue. `not-open` (nothing inserted) when the editor does not hold it. */
   insertAtCaret(outlinePath: string, block: string): Promise<OutlineMutationResult<R>>
   /** The main process's `read` request (outline:editor-request): the buffer once saves in flight settle. */
-  readForMain(outlinePath: string): Promise<{ ok: true; text: string } | { ok: false; error: string }>
+  readForMain(outlinePath: string, authoredOnly?: boolean): Promise<{ ok: true; text: string } | { ok: false; error: string }>
   /** The main process's `apply` request: `next` goes in only while the buffer is still `base`; ok once
    *  saved, with `text`: exactly what that save wrote (`next` with any ids it stamped). `origin` (the
    *  main writer) words the refusal; `moved`: refused only because the buffer was no longer `base`. */
@@ -181,11 +181,11 @@ export function createOutlineMutator<R extends OutlineSaveReply>(deps: OutlineMu
   return {
     apply,
     insertAtCaret,
-    async readForMain(outlinePath) {
+    async readForMain(outlinePath, authoredOnly) {
       const buffer = deps.bufferFor(outlinePath)
       if (!buffer) return { ok: false, error: NOT_READY_FOR_MAIN }
       await deps.settled(outlinePath)
-      const text = buffer.read(outlinePath)
+      const text = buffer.read(outlinePath, authoredOnly)
       return text == null ? { ok: false, error: NOT_READY_FOR_MAIN } : { ok: true, text }
     },
     async applyFromMain(outlinePath, base, next, origin) {

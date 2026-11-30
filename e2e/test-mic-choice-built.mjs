@@ -1,5 +1,6 @@
 // Hidden built-app journey using the production-built presenter preload, native MediaRecorder,
 // synthetic named input streams, real streaming IPC and real WebM files. No installed app touched.
+import { runInMain } from './lib/main-process-evaluate.mjs'
 import assert from 'node:assert/strict'
 import { _electron as electron } from 'playwright'
 import { mkdtempSync, writeFileSync, rmSync, readFileSync, mkdirSync } from 'node:fs'
@@ -58,7 +59,7 @@ ipcRenderer.on('test:lose',()=>{
   const main=await app.firstWindow()
   await main.waitForLoadState('domcontentloaded')
   await main.waitForFunction(()=>!!window.tw?.talk?.present)
-  await app.evaluate(({BrowserWindow,app})=>{
+  await runInMain(app, ({BrowserWindow,app})=>{
     const hide=w=>{w.hide();w.setBounds({x:-20000,y:-20000,width:1280,height:800})}
     BrowserWindow.getAllWindows().forEach(hide)
     app.on('browser-window-created',(_e,w)=>{hide(w);w.once('ready-to-show',()=>hide(w))})
@@ -80,7 +81,7 @@ ipcRenderer.on('test:lose',()=>{
   const sid=first.split('/').at(-1).replace(/\.webm$/,'')
   const before=readFileSync(first)
   assert.ok(before.length>0)
-  await app.evaluate(({BrowserWindow},url)=>BrowserWindow.getAllWindows().find(w=>w.webContents.getURL()===url).webContents.send('test:lose'),page.url())
+  await runInMain(app, ({BrowserWindow},url)=>BrowserWindow.getAllWindows().find(w=>w.webContents.getURL()===url).webContents.send('test:lose'),page.url())
   await page.waitForFunction(()=>document.querySelector('#twrec-lost-switch')?.textContent==='Use MacBook Pro Microphone (Built-in)')
   assert.match(await page.locator('#twrec-lost-text').textContent(),/Nothing is being recorded/)
   await page.waitForFunction(()=>getComputedStyle(document.querySelector('.twrec-lost-note')).opacity==='1')
@@ -102,7 +103,7 @@ ipcRenderer.on('test:lose',()=>{
   console.log('ok 1. built app: lost USB notice → named built-in choice → native WebM recording → Stop; both actual audio files audible and earlier bytes intact')
   console.log('Proof scope: full built app hidden, fake named input streams injected before the unmodified production preload, native MediaRecorder and real IPC/disk files. Physical microphones not tested.')
 } finally {
-  try { if(app) { await app.evaluate(({app})=>app.exit(0)).catch(()=>{}); await app.close().catch(()=>{}) } } finally {
+  try { if(app) { await runInMain(app, ({app})=>app.exit(0)).catch(()=>{}); await app.close().catch(()=>{}) } } finally {
     writeFileSync(preload,original)
     assert.ok(readFileSync(preload).equals(original))
     rmSync(root,{recursive:true,force:true})

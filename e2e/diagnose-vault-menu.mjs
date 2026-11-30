@@ -25,6 +25,7 @@
 //                   nothing is replaced); vault:choose-root still adopts a folder (first-run path).
 //
 // Run: cd talk-weaver && npm run build >/dev/null 2>&1 && TW_E2E=1 node e2e/diagnose-vault-menu.mjs
+import { runInMain } from './lib/main-process-evaluate.mjs'
 import { createAppScratch, launchApp } from './lib/launch-app.mjs'
 import { ensureTalksMode, openTalkByTitle, showTalksBeforeOpening } from './lib/talklist.mjs'
 import { fileURLToPath } from 'url'
@@ -66,7 +67,7 @@ writeFileSync(join(userData, 'config.json'), JSON.stringify({ vaultRoot: persona
 const app = (await launchApp({ scratch: fixture, userData, args: ['.', '--use-mock-keychain'] })).app
 let page = await app.firstWindow()
 await page.waitForLoadState('domcontentloaded')
-await app.evaluate(({ BrowserWindow }) => { for (const w of BrowserWindow.getAllWindows()) w.setSize(1440, 900) })
+await runInMain(app, ({ BrowserWindow }) => { for (const w of BrowserWindow.getAllWindows()) w.setSize(1440, 900) })
 await page.waitForTimeout(1200)
 
 const header = (name) => page.locator(`[data-vault-header][data-vault-name="${name}"]`)
@@ -291,7 +292,7 @@ try {
   // S3: the palette's Add vault…
   const beforeIds = (await vaultList()).map((v) => v.id).sort().join()
   const rootBeforeAdd = await page.evaluate(() => window.tw.vault.getRoot())
-  await app.evaluate(({ dialog }, folder) => { const original = dialog.showOpenDialog; dialog.showOpenDialog = async () => { dialog.showOpenDialog = original; return { canceled: false, filePaths: [folder] } } }, oxford)
+  await runInMain(app, ({ dialog }, folder) => { const original = dialog.showOpenDialog; dialog.showOpenDialog = async () => { dialog.showOpenDialog = original; return { canceled: false, filePaths: [folder] } } }, oxford)
   await page.keyboard.press('Meta+Shift+p')
   await page.waitForSelector('.command-menu', { timeout: 4000 })
   await page.locator('.command-menu-input').fill('Add vault')
@@ -320,7 +321,7 @@ try {
   await ensureTalksMode(page)
   const btn = page.locator('.tl-vault-footer').getByRole('button', { name: 'Add vault…', exact: true })
   record('the Vault sidebar offers Add vault…', await btn.isVisible())
-  const pick = (p) => app.evaluate(({ dialog }, folder) => { const original = dialog.showOpenDialog; dialog.showOpenDialog = async () => { dialog.showOpenDialog = original; return { canceled: false, filePaths: [folder] } } }, p)
+  const pick = (p) => runInMain(app, ({ dialog }, folder) => { const original = dialog.showOpenDialog; dialog.showOpenDialog = async () => { dialog.showOpenDialog = original; return { canceled: false, filePaths: [folder] } } }, p)
   await pick(personal) // a folder that is already a vault
   await btn.click()
   await toFolderPicker()

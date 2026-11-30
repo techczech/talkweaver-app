@@ -188,11 +188,11 @@ export type LivePageCaptureSaverDeps = {
 }
 
 /** The save step the host calls, for one deck window: talk from main's record, one capture at a time. */
-export function createLivePageCaptureSaver(deps: LivePageCaptureSaverDeps): (deckId: number, request: LivePageCaptureRequest) => Promise<LivePageCaptureResult> {
+export function createLivePageCaptureSaver(deps: LivePageCaptureSaverDeps) {
   let queue: Promise<unknown> = Promise.resolve()
-  return (deckId, request) => {
+  const save = (getTarget: () => CaptureTarget | null, request: LivePageCaptureRequest, placeOnSlide: boolean): Promise<LivePageCaptureResult> => {
     const step = trackWrite('live-page-capture', queue.then(async (): Promise<LivePageCaptureResult> => {
-      const target = deps.talkOf(deckId)
+      const target = getTarget()
       if (!target) return { ok: false, message: 'This window’s talk is not open in TalkWeaver any more, so the view was not saved.' }
       if (target.bound && (target.bound.slideId !== request.slideId || target.bound.pageUrl !== normaliseCaptureUrl(request.pageUrl))) {
         return { ok: false, message: 'This window captures one slide’s page; that view was for another, so it was not saved.' }
@@ -201,9 +201,13 @@ export function createLivePageCaptureSaver(deps: LivePageCaptureSaverDeps): (dec
       if (!prepared.ok) return prepared
       // The press waited in the queue: the page, slide and source view must still be the press's.
       if (request.isCurrent && !request.isCurrent()) return { ok: false, message: 'The slide or page changed while capturing, so that view was not saved.' }
+      if (!placeOnSlide) prepared.job.capture.researchFirstView = true
       const answer = await deps.run(prepared.job)
       if (!answer.ok) return { ok: false, message: answer.message }
       try { deps.saved?.(target.outlinePath) } catch { /* the next compile picks it up */ }
+      const mode = answer.capture.mode === 'page' ? 'page' : 'view'
+      const saved = { ok: true as const, capturedAt: answer.capture.capturedAt, count: answer.count, how: answer.how, image: answer.image, mode } as const
+      if (!placeOnSlide) return saved
       let placed: CapturePlacement = { ok: false, message: 'It is saved with the talk but not on the slide.' }
       if (deps.place && answer.capture.slideId) {
         try {
@@ -211,11 +215,41 @@ export function createLivePageCaptureSaver(deps: LivePageCaptureSaverDeps): (dec
         } catch { placed = { ok: false, message: 'It is saved with the talk but could not be added to the slide.' } }
       }
       if (placed.ok) { try { deps.saved?.(target.outlinePath) } catch { /* as above */ } }
-      return { ok: true, capturedAt: answer.capture.capturedAt, count: answer.count, how: answer.how, image: answer.image, mode: answer.capture.mode === 'page' ? 'page' : 'view', onSlide: placed.ok, ...(placed.ok ? {} : { note: placed.message }) }
+      return { ...saved, onSlide: placed.ok, ...(placed.ok ? {} : { note: placed.message }) }
     }))
     queue = step.catch(() => {})
     return step.catch(() => ({ ok: false as const, message: CAPTURE_TEXT['write-failed'] }))
   }
+  return Object.assign((deckId: number, request: LivePageCaptureRequest) => save(() => deps.talkOf(deckId), request, true), {
+    // The reader puts the view reference in the same outline edit that creates the slide.
+    saveForNewSlide: (target: () => CaptureTarget | null, request: LivePageCaptureRequest) => save(target, request, false)
+  })
+}
+
+export async function captureFirstResearchView(
+  page: { slideId: string; pageUrl: string },
+  deps: {
+    capture(url: string): Promise<{ image: unknown; currentUrl: string; viewport: LivePageCaptureRequest['viewport'] } | null>
+    isCurrent(): boolean
+    findReusable?(): Promise<{ ok: true; views: readonly { image: string; capturedAt: string }[] } | { ok: false }>
+    save(request: LivePageCaptureRequest): Promise<LivePageCaptureResult>
+  }
+): Promise<LivePageCaptureResult> {
+  const stale = { ok: false as const, message: 'The open talk changed while capturing.' }
+  if (!deps.isCurrent()) return stale
+  const earlier = await deps.findReusable?.()
+  if (!deps.isCurrent()) return stale
+  if (earlier && !earlier.ok) return { ok: false, message: 'The talk’s saved views could not be checked.' }
+  const reused = earlier?.views[0]
+  if (reused) return { ok: true, ...reused, count: earlier.views.length, how: 'reused', mode: 'view' }
+  const frame = await deps.capture(page.pageUrl)
+  if (!deps.isCurrent()) return stale
+  const encoded = encodeCapture(frame?.image)
+  if (!frame || !encoded) return { ok: false, message: 'The page could not be saved as a picture.' }
+  return deps.save({
+    ...page, ...encoded, currentUrl: frame.currentUrl, viewport: frame.viewport, scroll: { fx: 0, fy: 0 },
+    source: 'window', isCurrent: deps.isCurrent
+  })
 }
 
 /** A NativeImage-like picture as a JPEG of at most CAPTURE_MAX_WIDTH wide; null when empty. */

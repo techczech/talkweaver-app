@@ -1,4 +1,5 @@
 // ADR-0045 ST1 / LO1 / LO2 / GR1: real hidden Electron, synthetic talk, real writer and Undo.
+import { evaluateMain, runInMain } from './lib/main-process-evaluate.mjs'
 import assert from 'node:assert/strict'
 import { showSlidesSidebar, openTalkByTitle } from './lib/talklist.mjs'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -68,7 +69,7 @@ async function capture(page, frame, hoveredAddLine) {
   const frames = await Promise.all(page.frames().filter(child => child.parentFrame() === page.mainFrame()).map(child =>
     child.content().then(html => html.replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, '')).catch(() => '')
   ))
-  const thumbnails = await app.evaluate(async ({ net }, urls) => {
+  const thumbnails = await runInMain(app, async ({ net }, urls) => {
     const pairs = await Promise.all(urls.map(async url => {
       try {
         const res = await net.fetch(url)
@@ -111,11 +112,11 @@ try {
   const errors = []
   page.on('pageerror', error => { console.error('[renderer]', error.message); errors.push(error.message) })
   page.setDefaultTimeout(15000)
-  await app.evaluate(({ BrowserWindow, session }) => {
+  await runInMain(app, ({ BrowserWindow, session }) => {
     session.defaultSession.webRequest.onBeforeRequest({ urls: ['http://*/*', 'https://*/*'] }, (_request, reply) => reply({ cancel: true }))
     for (const win of BrowserWindow.getAllWindows()) win.setContentSize(1440, 900)
   })
-  assert.ok(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().every(win => !win.isVisible())))
+  assert.ok(await evaluateMain(app, ({ BrowserWindow }) => BrowserWindow.getAllWindows().every(win => !win.isVisible())))
   await openTalkByTitle(page, 'Garden structure')
   await page.locator('.workspace-view-titlebar').waitFor()
   await showSlidesSidebar(page)
@@ -337,7 +338,7 @@ try {
     for (const [width, height] of [[1000, 631], [1440, 900]]) {
       for (const scheme of ['light', 'dark']) {
         const tag = `${width}x${height}-${scheme}`
-        await app.evaluate(({ BrowserWindow }, size) => {
+        await runInMain(app, ({ BrowserWindow }, size) => {
           for (const win of BrowserWindow.getAllWindows()) win.setContentSize(...size)
         }, [width, height])
         await page.emulateMedia({ colorScheme: scheme })

@@ -146,6 +146,13 @@ jobs:
           "$RUNNER_TEMP/talkweaver-font-venv/bin/python" -m pip install -r scripts/font-test-requirements.txt
           echo "$RUNNER_TEMP/talkweaver-font-venv/bin" >> "$GITHUB_PATH"
       - run: bun install --frozen-lockfile
+      - name: Select Xcode 26 (macOS 26 SDK for the transcription helper)
+        if: ${{ inputs.hosted }}
+        run: |
+          XCODE=$(printf '%s\n' /Applications/Xcode_26.[0-9]*.app | sort -V | tail -1)
+          echo "Using $XCODE"
+          sudo xcode-select -s "$XCODE"
+          xcodebuild -version
       - name: Prepare native Gallery tests
         run: npm run build:gallery-native:host
       - run: npm run test:unit
@@ -274,6 +281,13 @@ jobs:
           path: ~/.bun/install/cache
           key: ${{ runner.os }}-bun-${{ hashFiles('bun.lock') }}
       - run: bun install --frozen-lockfile
+      - name: Select Xcode 26 (macOS 26 SDK for the transcription helper)
+        if: ${{ inputs.hosted }}
+        run: |
+          XCODE=$(printf '%s\n' /Applications/Xcode_26.[0-9]*.app | sort -V | tail -1)
+          echo "Using $XCODE"
+          sudo xcode-select -s "$XCODE"
+          xcodebuild -version
       # On the Studio runner PLAYWRIGHT_BROWSERS_PATH (runner .env) points at a shared
       # cache under ~/actions-runner, so browsers are not installed per user or globally.
       - name: Install Playwright Chromium

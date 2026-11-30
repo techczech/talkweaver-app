@@ -19,6 +19,7 @@
 //                   it is scanned then.
 //
 // Run: cd talk-weaver && npm run build >/dev/null 2>&1 && TW_E2E=1 node e2e/diagnose-conflict-copies.mjs
+import { runInMain } from './lib/main-process-evaluate.mjs'
 import { createAppScratch, launchApp } from './lib/launch-app.mjs'
 import { ensureTalksMode, openTalkByTitle, showTalksBeforeOpening } from './lib/talklist.mjs'
 import { fileURLToPath } from 'url'
@@ -111,7 +112,7 @@ const closedBefore = snap(closed)
 
 const { app, page } = await launchApp({ scratch: appScratch, userData, env: { ...process.env, TW_E2E_TRASH_DIR: trash } })
 await page.waitForLoadState('domcontentloaded')
-await app.evaluate(({ BrowserWindow }) => { for (const w of BrowserWindow.getAllWindows()) w.setSize(1440, 900) })
+await runInMain(app, ({ BrowserWindow }) => { for (const w of BrowserWindow.getAllWindows()) w.setSize(1440, 900) })
 await page.waitForTimeout(1200)
 
 const row = (title) => page.locator(`.tl-tree [data-talk-title="${title}"]`).first()

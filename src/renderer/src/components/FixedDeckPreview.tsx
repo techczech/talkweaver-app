@@ -155,6 +155,9 @@ export default function FixedDeckPreview({ src, keepFrame = false, trying, apply
             src={sourceFor(url)}
             aria-hidden={staging || undefined}
             onLoad={event => {
+              // Plain local decks have no commit bridge. Streamed previews still require it:
+              // Chromium can emit load for an aborted navigation.
+              if (document?.startsWith('file:')) acknowledge(document)
               if (!staging) { enableVideo(); onFrameLoad?.(); return }
               if (url?.startsWith('twpresent:')) return // the preview reports its own paint readiness
               const node = event.currentTarget

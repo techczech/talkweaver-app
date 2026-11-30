@@ -228,6 +228,82 @@ export type SlideMergeResult =
 const comparable = (text: string): string => normalizeOutlineMergeText(text).replace(/\n+$/, '')
 const sourceLines = (text: string): string[] => text.match(/[^\r\n]*(?:\r\n|\r|\n)|[^\r\n]+$/g) ?? []
 
+const lineEndingLabels = { '\n': 'LF', '\r\n': 'CRLF', '\r': 'CR', '': 'No final line break' } as const
+
+const reviewLines = (source: string) => sourceLines(source.replace(/^\uFEFF/, '')).map(line => {
+  const ending = (line.match(/\r\n$|[\r\n]$/)?.[0] ?? '') as keyof typeof lineEndingLabels
+  const content = line.slice(0, line.length - ending.length)
+  const text = content.replace(/[ \t]+$/, '')
+  return { text, trailing: content.slice(text.length), ending: lineEndingLabels[ending] }
+})
+
+function trailingLabel(whitespace: string): string {
+  if (!whitespace) return 'No trailing whitespace'
+  return (whitespace.match(/ +|\t+/g) ?? []).map(run => {
+    const kind = run.startsWith(' ') ? 'space' : 'tab'
+    return `${run.length} trailing ${kind}${run.length === 1 ? '' : 's'}`
+  }).join(', ')
+}
+
+/** Align visible lines first so an invisible formatting change cannot look like a text deletion. */
+export function outlineReviewDiff(before: string, after: string) {
+  const a = reviewLines(before), b = reviewLines(after)
+  const lines: Array<{ op: 'del' | 'add'; text: string }> = []
+  const formatting = new Map<string, { label: string; before: string; after: string; count: number }>()
+  const trailingLines: number[] = []
+  let trailingCount = 0
+  let trailingExample: { before: string; after: string } | undefined
+  let mixedTrailing = false
+  const format = (label: string, before: string, after: string) => {
+    const key = JSON.stringify([label, before, after])
+    const change = formatting.get(key)
+    if (change) change.count++
+    else formatting.set(key, { label, before, after, count: 1 })
+  }
+  if (before.startsWith('\uFEFF') !== after.startsWith('\uFEFF')) {
+    const bom = (source: string) => source.startsWith('\uFEFF') ? 'UTF-8 BOM' : 'No BOM'
+    format('File start', bom(before), bom(after))
+  }
+  const match = (i: number, j: number) => {
+    if (a[i].ending !== b[j].ending) format('Line endings', a[i].ending, b[j].ending)
+    const before = a[i].trailing, after = b[j].trailing
+    if (before !== after) {
+      trailingCount++
+      if (trailingLines.length < 3) trailingLines.push(j + 1)
+      trailingExample ??= { before, after }
+      if (trailingExample.before !== before || trailingExample.after !== after) mixedTrailing = true
+    }
+  }
+  const showEndings = [...a, ...b].some(line => line.ending === 'CRLF' || line.ending === 'CR')
+  const change = (op: 'del' | 'add', line: (typeof a)[number]) => {
+    const suffix = [line.trailing ? trailingLabel(line.trailing) : '', showEndings || line.ending === 'No final line break' ? line.ending : ''].filter(Boolean)
+    lines.push({ op, text: (line.text || '⟦Blank line⟧') + suffix.map(label => ` ⟦${label}⟧`).join('') })
+  }
+  let i = 0, j = 0
+  const patch = edits(a.map(line => line.text), b.map(line => line.text))
+  if (patch) {
+    for (const edit of patch) {
+      while (i < edit.from) match(i++, j++)
+      while (i < edit.to) change('del', a[i++])
+      for (let k = 0; k < edit.insert.length; k++) change('add', b[j++])
+    }
+    while (i < a.length && j < b.length) match(i++, j++)
+  } else {
+    while (i < a.length && j < b.length && a[i].text === b[j].text) match(i++, j++)
+    let aEnd = a.length, bEnd = b.length
+    while (aEnd > i && bEnd > j && a[aEnd - 1].text === b[bEnd - 1].text) {
+      aEnd--
+      bEnd--
+    }
+    while (aEnd < a.length) match(aEnd++, bEnd++)
+  }
+  const trailingWhitespace = trailingExample && {
+    count: trailingCount, lines: trailingLines, mixed: mixedTrailing,
+    before: trailingLabel(trailingExample.before), after: trailingLabel(trailingExample.after),
+  }
+  return { lines, formatting: [...formatting.values()], trailingWhitespace, incomplete: patch === null }
+}
+
 function slideMergeSnapshot(source: string): SlideMergeSnapshot {
   const bom = source.startsWith('\uFEFF') ? '\uFEFF' : ''
   const bytes = sourceLines(source.slice(bom.length))

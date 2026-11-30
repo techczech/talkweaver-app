@@ -1,3 +1,4 @@
+import { evaluateMain, runInMain } from './lib/main-process-evaluate.mjs'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
@@ -54,7 +55,7 @@ page.on('request', request => recordProtocol('request', request.url()))
 page.on('response', response => recordProtocol('response', response.url(), response.status()))
 page.on('requestfailed', request => recordProtocol('failed', request.url(), request.failure()?.errorText))
 
-await app.evaluate(({ BrowserWindow, ipcMain }) => {
+await runInMain(app, ({ BrowserWindow, ipcMain }) => {
   const windows = BrowserWindow.getAllWindows()
   if (windows.some(win => win.isVisible())) throw Error('Expected a hidden test window')
   for (const win of windows) win.setContentSize(1440, 900)
@@ -129,12 +130,12 @@ async function previewFailure(view, error, expected) {
         text: document.querySelector('main.deck .slide.active')?.textContent?.trim().slice(0, 120)
       })))
     })))),
-    diagnostic(() => app.evaluate(() => globalThis.previewSpeedTrace.slice(-24)))
+    diagnostic(() => evaluateMain(app, () => globalThis.previewSpeedTrace.slice(-24)))
   ])
   const surface = view === 'markdown' ? 'detail' : 'workspace'
   const rereadUrl = stage.frames?.find(frame => frame.hidden !== 'true' && frame.src?.startsWith('twpresent://preview/'))?.src
     ?? (Array.isArray(ipc) ? ipc.findLast(span => span.surface === surface && span.preview)?.preview : undefined)
-  const reread = rereadUrl && await diagnostic(() => app.evaluate(async ({ net }, url) => {
+  const reread = rereadUrl && await diagnostic(() => runInMain(app, async ({ net }, url) => {
     const response = await net.fetch(url, { signal: AbortSignal.timeout(3000) })
     const body = await response.text()
     return {
@@ -245,7 +246,7 @@ async function record(view, kind, sample) {
   }, STALE_CHECK_MS)
   assert.equal(timing.stale, false, 'A previous slide or revision appeared after the preview changed')
   assert.ok(Number.isFinite(timing.start) && timing.paint > timing.start)
-  const spans = await app.evaluate((_electron, { start, paint }) =>
+  const spans = await runInMain(app, (_electron, { start, paint }) =>
     globalThis.previewSpeedTrace.filter(span => span.start <= paint && (span.end ?? Infinity) >= start)
       .map(span => ({ channel: span.channel, startMs: Math.round(span.start - start),
         durationMs: span.end == null ? null : Math.round(span.end - span.start) })), timing)
@@ -295,7 +296,7 @@ async function waitForCurrentDeck(view) {
     const base = src?.split('#')[0]
     if (base && readFileSync(outlinePath, 'utf8') === source) {
       const revision = createHash('sha256').update(source).digest('hex')
-      const current = await app.evaluate((_electron, { base, revision }) =>
+      const current = await evaluateMain(app, (_electron, { base, revision }) =>
         globalThis.previewSpeedDeckRevisions.get(base) === revision, { base, revision })
       if (current) {
         const ready = await page.frameLocator(frames[view]).locator(active).evaluateAll(([node]) =>
@@ -344,7 +345,7 @@ for (const view of ['markdown', 'slide']) {
 // A failed new revision reports the error and keeps the last good picture.
 await enterSlideView(52, 'Navigation 52')
 await waitForSlide('slide', 'field-52', 'Navigation 52')
-await app.evaluate(() => { globalThis.previewSpeedRefuse = true })
+await runInMain(app, () => { globalThis.previewSpeedRefuse = true })
 await position('[data-view="slide"] .cm-content', 52, 'Navigation 52')
 await page.keyboard.press('x')
 await page.getByText('This slide couldn’t be previewed.', { exact: true }).waitFor()

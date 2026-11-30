@@ -19,6 +19,7 @@
 //      Inspector's real preview size in three window sizes; {stmt-list} keeps Claim style.
 // TW_STATEMENT_OUTLINE=<path to a COPY of layout-showcase-outline.md> runs it on the real talk (the
 // copy is copied again into a throwaway vault); TW_SHOTS_DIR=<dir> saves a screenshot per state.
+import { runInMain } from './lib/main-process-evaluate.mjs'
 import { _electron as electron } from 'playwright'
 import { openTalkByTitle } from './lib/talklist.mjs'
 import { ensureFreshBuild } from './lib/ensure-fresh-build.mjs'
@@ -100,7 +101,7 @@ const CLEAR = 'rgba(0, 0, 0, 0)'
 const WHITE = 'rgb(255, 255, 255)'
 const EMERALD_TINT = 'rgb(228, 243, 238)'
 const setWindow = async (width, height) => {
-  await app.evaluate(({ BrowserWindow }, [w, h]) => BrowserWindow.getAllWindows()[0].setSize(w, h), [width, height])
+  await runInMain(app, ({ BrowserWindow }, [w, h]) => BrowserWindow.getAllWindows()[0].setSize(w, h), [width, height])
   await page.waitForTimeout(1200)
 }
 await setWindow(1512, 945)

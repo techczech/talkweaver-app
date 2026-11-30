@@ -9,6 +9,7 @@
 // gives); the runner stops exactly those (never by name), waits for them to exit, then removes their state
 // and the single-instance folder. Here: every launched app is closed in the stage's finally block; SIGTERM
 // closes them gracefully within a bound; the hard limit and exit kill any that are still running.
+import { runInMain } from '../../e2e/lib/main-process-evaluate.mjs'
 import { _electron as electron, chromium } from 'playwright'
 import { mkdirSync, writeFileSync, appendFileSync, existsSync, mkdtempSync, realpathSync, rmSync, readlinkSync } from 'node:fs'
 import { join, dirname, resolve } from 'node:path'
@@ -200,7 +201,7 @@ export function shooter(out) {
 }
 
 /** A window by URL fragment, through the main process (shown, hidden, bounds, capturePage). */
-export const winCall = (app, fragment, fn, arg) => app.evaluate(({ BrowserWindow }, { fragment, fn, arg }) => {
+export const winCall = (app, fragment, fn, arg) => runInMain(app, ({ BrowserWindow }, { fragment, fn, arg }) => {
   const w = BrowserWindow.getAllWindows().find((b) => !b.isDestroyed() && b.webContents.getURL().includes(fragment))
   if (!w) return null
   return new Function('w', 'arg', fn)(w, arg)

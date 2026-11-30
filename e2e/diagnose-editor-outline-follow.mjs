@@ -1,4 +1,5 @@
 // Real built App/Workspace/Editor, hidden Electron, synthetic vault only.
+import { runInMain } from './lib/main-process-evaluate.mjs'
 import assert from 'node:assert/strict'
 import { openTalkByTitle, showTalksBeforeOpening, showTalkView } from './lib/talklist.mjs'
 import { _electron as electron } from 'playwright'
@@ -27,7 +28,7 @@ delete taskEnv.ELECTRON_RUN_AS_NODE
 try{
  await ensureFreshBuild(repo)
  app=await electron.launch({args:['.',`--user-data-dir=${userData}`],cwd:repo,env:taskEnv})
- assert.equal(await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows().every(w=>!w.isVisible()&&!w.webContents.getWebPreferences().backgroundThrottling)),true,'fixture windows stay hidden and unthrottled')
+ assert.equal(await runInMain(app, ({BrowserWindow})=>BrowserWindow.getAllWindows().every(w=>!w.isVisible()&&!w.webContents.getWebPreferences().backgroundThrottling)),true,'fixture windows stay hidden and unthrottled')
  const page=await app.firstWindow();page.setDefaultTimeout(15000)
  const errors=[];page.on('pageerror',e=>errors.push(e.message))
  // Start on the Talks list, then enter the editor view this case exercises.
@@ -96,7 +97,7 @@ try{
 
  // Hold the real claim response after the incoming request reaches main, while the
  // outgoing editor is still painted. The open must leave the outgoing view and sidebar alone.
- await app.evaluate(({ ipcMain }, path) => {
+ await runInMain(app, ({ ipcMain }, path) => {
    const channel = 'window:claim-talk'
    const original = ipcMain._invokeHandlers.get(channel)
    let arrived
@@ -114,7 +115,7 @@ try{
    })
  }, incomingFile)
  await talksTree.locator('[data-talk-slug="incoming"]').click()
- await app.evaluate(() => Promise.race([
+ await runInMain(app, () => Promise.race([
    globalThis.outlineFollowClaimArrived,
    new Promise((_, reject) => {
      const deadline = setTimeout(() => reject(new Error('The incoming claim did not reach main')), 10_000)
@@ -123,7 +124,7 @@ try{
  ]))
  await clickBody('First slide body.')
  assert.equal(await talks.getAttribute('aria-expanded'), 'true', 'outgoing editor click must stay on Vault')
- await app.evaluate(() => globalThis.releaseOutlineFollowClaim())
+ await runInMain(app, () => globalThis.releaseOutlineFollowClaim())
  await page.getByTitle('Talk menu', { exact: true }).getByText('Incoming fixture', { exact: true }).waitFor()
  await page.locator('[data-view="grid"]').waitFor()
  await showTalkView(page, mode === 'plain' ? 'outline' : mode)

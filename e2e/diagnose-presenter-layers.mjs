@@ -1,3 +1,4 @@
+import { evaluateMain, runInMain } from './lib/main-process-evaluate.mjs'
 import { createRequire } from 'node:module'
 import { spawnSync } from 'node:child_process'
 // Hidden Electron, fake devices; real app permission handlers. Never opens the owner's profile or apps.
@@ -87,10 +88,10 @@ try {
   await presenter.waitForSelector('#twrec-countdown');assert.equal(await presenter.locator('.twrec-device-check').count(),0)
   await presenter.waitForFunction(()=>document.querySelector('#twrec-module').dataset.rec==='recording')
   await captureReady
-  const audiences=await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows().filter(w=>w.webContents.getURL().includes('audience=1') && w.webContents.isOffscreen()).map(w=>({visible:w.isVisible(),url:w.webContents.getURL()})))
+  const audiences=await evaluateMain(app, ({BrowserWindow})=>BrowserWindow.getAllWindows().filter(w=>w.webContents.getURL().includes('audience=1') && w.webContents.isOffscreen()).map(w=>({visible:w.isVisible(),url:w.webContents.getURL()})))
   assert.ok(audiences.length);assert.ok(audiences.every(w=>!w.visible))
   pass('unchanged devices skip the check; capture source is a hidden audience page')
-  const unrelatedCleanup=await app.evaluate(async({BrowserWindow,ipcMain})=>{
+  const unrelatedCleanup=await runInMain(app, async({BrowserWindow,ipcMain})=>{
     const owner=BrowserWindow.getAllWindows().find(w=>w.webContents.getURL().includes('presenter=1')).webContents
     const source=BrowserWindow.getAllWindows().find(w=>w.webContents.isOffscreen())
     const event={sender:owner,senderFrame:owner.mainFrame}
@@ -122,7 +123,7 @@ try {
     await presenter.waitForTimeout(1400)
     if (paused) await presenter.locator('#twrec-pause').click()
     const expected = paused ? 'paused' : 'recording'
-    const deckWcId = await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows().find(w=>w.webContents.getURL().includes('presenter=1')).webContents.id)
+    const deckWcId = await evaluateMain(app, ({BrowserWindow})=>BrowserWindow.getAllWindows().find(w=>w.webContents.getURL().includes('presenter=1')).webContents.id)
     const result = await main.evaluate(({deckWcId,outline,content})=>window.tw.present.rebuild(deckWcId,outline,content+'\nRefreshed slides.\n','opening'),{deckWcId,outline,content})
     assert.ok(result.ok, result.error)
     await presenter.waitForFunction(st=>document.querySelector('#twrec-module')?.dataset.rec===st,expected)
@@ -177,7 +178,7 @@ try {
   await presenter.waitForFunction(()=>document.querySelector('#twrec-module').dataset.rec==='saved')
   pass(`Start again from ${restartPaused?'paused':'recording'} confirms once, discards only this take, counts down and preserves saved Runs`)
   }
-  const captureSource = await app.evaluate(async ({BrowserWindow}) => {
+  const captureSource = await runInMain(app, async ({BrowserWindow}) => {
     const source = BrowserWindow.getAllWindows().find(w=>w.webContents.getURL().includes('audience=1') && w.webContents.isOffscreen())
     return source ? source.webContents.executeJavaScript('({ camera: document.querySelectorAll("video[autoplay][muted]").length, recording: !!document.querySelector("#twrec-module"), presenter: document.body.classList.contains("presenter-mode") })') : null
   })
@@ -207,30 +208,30 @@ try {
   await presenter.waitForFunction(()=>document.querySelector('#twrec-module').dataset.rec==='recording')
   await presenter.waitForFunction(()=>document.querySelector('#twrec-self-view video')?.srcObject?.active)
   await presenter.waitForTimeout(1200)
-  const healthyCameraId=await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows().find(w=>w.webContents.getURL().includes('presenter=1')).webContents.id)
+  const healthyCameraId=await evaluateMain(app, ({BrowserWindow})=>BrowserWindow.getAllWindows().find(w=>w.webContents.getURL().includes('presenter=1')).webContents.id)
   const healthyCameraRefresh=await main.evaluate(({deckWcId,outline,content})=>window.tw.present.rebuild(deckWcId,outline,content+'\nRefreshed camera slides.\n','opening'),{deckWcId:healthyCameraId,outline,content})
   assert.ok(healthyCameraRefresh.ok,healthyCameraRefresh.error)
   await presenter.waitForFunction(()=>document.querySelector('#twrec-self-view video')?.srcObject?.active)
-  const updatedPicture=await app.evaluate(async({BrowserWindow})=>BrowserWindow.getAllWindows().find(w=>w.webContents.getURL().includes('audience=1')&&w.webContents.isOffscreen()).webContents.executeJavaScript('document.body.textContent.includes("Refreshed camera slides.")'))
+  const updatedPicture=await runInMain(app, async({BrowserWindow})=>BrowserWindow.getAllWindows().find(w=>w.webContents.getURL().includes('audience=1')&&w.webContents.isOffscreen()).webContents.executeJavaScript('document.body.textContent.includes("Refreshed camera slides.")'))
   assert.equal(updatedPicture,true)
   pass('healthy camera Refresh resumes self-view and the slides source contains the newly compiled slides')
-  const audience = await app.evaluate(async ({BrowserWindow}) => {
+  const audience = await runInMain(app, async ({BrowserWindow}) => {
     const source=BrowserWindow.getAllWindows().find(w=>w.webContents.getURL().includes('audience=1') && w.webContents.isOffscreen())
     return source.webContents.executeJavaScript('({ recording: !!document.querySelector("#twrec-module"), camera: !!document.querySelector(".twrec-device-check"), slides: document.querySelectorAll(".slide").length })')
   })
-  const sourceShot=await app.evaluate(async ({BrowserWindow}) => { const source=BrowserWindow.getAllWindows().find(w=>w.webContents.getURL().includes('audience=1') && w.webContents.isOffscreen()); return (await source.webContents.capturePage()).toPNG().toString('base64') });writeFileSync(join(shots,'audience.png'),Buffer.from(sourceShot,'base64'))
+  const sourceShot=await runInMain(app, async ({BrowserWindow}) => { const source=BrowserWindow.getAllWindows().find(w=>w.webContents.getURL().includes('audience=1') && w.webContents.isOffscreen()); return (await source.webContents.capturePage()).toPNG().toString('base64') });writeFileSync(join(shots,'audience.png'),Buffer.from(sourceShot,'base64'))
   assert.equal(await openAudience.locator('.twrec-device-check').count(),0)
   assert.equal(await openAudience.locator('#twrec-module').count(),0)
   assert.equal(await openAudience.locator('#twrec-self-view').count(),0)
   assert.equal(audience.recording,false);assert.equal(audience.camera,false);assert.ok(audience.slides>0)
   pass('audience page has slides and no recording controls or camera preview')
   await presenter.waitForTimeout(1500)
-  await app.evaluate(({BrowserWindow}) => { const w=BrowserWindow.getAllWindows().find(w=>w.webContents.getURL().includes('presenter=1')); w.webContents.send('recording:layer-test-loss') })
+  await runInMain(app, ({BrowserWindow}) => { const w=BrowserWindow.getAllWindows().find(w=>w.webContents.getURL().includes('presenter=1')); w.webContents.send('recording:layer-test-loss') })
   await presenter.waitForFunction(()=>document.querySelector('#twrec-label').textContent.includes('Camera lost'))
   await presenter.screenshot({path:join(shots,'camera-lost.png')})
   assert.equal(await presenter.locator('#twrec-module').getAttribute('data-rec'),'recording')
   pass('an ended camera track leaves slides and voice recording, with a visible loss badge')
-  const cameraDeckId=await app.evaluate(({BrowserWindow,ipcMain})=>{
+  const cameraDeckId=await runInMain(app, ({BrowserWindow,ipcMain})=>{
     const w=BrowserWindow.getAllWindows().find(w=>w.webContents.getURL().includes('presenter=1'))
     w.webContents.once('did-start-navigation',()=>{
       global.previewOriginal=ipcMain._invokeHandlers.get('recording:device-preview')
@@ -245,15 +246,15 @@ try {
   assert.equal(await presenter.locator('#twrec-module').getAttribute('data-rec'),'recording')
   await presenter.screenshot({path:join(shots,'refresh-camera-lost.png')})
   pass('camera denied during Refresh resumes slides and voice with camera-lost notice; no silent stop')
-  await app.evaluate(({ipcMain})=>{global.previewCalls=[];ipcMain.removeHandler('recording:device-preview');ipcMain.handle('recording:device-preview',(event,camera,preview)=>{global.previewCalls.push({camera,preview});return global.previewOriginal(event,camera,preview)})})
+  await runInMain(app, ({ipcMain})=>{global.previewCalls=[];ipcMain.removeHandler('recording:device-preview');ipcMain.handle('recording:device-preview',(event,camera,preview)=>{global.previewCalls.push({camera,preview});return global.previewOriginal(event,camera,preview)})})
   const returnRefresh=await main.evaluate(({deckWcId,outline,content})=>window.tw.present.rebuild(deckWcId,outline,content,'opening'),{deckWcId:cameraDeckId,outline,content})
   assert.ok(returnRefresh.ok,returnRefresh.error)
   let cameraReturned=false
   try { await presenter.waitForFunction(()=>document.querySelector('#twrec-self-view video')?.srcObject?.active);cameraReturned=true } catch(error) {
     failures.push('Camera did not return across Refresh: '+String(error))
-    console.log('Camera return diagnostic',await presenter.evaluate(()=>({label:document.querySelector('#twrec-label')?.textContent,errors:window.fixtureErrors})),await app.evaluate(()=>global.previewCalls))
+    console.log('Camera return diagnostic',await presenter.evaluate(()=>({label:document.querySelector('#twrec-label')?.textContent,errors:window.fixtureErrors})),await evaluateMain(app, ()=>global.previewCalls))
   }
-  await app.evaluate(({ipcMain})=>{ipcMain.removeHandler('recording:device-preview');ipcMain.handle('recording:device-preview',global.previewOriginal)})
+  await runInMain(app, ({ipcMain})=>{ipcMain.removeHandler('recording:device-preview');ipcMain.handle('recording:device-preview',global.previewOriginal)})
   await presenter.screenshot({path:join(shots,'refresh-camera-returned.png')})
   if(cameraReturned)pass('camera returning on the next Refresh records a new segment while voice continues')
 
@@ -291,7 +292,7 @@ try {
   for (const failedChannel of ['recording:layers-open','recording:layers-started','recording:layers-finish','recording:layers-append','recording:layers-tail','recording:layers-stop-source']) {
     const before=new Set(readdirSync(runsDir))
     const channel=failedChannel==='recording:layers-tail'?'recording:layers-append':failedChannel
-    const installFailure=()=>app.evaluate(({ipcMain},channel)=>{
+    const installFailure=()=>runInMain(app, ({ipcMain},channel)=>{
       global.layerOriginal=ipcMain._invokeHandlers.get(channel);global.layerFailAttempts=0
       ipcMain.removeHandler(channel);ipcMain.handle(channel,()=>{global.layerFailAttempts++;throw Error('Injected video failure')})
     },channel)
@@ -311,29 +312,29 @@ try {
     if(failedChannel==='recording:layers-append'){
       await presenter.waitForFunction(()=>document.querySelector('#twrec-label').textContent.includes('Video interrupted'))
       await presenter.waitForTimeout(200)
-      const attempts=await app.evaluate(()=>global.layerFailAttempts)
+      const attempts=await evaluateMain(app, ()=>global.layerFailAttempts)
       await presenter.waitForTimeout(2500)
-      assert.ok(await app.evaluate(()=>global.layerFailAttempts)<=attempts+1,'only one final encoder chunk may follow the failure; picture recording must not keep accumulating data')
-      assert.equal(await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows().filter(w=>w.webContents.isOffscreen()&&w.webContents.getURL().includes('audience=1')).length),0)
+      assert.ok(await evaluateMain(app, ()=>global.layerFailAttempts)<=attempts+1,'only one final encoder chunk may follow the failure; picture recording must not keep accumulating data')
+      assert.equal(await evaluateMain(app, ({BrowserWindow})=>BrowserWindow.getAllWindows().filter(w=>w.webContents.isOffscreen()&&w.webContents.getURL().includes('audience=1')).length),0)
       assert.equal(await presenter.locator('#twrec-module').getAttribute('data-rec'),'recording')
       pass('permanent video append failure stops only that picture layer while voice keeps recording')
     }
     if(failedChannel==='recording:layers-tail')await installFailure()
     await presenter.locator('#twrec-stop').click()
     await presenter.waitForFunction(()=>document.querySelector('#twrec-module').dataset.rec==='saved',null,{timeout:20000})
-    await app.evaluate(({ipcMain},channel)=>{ipcMain.removeHandler(channel);ipcMain.handle(channel,global.layerOriginal)},channel)
+    await runInMain(app, ({ipcMain},channel)=>{ipcMain.removeHandler(channel);ipcMain.handle(channel,global.layerOriginal)},channel)
     const saved=readdirSync(runsDir).filter(f=>!before.has(f)&&f.endsWith('.json')).map(f=>JSON.parse(readFileSync(join(runsDir,f),'utf8'))).find(r=>r.audio)
     assert.ok(saved);assert.equal(saved.kind,'delivery')
     if(failedChannel!=='recording:layers-stop-source')assert.ok(!saved.capture || saved.capture.layers.slides.outcome!=='complete')
     if(saved.capture?.layers.slides.bytes>0)decodes(saved,'slides')
-    assert.equal(await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows().filter(w=>w.webContents.isOffscreen()&&w.webContents.getURL().includes('audience=1')).length),0,'failed video cleanup cannot leave a capture source running after the voice save')
+    assert.equal(await evaluateMain(app, ({BrowserWindow})=>BrowserWindow.getAllWindows().filter(w=>w.webContents.isOffscreen()&&w.webContents.getURL().includes('audience=1')).length),0,'failed video cleanup cannot leave a capture source running after the voice save')
     for(const part of saved.audio.segments){const decoded=spawnSync(ffmpeg,['-v','error','-i',join(userData,'recordings',part.file),'-f','null','-'],{timeout:15000});assert.equal(decoded.status,0,decoded.stderr?.toString())}
     pass(`${failedChannel} failure saves decodable voice normally, no Retry, truthful layer outcome`)
   }
   for (const transition of ['fade','reveal']) {
     const before=new Set(readdirSync(runsDir))
     await presenter.keyboard.press('Shift+r');await presenter.waitForFunction(()=>document.querySelector('#twrec-module').dataset.rec==='recording');await presenter.waitForTimeout(1300)
-    await app.evaluate(async ({BrowserWindow},transition)=>{
+    await runInMain(app, async ({BrowserWindow},transition)=>{
       const source=BrowserWindow.getAllWindows().find(w=>w.webContents.isOffscreen()&&w.webContents.getURL().includes('audience=1'))
       await source.webContents.executeJavaScript(`(async()=>{
         const slide=document.querySelector('.slide.active')||document.body;
@@ -346,7 +347,7 @@ try {
       })()`)
     },transition)
     await presenter.waitForTimeout(3200)
-    const settled=await app.evaluate(async({BrowserWindow})=>{
+    const settled=await runInMain(app, async({BrowserWindow})=>{
       const source=BrowserWindow.getAllWindows().find(w=>w.webContents.isOffscreen()&&w.webContents.getURL().includes('audience=1'))
       return (await source.webContents.capturePage()).toPNG().toString('base64')
     })
@@ -368,18 +369,18 @@ try {
   }
   for (const fault of ['stop-event','finish-pending','handover-pending']) {
     const before=new Set(readdirSync(runsDir))
-    if(fault!=='stop-event')await app.evaluate(({ipcMain},fault)=>{const channel=fault==='finish-pending'?'recording:layers-finish':'recording:layers-handover';global.pendingChannel=channel;global.pendingOriginal=ipcMain._invokeHandlers.get(channel);ipcMain.removeHandler(channel);ipcMain.handle(channel,()=>new Promise(()=>{}))},fault)
+    if(fault!=='stop-event')await runInMain(app, ({ipcMain},fault)=>{const channel=fault==='finish-pending'?'recording:layers-finish':'recording:layers-handover';global.pendingChannel=channel;global.pendingOriginal=ipcMain._invokeHandlers.get(channel);ipcMain.removeHandler(channel);ipcMain.handle(channel,()=>new Promise(()=>{}))},fault)
     await presenter.keyboard.press('Shift+r');await presenter.waitForFunction(()=>document.querySelector('#twrec-module').dataset.rec==='recording');await presenter.waitForTimeout(1600)
-    if(fault==='stop-event')await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows().find(w=>w.webContents.getURL().includes('presenter=1')).webContents.send('recording:layer-test-loss','stop-event'))
+    if(fault==='stop-event')await runInMain(app, ({BrowserWindow})=>BrowserWindow.getAllWindows().find(w=>w.webContents.getURL().includes('presenter=1')).webContents.send('recording:layer-test-loss','stop-event'))
     const start=Date.now()
     if(fault==='handover-pending') {
-      const wcId=await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows().find(w=>w.webContents.getURL().includes('presenter=1')).webContents.id)
+      const wcId=await evaluateMain(app, ({BrowserWindow})=>BrowserWindow.getAllWindows().find(w=>w.webContents.getURL().includes('presenter=1')).webContents.id)
       const refreshed=await main.evaluate(({wcId,outline,content})=>window.tw.present.rebuild(wcId,outline,content,'opening'),{wcId,outline,content})
       assert.equal(refreshed.ok,false)
     } else await presenter.locator('#twrec-stop').click()
     await presenter.waitForFunction(()=>document.querySelector('#twrec-module').dataset.rec==='saved',null,{timeout:8000})
     assert.ok(Date.now()-start<7000,'video adds at most 5 seconds plus save/test scheduling')
-    if(fault!=='stop-event')await app.evaluate(({ipcMain})=>{ipcMain.removeHandler(global.pendingChannel);ipcMain.handle(global.pendingChannel,global.pendingOriginal)})
+    if(fault!=='stop-event')await runInMain(app, ({ipcMain})=>{ipcMain.removeHandler(global.pendingChannel);ipcMain.handle(global.pendingChannel,global.pendingOriginal)})
     const saved=readdirSync(runsDir).filter(f=>!before.has(f)&&f.endsWith('.json')).map(f=>JSON.parse(readFileSync(join(runsDir,f),'utf8'))).find(r=>r.audio)
     assert.equal(saved.capture.layers.slides.outcome,'interrupted')
     for(const part of saved.audio.segments){const decoded=spawnSync(ffmpeg,['-v','error','-i',join(userData,'recordings',part.file),'-f','null','-'],{timeout:15000});assert.equal(decoded.status,0,decoded.stderr?.toString())}
@@ -387,7 +388,7 @@ try {
     pass(`${fault}: bounded normal voice save, interrupted video and usable controls`)
   }
   const beforeStalled=new Set(readdirSync(runsDir))
-  await app.evaluate(({ipcMain})=>{
+  await runInMain(app, ({ipcMain})=>{
     global.stalledOpen=ipcMain._invokeHandlers.get('recording:layers-open')
     ipcMain.removeHandler('recording:layers-open')
     ipcMain.handle('recording:layers-open',async(...args)=>{await new Promise(resolve=>{global.releaseStalledOpen=resolve});return global.stalledOpen(...args)})
@@ -395,7 +396,7 @@ try {
   await presenter.keyboard.press('Shift+r');await presenter.waitForFunction(()=>document.querySelector('#twrec-module').dataset.rec==='recording')
   await presenter.waitForTimeout(1500);await presenter.locator('#twrec-stop').click()
   await presenter.waitForFunction(()=>document.querySelector('#twrec-module').dataset.rec==='saved',null,{timeout:10000})
-  await app.evaluate(({ipcMain})=>{ipcMain.removeHandler('recording:layers-open');ipcMain.handle('recording:layers-open',global.stalledOpen);global.releaseStalledOpen()})
+  await runInMain(app, ({ipcMain})=>{ipcMain.removeHandler('recording:layers-open');ipcMain.handle('recording:layers-open',global.stalledOpen);global.releaseStalledOpen()})
   const stalledRun=readdirSync(runsDir).filter(f=>!beforeStalled.has(f)&&f.endsWith('.json')).map(f=>JSON.parse(readFileSync(join(runsDir,f),'utf8'))).find(r=>r.audio)
   assert.ok(stalledRun)
   for(const part of stalledRun.audio.segments){const decoded=spawnSync(ffmpeg,['-v','error','-i',join(userData,'recordings',part.file),'-f','null','-'],{timeout:15000});assert.equal(decoded.status,0,decoded.stderr?.toString())}
@@ -405,7 +406,7 @@ try {
   const beforeCrash=new Set(readdirSync(runsDir))
   const ownProcess=app.process()
   const exited = new Promise(resolve=>ownProcess.once('exit',resolve))
-  const crashDeckId=await app.evaluate(({BrowserWindow})=>{
+  const crashDeckId=await runInMain(app, ({BrowserWindow})=>{
     const w=BrowserWindow.getAllWindows().find(w=>w.webContents.getURL().includes('presenter=1'))
     w.webContents.once('did-start-navigation',()=>process.kill(process.pid,'SIGKILL'))
     return w.webContents.id
@@ -459,23 +460,23 @@ try {
     await shortWindow.waitForTimeout(1100)
     const id=readdirSync(join(userData,'recordings')).find(f=>f.endsWith('.recording.json')).replace('.recording.json','')
     await shortWindow.locator('#twrec-stop').click();await shortWindow.waitForFunction(()=>document.querySelector('#twrec-module').dataset.rec==='confirm')
-    await app.evaluate(({ipcMain},refuse)=>{global.saveOriginal=ipcMain._invokeHandlers.get('recording:save');ipcMain.removeHandler('recording:save');ipcMain.handle('recording:save',(event,payload)=>refuse==='short-backstop'?global.saveOriginal(event,{...payload,force:false}):{ok:false,error:'Injected save failure'})},refuse)
+    await runInMain(app, ({ipcMain},refuse)=>{global.saveOriginal=ipcMain._invokeHandlers.get('recording:save');ipcMain.removeHandler('recording:save');ipcMain.handle('recording:save',(event,payload)=>refuse==='short-backstop'?global.saveOriginal(event,{...payload,force:false}):{ok:false,error:'Injected save failure'})},refuse)
     await shortWindow.locator('#twrec-keep').click();await shortWindow.waitForFunction(()=>document.querySelector('#twrec-module').dataset.rec==='error')
-    await app.evaluate(({ipcMain})=>{ipcMain.removeHandler('recording:save');ipcMain.handle('recording:save',global.saveOriginal)})
+    await runInMain(app, ({ipcMain})=>{ipcMain.removeHandler('recording:save');ipcMain.handle('recording:save',global.saveOriginal)})
     if(refuse==='short-backstop')assert.equal(existsSync(join(userData,'recordings',id)),true)
     await shortWindow.locator('#twrec-discard').click();await shortWindow.waitForFunction(()=>document.querySelector('#twrec-module').dataset.rec==='idle')
     assert.equal(existsSync(join(userData,'recordings',id)),false)
     assert.equal(readdirSync(runsDir).length,beforeShort)
     pass(`${refuse} after video finish allows Discard and leaves no capture folder or Run`)
   }
-  await app.evaluate(({ipcMain})=>{global.noVideoOpen=ipcMain._invokeHandlers.get('recording:layers-open');ipcMain.removeHandler('recording:layers-open');ipcMain.handle('recording:layers-open',()=>{throw Error('No video entry')})})
+  await runInMain(app, ({ipcMain})=>{global.noVideoOpen=ipcMain._invokeHandlers.get('recording:layers-open');ipcMain.removeHandler('recording:layers-open');ipcMain.handle('recording:layers-open',()=>{throw Error('No video entry')})})
   await shortWindow.keyboard.press('Shift+r');await shortWindow.waitForFunction(()=>document.querySelector('#twrec-module').dataset.rec==='recording');await shortWindow.waitForTimeout(1000)
   const noVideoId=readdirSync(join(userData,'recordings')).find(f=>f.endsWith('.recording.json')).replace('.recording.json','')
   await shortWindow.locator('#twrec-stop').click();await shortWindow.waitForFunction(()=>document.querySelector('#twrec-module').dataset.rec==='confirm')
   await shortWindow.locator('#twrec-discard').click();await shortWindow.waitForFunction(()=>document.querySelector('#twrec-module').dataset.rec==='idle')
   assert.equal(existsSync(join(userData,'recordings',noVideoId+'.webm')),false)
   assert.equal(readdirSync(runsDir).length,beforeShort)
-  await app.evaluate(({ipcMain})=>{ipcMain.removeHandler('recording:layers-open');ipcMain.handle('recording:layers-open',global.noVideoOpen)})
+  await runInMain(app, ({ipcMain})=>{ipcMain.removeHandler('recording:layers-open');ipcMain.handle('recording:layers-open',global.noVideoOpen)})
   pass('short Discard with no video entry discards voice cleanly and preserves saved Runs')
   // Automatic words add transcript/status sidecars after Stop; count Run metadata only.
   const runMetadataOnly=names=>names.filter(name=>name.endsWith('.json')&&!/\.(?:transcript|words)\./.test(name))
@@ -501,4 +502,4 @@ try {
   pass('an unopened Run folder falls back to memory and saves voice normally as a delivery Run')
   if(failures.length)throw Error(failures.join('\n'))
   console.log(`${count} tests passed`)
-} catch (error) { console.error(error); if (app) { for (const p of app.windows()) { if (!p.isClosed()) await p.screenshot({path:join(shots, 'failure-'+String(app.windows().indexOf(p))+'.png')}).catch(()=>{}) } } throw error } finally { if(app) { await app.evaluate(({app})=>app.exit(0)).catch(()=>{}); await app.close().catch(()=>{}) } rmSync(root,{recursive:true,force:true}) }
+} catch (error) { console.error(error); if (app) { for (const p of app.windows()) { if (!p.isClosed()) await p.screenshot({path:join(shots, 'failure-'+String(app.windows().indexOf(p))+'.png')}).catch(()=>{}) } } throw error } finally { if(app) { await runInMain(app, ({app})=>app.exit(0)).catch(()=>{}); await app.close().catch(()=>{}) } rmSync(root,{recursive:true,force:true}) }

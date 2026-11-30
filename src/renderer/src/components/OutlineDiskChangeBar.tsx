@@ -17,6 +17,12 @@ export default function OutlineDiskChangeBar({ change, busy, onChoose }: {
     </span>))}
   </div>);
 }
+export function OutlineRecoveryRetryNotice() {
+  return <span className="disk-change-bar" role="status" data-testid="outline-recovery-pending">
+    This computer still has the unsaved drafts. TalkWeaver will keep trying to make them available here.
+  </span>;
+}
+
 /**
  * R2: the same notice as a warning chip in the status bar. It opens by itself when the change arrives (it signals an
  * external change and must not be missed) and shows the whole text with every action in a popover; the chip closes

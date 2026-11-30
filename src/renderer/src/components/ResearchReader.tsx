@@ -14,7 +14,7 @@ interface Props {
   onBack(): void
   onSource(source: string): void
   previewWeb(url: string, picture: boolean): Promise<string | null>
-  onSend(part: ResearchPart, scratchpad: boolean): Promise<string | null>
+  onSend(part: ResearchPart, scratchpad: boolean, onCapture: () => void): Promise<string | null>
   numberOf(id: string): number | undefined
   onShow(id: string): void
 }
@@ -100,6 +100,7 @@ export default function ResearchReader({ item, slideNumber, uses, onBack, onSour
   const [selection, setSelection] = useState<{ index: number; part: ResearchPart; key: string } | null>(null)
   const [results, setResults] = useState<Record<string, { id: string | null }>>({})
   const [busy, setBusy] = useState(false)
+  const [capturing, setCapturing] = useState<string | null>(null)
   const inFlight = useRef(false)
   const reader = useRef<HTMLElement>(null)
   useLayoutEffect(() => { reader.current?.querySelector<HTMLButtonElement>('[data-mode-back]')?.focus() }, [])
@@ -131,9 +132,9 @@ export default function ResearchReader({ item, slideNumber, uses, onBack, onSour
     inFlight.current = true
     setBusy(true)
     try {
-      const id = await onSend(part, scratchpad)
+      const id = await onSend(part, scratchpad, () => setCapturing(key))
       if (id) setResults(current => ({ ...current, [scratchpad ? `scratch:${key}` : key]: { id: scratchpad ? null : id } }))
-    } finally { inFlight.current = false; setBusy(false) }
+    } finally { inFlight.current = false; setCapturing(null); setBusy(false) }
   }
   const actions = (part: ResearchPart, key: string, selected = false): JSX.Element => {
     const id = results[key]?.id
@@ -144,7 +145,8 @@ export default function ResearchReader({ item, slideNumber, uses, onBack, onSour
       {id && number !== undefined
         ? <button type="button" className="tw-btn tw-btn--secondary" onClick={() => onShow(id)}>Slide {number} in this talk · Show</button>
         : <button type="button" className="tw-btn tw-btn--secondary research-reader-make" disabled={busy} onClick={() => void send(part, key, false)}>
-          <Plus size={14} aria-hidden /> Make {researchPartLabels[part.kind]} slide{selected ? ' from selection' : ''}
+          <Plus size={14} aria-hidden />
+          {capturing === key ? 'Capturing…' : `Make ${researchPartLabels[part.kind]} slide${selected ? ' from selection' : ''}`}
         </button>}
       <button type="button" className="tw-btn tw-btn--secondary" disabled={busy || !!scratch} onClick={() => void send(part, key, true)}>
         <Archive size={13} aria-hidden /> {scratch ? 'In Scratchpad' : selected ? 'Put selection in Scratchpad' : 'Put in Scratchpad'}

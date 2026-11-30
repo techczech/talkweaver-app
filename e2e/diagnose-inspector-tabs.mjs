@@ -12,6 +12,7 @@
 // "The top of the options pane" is where the options become visible: the top of their scroll
 // area, or, when the chip row scrolls inside that area (the old sticky row), the chip row's bottom.
 // TW_SHOTS_DIR=<dir> saves a screenshot of the Inspector per state.
+import { runInMain } from './lib/main-process-evaluate.mjs'
 import { _electron as electron } from 'playwright'
 import { openTalkByTitle } from './lib/talklist.mjs'
 import { ensureFreshBuild } from './lib/ensure-fresh-build.mjs'
@@ -65,7 +66,7 @@ const rec = (name, ok, detail) => {
   console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${detail ? ' — ' + detail : ''}`)
 }
 const setWindow = async (width, height) => {
-  await app.evaluate(({ BrowserWindow }, [w, h]) => BrowserWindow.getAllWindows()[0].setSize(w, h), [width, height])
+  await runInMain(app, ({ BrowserWindow }, [w, h]) => BrowserWindow.getAllWindows()[0].setSize(w, h), [width, height])
   await page.waitForTimeout(1200)
 }
 const shoot = async (name) => {

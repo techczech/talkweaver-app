@@ -6,6 +6,7 @@
 //
 // TW_SHOTS_DIR=<dir> saves a picture of the Settings window in each state.
 // The paths are entered through the Recording page's Advanced recording settings.
+import { evaluateMain, runInMain } from './lib/main-process-evaluate.mjs'
 import { _electron as electron } from 'playwright'
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -61,7 +62,7 @@ try {
   }
   app = await electron.launch({ args: ['.', '--use-mock-keychain', `--user-data-dir=${userData}`], cwd: root, env })
   if (process.env.TW_E2E_SHOW !== '1') {
-    await app.evaluate(({ app: electronApp, BrowserWindow }) => {
+    await runInMain(app, ({ app: electronApp, BrowserWindow }) => {
       const hide = (win) => { win.setPosition(-20000, -20000); win.hide() }
       BrowserWindow.getAllWindows().forEach(hide)
       electronApp.on('browser-window-created', (_event, win) => hide(win))
@@ -71,7 +72,7 @@ try {
   page.setDefaultTimeout(30_000)
   await page.waitForLoadState('domcontentloaded')
   await page.waitForFunction(() => Boolean(window.tw?.settings?.getTranscription))
-  const where = await app.evaluate(({ app: electronApp }) => electronApp.getPath('userData'))
+  const where = await evaluateMain(app, ({ app: electronApp }) => electronApp.getPath('userData'))
   const onThrowaway = realpathSync(where) === realpathSync(userData)
   record(0, onThrowaway)
   if (!onThrowaway) throw new Error('not on the throwaway user-data folder')

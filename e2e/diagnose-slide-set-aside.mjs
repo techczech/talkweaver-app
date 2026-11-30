@@ -1,4 +1,5 @@
 // Hidden Electron, isolated copy of a checked-in synthetic talk; real disk + renderer history + IPC stores.
+import { evaluateMain } from './lib/main-process-evaluate.mjs'
 import assert from 'node:assert/strict'
 import { openTalkByTitle } from './lib/talklist.mjs'
 import { createAppScratch, launchApp } from './lib/launch-app.mjs'
@@ -16,7 +17,7 @@ try {
  writeFileSync(join(userData,'config.json'),JSON.stringify({vaultRoot:vault,openInView:'markdown'}))
  const env={...process.env,TW_E2E:'1',TW_REC_TEST:'1'};delete env.ELECTRON_RUN_AS_NODE
  app=(await launchApp({ scratch: appScratch, userData, env, args: ['.', '--use-mock-keychain'] })).app
- assert(await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows().every(w=>!w.isVisible())));pass('all Electron windows hidden')
+ assert(await evaluateMain(app, ({BrowserWindow})=>BrowserWindow.getAllWindows().every(w=>!w.isVisible())));pass('all Electron windows hidden')
  const page=await app.firstWindow();page.setDefaultTimeout(20000)
  const errors=[];page.on('pageerror',e=>errors.push(e.message))
  const saved=()=>readFileSync(outline,'utf8')

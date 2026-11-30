@@ -1,4 +1,5 @@
 // J1 through the real hidden Studio, package IPC, compiler and ffmpeg. Disposable author data only.
+import { evaluateMain, runInMain } from './lib/main-process-evaluate.mjs'
 import assert from 'node:assert/strict'
 import { createAppScratch, launchApp } from './lib/launch-app.mjs'
 import { mkdirSync, writeFileSync, readFileSync, readdirSync, realpathSync } from 'node:fs'
@@ -28,7 +29,7 @@ try{
  app=(await launchApp({ scratch: appScratch, userData, env, args: ['.', '--use-mock-keychain'] })).app
  app.process().stderr?.on('data', chunk => { processLog += chunk.toString() })
  const page=await app.firstWindow();await page.waitForFunction(()=>Boolean(window.tw?.tools))
- assert.equal(realpathSync(await app.evaluate(({app})=>app.getPath('userData'))),realpathSync(userData))
+ assert.equal(realpathSync(await evaluateMain(app, ({app})=>app.getPath('userData'))),realpathSync(userData))
  const outline=join(vault,slug,slug+'-outline.md')
  const rows=await page.evaluate(async({outline,text})=>window.tw.talk.compile(outline,text),{outline,text:outlineText})
  assert.ok(rows?.length>=2,JSON.stringify(rows))
@@ -43,7 +44,7 @@ try{
  writeFileSync(join(second,'_PRESENTATIONS',slug,sid+'.json'),JSON.stringify(run))
  writeFileSync(join(second,'_PRESENTATIONS',slug,sid+'.transcript.json'),JSON.stringify({...transcript,words:[]}))
  const windowPromise=app.waitForEvent('window');windowPromise.catch(()=>{})
- await app.evaluate(({Menu})=>{
+ await runInMain(app, ({Menu})=>{
    const find=menu=>menu.items.flatMap(item=>[item,...(item.submenu?find(item.submenu):[])])
    const item=find(Menu.getApplicationMenu()).find(item=>item.label==='Animated video…')
    if(!item)throw new Error('Animated video menu item missing')
@@ -102,7 +103,7 @@ try{
  // House rule R5 (consistency batch 3): Studio's left list is Recorded Runs, the Runs that have audio. A delivered Run
  // without audio is in the Runs view, not here, so it is not offered a video from Studio.
  assert.equal(await studio.locator('[data-sid="sess-video-noaudio"]').count(),0);assert.equal(await studio.getByRole('heading',{name:'Recorded Runs'}).count(),1);ok('Studio lists Recorded Runs only: a delivered Run without audio is not in the list')
- const visible=await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows().some(w=>w.isVisible()))
+ const visible=await evaluateMain(app, ({BrowserWindow})=>BrowserWindow.getAllWindows().some(w=>w.isVisible()))
  assert.equal(visible,false,'all test windows stay hidden');ok('all app and renderer windows remain hidden')
  console.log(`PASS animated video J1: ${count} checks`)
 }catch(error){console.error(processLog);throw error}finally{await shutdownApp(app);}

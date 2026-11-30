@@ -1,4 +1,5 @@
 // Hidden Electron, synthetic local widget and data: sanitisation, file authority and one editor Undo.
+import { evaluateMain, runInMain } from './lib/main-process-evaluate.mjs'
 import assert from 'node:assert/strict'
 import { _electron as electron } from 'playwright'
 import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync, realpathSync } from 'node:fs'
@@ -47,7 +48,7 @@ try {
   await ensureFreshBuild(repo)
   const env = { ...process.env, TW_E2E: '1', ...testProfileEnv(userData), TW_REC_TEST: '1', TW_E2E_LIVE_PAGE_ALLOW: `127.0.0.1:${port}` }; delete env.ELECTRON_RUN_AS_NODE
   app = await electron.launch({ args: ['.', `--user-data-dir=${userData}`], cwd: repo, env })
-  await app.evaluate(({ shell }) => { shell.openExternal = async () => {} })
+  await runInMain(app, ({ shell }) => { shell.openExternal = async () => {} })
   app.on('console', message => { if (message.text().includes('[offline-page]')) console.log(message.text()) })
   const page = await app.firstWindow(); page.setDefaultTimeout(30000)
   await openTalkByTitle(page, 'Offline page')
@@ -103,7 +104,7 @@ try {
   await page.waitForFunction(expected => document.querySelector('.cm-content')?.cmTile?.root?.view?.state.doc.toString() === expected, outline)
   const refused = await page.evaluate(path => window.tw.htmlPage.saveOffline({ outlinePath: path, source: '../outside.html' }), outlinePath)
   assert.equal(refused.ok, false)
-  assert.equal(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().every(win => !win.isVisible())), true)
+  assert.equal(await evaluateMain(app, ({ BrowserWindow }) => BrowserWindow.getAllWindows().every(win => !win.isVisible())), true)
   console.log('PASS: offline local and remote data/image capture, sanitisation, network denial (STUN/UDP0 and TURN/TCP0 for local+remote), source preservation, Insert menu and one-step Undo')
 } finally {
   await app?.close()

@@ -26,12 +26,15 @@ const selRows = [
 ]
 ck(selRowKey(selRows, 1) === 'a:s1', 'selRowKey uses slide_id')
 ck(selRowKey([{ talkSlug: 'a' }], 0) === 'a:0', 'selRowKey falls back to index')
+eq(rangeKeys(selRows, 1, 3), ['a:s1', 'a:s2', 'a:s3'], 'rangeKeys forward is inclusive')
 eq(rangeKeys(selRows, 3, 1), ['a:s1', 'a:s2', 'a:s3'], 'rangeKeys reversed = same range')
 eq(sectionKeysAt(selRows, 2), ['a:s2', 'a:s3'], 'sectionKeysAt Body')
 ck(isSingleTalk(selRows) === true, 'isSingleTalk true')
 ck(isSingleTalk([...selRows, { talkSlug: 'b' }]) === false, 'isSingleTalk false across talks')
-const gs = groupBySection(selRows)
-ck(gs.length === 2 && gs[0].section === 'Intro' && gs[1].section === 'Body', 'groupBySection order')
+eq(groupBySection(selRows), [
+  { section: 'Intro', indices: [0, 1] },
+  { section: 'Body', indices: [2, 3] }
+], 'groupBySection preserves first appearance and source row indices')
 
 /* ---------- fixture rows for filterRows ---------- */
 const NOW = 1_760_000_000_000

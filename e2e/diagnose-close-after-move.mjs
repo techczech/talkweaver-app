@@ -1,5 +1,6 @@
 // Built Electron, hidden, with a private copy of the shipped example vault. Exercises the ordinary
 // BrowserWindow.close/app.quit routes; never the installed app, a real vault, or Playwright teardown as the verdict.
+import { evaluateMain, runInMain } from './lib/main-process-evaluate.mjs'
 import assert from 'node:assert/strict'
 import { createAppScratch, launchApp } from './lib/launch-app.mjs'
 import { cpSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
@@ -65,7 +66,7 @@ try {
     const exited = new Promise(r => proc.once('exit', (code, signal) => r({ code, signal })))
     const page = await app.firstWindow()
     page.setDefaultTimeout(10000)
-    assert.equal(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().every(w => !w.isVisible())), true)
+    assert.equal(await evaluateMain(app, ({ BrowserWindow }) => BrowserWindow.getAllWindows().every(w => !w.isVisible())), true)
     await openTalkByTitle(page, 'Garden notes', { view: 'outline' })
     await page.locator('.cm-content').waitFor()
     await page.getByTestId('grid-toggle').click()
@@ -117,7 +118,7 @@ try {
     const held = await page.evaluate(() => document.querySelector('.cm-content').cmTile.root.view.state.doc.toString())
     if (scenario.stall) {
       // First confirmation asks for a revision write; that write is held beyond the save-phase ceiling.
-      await app.evaluate(({ ipcMain }) => {
+      await runInMain(app, ({ ipcMain }) => {
         const handlers = ipcMain._invokeHandlers
         const confirm = handlers.get('window:confirm-close'), write = handlers.get('talk:write-outline')
         let resave = true, held = false
@@ -146,11 +147,11 @@ try {
           if (code !== undefined) resolve({ code: Number(code), signal: null })
         }
       }))
-      await app.evaluate(({ app: a }) => {
+      await runInMain(app, ({ app: a }) => {
         a.once('quit', (_event, code) => process.stderr.write(`TALKWEAVER_QUIT_RESULT=${code}\n`))
         a.quit()
       })
-    } else await (await app.browserWindow(page)).evaluate(w => w.close())
+    } else await runInMain(app, w => w.close(), undefined, (await app.browserWindow(page)))
     if (scenario.stall) {
       await page.getByText('The talk could not finish saving, so this window stayed open.', { exact: false }).waitFor({ timeout: 12000 })
       assert.equal(closed, false, 'a timed-out save keeps the work open')
@@ -159,10 +160,10 @@ try {
       await page.keyboard.press('Meta+ArrowDown')
       await page.keyboard.press('End')
       await page.keyboard.type(' AFTER_TIMEOUT')
-      await app.evaluate(() => globalThis.__releaseCloseSave())
+      await runInMain(app, () => globalThis.__releaseCloseSave())
       await waitFor(() => disk().includes('AFTER_TIMEOUT'), 'typing after the ceiling is saved')
       assert.equal(closed, false, 'a late save cannot close the unfrozen editor')
-      await (await app.browserWindow(page)).evaluate(w => w.close())
+      await runInMain(app, w => w.close(), undefined, (await app.browserWindow(page)))
     }
     if (scenario.quit) {
       let timer

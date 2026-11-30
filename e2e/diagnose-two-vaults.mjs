@@ -13,6 +13,7 @@
 //   (D) NO PATH — no folder path appears anywhere in the panel.
 //
 // Run: cd talk-weaver && npm run build >/dev/null 2>&1 && node e2e/diagnose-two-vaults.mjs
+import { runInMain } from './lib/main-process-evaluate.mjs'
 import { _electron as electron } from 'playwright'
 import { ensureFreshBuild } from './lib/ensure-fresh-build.mjs'
 import { ensureTalksMode, openTalkByTitle, showTalksBeforeOpening } from './lib/talklist.mjs'
@@ -113,7 +114,7 @@ try {
   await pres.waitForFunction(() => document.body?.textContent?.includes('Beta slide'), null, { timeout: 10000 }).catch(() => {})
   const presText = await pres.evaluate(() => (document.body?.textContent ?? '') + ' ' + (document.body?.innerHTML ?? ''))
   record('present opens the second vault talk with its own slides', !!presented?.success && pres.url().includes(dirname(B_PATH)) && presText.includes('Beta slide') && !presText.includes('Alpha slide'), JSON.stringify({ presented, url: pres.url(), len: presText.length, alpha: presText.includes('Alpha slide') }))
-  await app.evaluate(({ BrowserWindow }) => {
+  await runInMain(app, ({ BrowserWindow }) => {
     for (const win of BrowserWindow.getAllWindows()) if (!win.isDestroyed() && win.webContents.getURL().includes('-present.html')) win.destroy()
   })
   const handout = await page.evaluate(({ p, c }) => window.tw.talk.exportHandout(p, c), { p: B_PATH, c: betaText })

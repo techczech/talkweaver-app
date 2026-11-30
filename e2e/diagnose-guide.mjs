@@ -2,6 +2,7 @@
 // Guide as the first tab of the right-hand column (and a second click closes it); the Settings switch
 // removes the button and the tab; the palette command opens the Guide with the button off; the other
 // commands and tabs still work. Progress survives the switch.
+import { runInMain } from './lib/main-process-evaluate.mjs'
 import { _electron as electron } from 'playwright'
 import { openSettingsWindow, closeSettingsWindow } from './lib/settings-window.mjs'
 import { ensureFreshBuild } from './lib/ensure-fresh-build.mjs'
@@ -89,7 +90,7 @@ try {
   // so the shared driver must identify Settings rather than taking the first window event.
   const press = page.keyboard.press.bind(page.keyboard)
   page.keyboard.press = async (...args) => {
-    if (args[0] === 'ControlOrMeta+,') await app.evaluate(({ BrowserWindow }) => {
+    if (args[0] === 'ControlOrMeta+,') await runInMain(app, ({ BrowserWindow }) => {
       const unrelated = new BrowserWindow({ show: false, title: 'settings-driver-distractor' })
       void unrelated.loadURL('data:text/html,<title>settings-driver-distractor</title>')
     })
@@ -99,7 +100,7 @@ try {
   try { settings = await openSettingsWindow(app, page, 'general') }
   finally {
     page.keyboard.press = press
-    await app.evaluate(({ BrowserWindow }) => {
+    await runInMain(app, ({ BrowserWindow }) => {
       for (const win of BrowserWindow.getAllWindows()) if (win.getTitle() === 'settings-driver-distractor') win.destroy()
     })
   }
@@ -134,7 +135,7 @@ try {
     try {
       const p2 = await second.firstWindow()
       await p2.waitForLoadState('domcontentloaded')
-      await second.evaluate(({ BrowserWindow }) => { for (const w of BrowserWindow.getAllWindows()) w.setSize(1440, 900) })
+      await runInMain(second, ({ BrowserWindow }) => { for (const w of BrowserWindow.getAllWindows()) w.setSize(1440, 900) })
       await p2.getByRole('region', { name: 'Vault Explorer', exact: true })
         .getByRole('button', { name: /Open examples$/ }).click()
       if (buttonOn) {

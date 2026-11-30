@@ -9,6 +9,7 @@
 //   - Reuse slides: Open this talk opens Garden notes in its own window and leaves the start talk where it is;
 //   - the record survives a restart.
 // Run: cd talk-weaver && npm run build >/dev/null 2>&1 && node e2e/diagnose-guide-chapters.mjs
+import { runInMain } from './lib/main-process-evaluate.mjs'
 import { _electron as electron } from 'playwright'
 import { ensureFreshBuild } from './lib/ensure-fresh-build.mjs'
 import { ensureTalksMode, openTalkByTitle, showTalksBeforeOpening } from './lib/talklist.mjs'
@@ -53,7 +54,7 @@ async function launch() {
   const app = await electron.launch({ args: ['.', '--user-data-dir=' + userData], cwd: REPO, env: { ...process.env, TW_E2E: '1', TW_E2E_HOME: home } })
   const page = await app.firstWindow()
   await page.waitForLoadState('domcontentloaded')
-  await app.evaluate(({ BrowserWindow }) => { for (const w of BrowserWindow.getAllWindows()) w.setSize(1440, 900) })
+  await runInMain(app, ({ BrowserWindow }) => { for (const w of BrowserWindow.getAllWindows()) w.setSize(1440, 900) })
   return { app, page }
 }
 const waitFor = async (fn, timeout = 8000) => {

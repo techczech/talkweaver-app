@@ -1,3 +1,4 @@
+import { evaluateMain } from './lib/main-process-evaluate.mjs'
 import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -97,7 +98,7 @@ try {
   assert.deepEqual(decks().map(role), ['single'])
   assert.equal(await single.locator('#presenterNotes').isVisible(), false)
   console.log('PASS Present in single screen opens only the plain presentation on the current slide.')
-  console.log('Physical displays in this hidden run: ' + await app.evaluate(({ screen }) => screen.getAllDisplays().length))
+  console.log('Physical displays in this hidden run: ' + await evaluateMain(app, ({ screen }) => screen.getAllDisplays().length))
 } finally {
   await app?.close()
   rmSync(scratch, { recursive: true, force: true })

@@ -1,3 +1,4 @@
+import { runInMain } from './lib/main-process-evaluate.mjs'
 import {_electron as electron} from 'playwright'
 import {mkdtempSync,mkdirSync,writeFileSync,rmSync} from 'node:fs'
 import {join,resolve} from 'node:path'
@@ -14,7 +15,7 @@ try {
  const env={TW_E2E:'1'}
  for(const key of ['PATH','HOME','USER','LOGNAME','TMPDIR','LANG','SHELL'])if(process.env[key]!==undefined)env[key]=process.env[key]
  app=await electron.launch({args:['.','--use-mock-keychain',`--user-data-dir=${userData}`],cwd:process.cwd(),env})
- await app.evaluate(({app:ea,BrowserWindow})=>{const hide=w=>{w.setPosition(-20000,-20000);w.hide()};BrowserWindow.getAllWindows().forEach(hide);ea.on('browser-window-created',(_,w)=>hide(w))})
+ await runInMain(app, ({app:ea,BrowserWindow})=>{const hide=w=>{w.setPosition(-20000,-20000);w.hide()};BrowserWindow.getAllWindows().forEach(hide);ea.on('browser-window-created',(_,w)=>hide(w))})
  const page=await app.firstWindow();await page.waitForLoadState('domcontentloaded')
  await page.waitForFunction(()=>Boolean(window.tw?.settingsWindow?.open))
  const nextSettings=app.waitForEvent('window',{timeout:30000,predicate:async candidate=>{try{await candidate.waitForURL(/settings\.html/,{timeout:30000});return true}catch{return false}}})

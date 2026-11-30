@@ -6,6 +6,7 @@
 // Hidden: TW_E2E (show:false, backgroundThrottling:false), scratch vault and user data, a loopback
 // fixture let through only by the test-only allowance; no real browser, no real talk.
 // Run: node e2e/live-page-capture-embed-window.mjs   (LIVE_PAGE_TRACE=1 prints main's capture log lines)
+import { evaluateMain, runInMain } from './lib/main-process-evaluate.mjs'
 import { _electron as electron } from 'playwright'
 import { openTalkByTitle } from './lib/talklist.mjs'
 import { ensureFreshBuild } from './lib/ensure-fresh-build.mjs'
@@ -55,7 +56,7 @@ app.process().stderr?.on('data', (d) => output.push(String(d)))
 let exitCode = 1
 const wait = (ms) => new Promise((r) => setTimeout(r, ms))
 const waitFor = async (fn, ms = 15000, step = 250) => { const end = Date.now() + ms; let v; while (Date.now() < end) { v = await fn(); if (v) return v; await wait(step) } return v }
-const views = () => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().flatMap((w) => (w.contentView.children || [])
+const views = () => runInMain(app, ({ BrowserWindow }) => BrowserWindow.getAllWindows().flatMap((w) => (w.contentView.children || [])
   .filter((v) => v.webContents && !v.webContents.isDestroyed())
   .map((v) => ({ win: w.getTitle(), id: v.webContents.id, url: v.webContents.getURL(), visible: v.getVisible() }))))
 const folder = join(talkDir, 'assets/live-page-captures')
@@ -65,7 +66,7 @@ try {
   const page = await app.firstWindow()
   page.setDefaultTimeout(15000)
   await page.waitForLoadState('domcontentloaded')
-  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1440, 900))
+  await runInMain(app, ({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1440, 900))
   await openTalkByTitle(page, 'Capture embed')
   await page.locator('.cm-content').waitFor()
   await page.waitForTimeout(2500)
@@ -98,16 +99,16 @@ try {
   const win = await opened
   await win.waitForLoadState('domcontentloaded')
   const live = await waitFor(async () => { const vs = (await views()).filter((v) => v.url.startsWith(SITE) && /Capture embed/.test(v.win)); return vs.length === 1 && vs[0].visible ? vs : null }, 30000, 500)
-  const hidden = await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().every((w) => !w.isVisible()))
+  const hidden = await evaluateMain(app, ({ BrowserWindow }) => BrowserWindow.getAllWindows().every((w) => !w.isVisible()))
   record(CHECKS[1], live && hidden && /capture-embed\.html/.test(win.url()), `${JSON.stringify(live || await views())}; hidden ${hidden}; ${win.url().replace(REPO, '')}`)
   if (!live) throw new Error('the live page did not show in the capture window')
-  const pageViewport = () => app.evaluate(({ webContents }, id) => webContents.fromId(id).executeJavaScript('({width:innerWidth,height:innerHeight})'), live[0].id)
+  const pageViewport = () => runInMain(app, ({ webContents }, id) => webContents.fromId(id).executeJavaScript('({width:innerWidth,height:innerHeight})'), live[0].id)
   const audienceSized = value => Math.abs(value.width - 1280) <= 3 && Math.abs(value.height - 720) <= 3
   const beforeResize = await waitFor(async () => { const size = await pageViewport(); return audienceSized(size) ? size : null }, 10000)
-  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find(w => /capture-embed\.html/.test(w.webContents.getURL())).setSize(1000, 650))
+  await runInMain(app, ({ BrowserWindow }) => BrowserWindow.getAllWindows().find(w => /capture-embed\.html/.test(w.webContents.getURL())).setSize(1000, 650))
   const afterResize = await waitFor(async () => { const size = await pageViewport(); return audienceSized(size) ? size : null }, 10000)
   record('resizing keeps the audience page layout at 1280 by 720', beforeResize && afterResize, JSON.stringify({ beforeResize, afterResize }))
-  await app.evaluate(({ webContents }, id) => webContents.fromId(id).executeJavaScript('window.scrollTo(0, 900)'), live[0].id)
+  await runInMain(app, ({ webContents }, id) => webContents.fromId(id).executeJavaScript('window.scrollTo(0, 900)'), live[0].id)
   await wait(500)
   await win.getByRole('radio', { name: 'Entire page' }).click()
   await waitFor(async () => !(await win.locator('.ce-capture').isDisabled()), 10000)

@@ -43,6 +43,7 @@
 //       Sessions in the same Tools window.
 //
 // Run: cd talk-weaver && npm run build >/dev/null 2>&1 && node e2e/diagnose-history.mjs
+import { evaluateMain, runInMain } from './lib/main-process-evaluate.mjs'
 import { _electron as electron } from 'playwright'
 import { ensureFreshBuild } from './lib/ensure-fresh-build.mjs'
 import { openTalkByTitle } from './lib/talklist.mjs'
@@ -486,7 +487,7 @@ try {
   // talk:write-outline for 3 s (wrapping the real handler from the harness — no product seam), so
   // the autosave of the edit is in flight while the insertion runs. The insertion must wait for it
   // and save after it: the slide is on disk once both writes have landed.
-  const hookInstalled = await app.evaluate(({ ipcMain }) => {
+  const hookInstalled = await runInMain(app, ({ ipcMain }) => {
     const handlers = ipcMain._invokeHandlers
     const original = handlers?.get('talk:write-outline')
     if (!original) return false
@@ -500,13 +501,13 @@ try {
     })
     return true
   })
-  await app.evaluate(() => { globalThis.__twHoldNextWrite = true })
+  await runInMain(app, () => { globalThis.__twHoldNextWrite = true })
   await page.bringToFront()
   await page.locator('.cm-content .cm-line', { hasText: 'Thank you.' }).first().click()
   await page.keyboard.press('End')
   await page.keyboard.type(' INFLIGHTMARK')
   await page.waitForTimeout(1900) // the 1.5 s autosave has fired and is now held in flight
-  const heldInFlight = await app.evaluate(() => globalThis.__twHoldNextWrite === false)
+  const heldInFlight = await evaluateMain(app, () => globalThis.__twHoldNextWrite === false)
   await tools.bringToFront()
   const inflightRow = detail(tools).locator('.isl-row').nth(1)
   await inflightRow.locator('button.isl-add').click()

@@ -9,6 +9,7 @@
 // fires: a late tick is the main process blocked, which is what macOS shows as the beachball. The
 // check is the longest stall during the publish, against TW_STALL_LIMIT_MS (200 ms by default).
 // TW_STALL_REPORT=1 prints every stall over 50 ms, with the time since the publish began.
+import { evaluateMain, runInMain } from './lib/main-process-evaluate.mjs'
 import { _electron as electron } from 'playwright'
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -91,13 +92,13 @@ try {
   app = await electron.launch({ args: ['.', `--user-data-dir=${userData}`], cwd: root, env })
   app.process().stdout.on('data', (chunk) => { output += chunk })
   app.process().stderr.on('data', (chunk) => { output += chunk })
-  await app.evaluate(({ shell }) => {
+  await runInMain(app, ({ shell }) => {
     shell.openExternal = async () => {}
     shell.showItemInFolder = () => {}
     shell.openPath = async () => ''
   })
   if (process.env.TW_E2E_SHOW !== '1') {
-    await app.evaluate(({ app: electronApp, BrowserWindow }) => {
+    await runInMain(app, ({ app: electronApp, BrowserWindow }) => {
       const hide = (win) => { win.setPosition(-20000, -20000); win.hide() }
       BrowserWindow.getAllWindows().forEach(hide)
       electronApp.on('browser-window-created', (_event, win) => hide(win))
@@ -105,12 +106,12 @@ try {
   }
   const page = await app.firstWindow()
   await page.waitForLoadState('domcontentloaded')
-  const where = await app.evaluate(({ app: electronApp }) => electronApp.getPath('userData'))
+  const where = await evaluateMain(app, ({ app: electronApp }) => electronApp.getPath('userData'))
   const onThrowaway = realpathSync(where) === realpathSync(userData)
   record(0, onThrowaway)
   if (!onThrowaway) throw new Error('not on the throwaway user-data folder: stopping before any token is saved')
   // The heartbeat, in the main process.
-  const startBeat = () => app.evaluate(() => {
+  const startBeat = () => runInMain(app, () => {
     const beat = { last: performance.now(), max: 0, stalls: [], started: performance.now(), timer: null }
     beat.timer = setInterval(() => {
       const now = performance.now()
@@ -121,7 +122,7 @@ try {
     }, 10)
     globalThis.__beat = beat
   })
-  const stopBeat = () => app.evaluate(() => { clearInterval(globalThis.__beat.timer); const { max, stalls } = globalThis.__beat; return { max, stalls } })
+  const stopBeat = () => runInMain(app, () => { clearInterval(globalThis.__beat.timer); const { max, stalls } = globalThis.__beat; return { max, stalls } })
   const describe = (beat, took) => {
     const worst = [...beat.stalls].sort((a, b) => b.ms - a.ms).slice(0, 6).map((stall) => `${stall.ms} ms at ${(stall.at / 1000).toFixed(1)} s`).join(', ')
     return `publish took ${(took / 1000).toFixed(1)} s; longest stall ${Math.round(beat.max)} ms; ${beat.stalls.length} stalls over 50 ms${worst ? ` (worst: ${worst})` : ''}`

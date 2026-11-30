@@ -1,5 +1,6 @@
 // Manual only: requires the local alignment model fixture at scripts/precise-word-timing/local/model_int8.onnx.
 /** Hidden built app, fixture profile; never attaches to any installed/running owner app. */
+import { evaluateMain, runInMain } from './lib/main-process-evaluate.mjs'
 import assert from 'node:assert/strict'
 import { _electron as electron } from 'playwright'
 import { createRequire } from 'node:module'
@@ -46,7 +47,7 @@ try {
  const models=join(profile,'alignment-models');mkdirSync(models,{recursive:true})
  const enRow=settings.locator('[data-precise-word-timing] .bsw-row').filter({has:settings.getByText('English',{exact:true})})
  if(manifest.source==='local'){
-  await app.evaluate(({dialog},file)=>{dialog.showOpenDialog=async()=>({canceled:false,filePaths:[file]})},join(root,'scripts/precise-word-timing/local/model_int8.onnx'))
+  await runInMain(app, ({dialog},file)=>{dialog.showOpenDialog=async()=>({canceled:false,filePaths:[file]})},join(root,'scripts/precise-word-timing/local/model_int8.onnx'))
   await enRow.getByRole('button',{name:'Install from file…',exact:true}).click()
  }else await enRow.getByRole('button',{name:'Download',exact:true}).click()
  await settings.getByText('Precise word timing: installed on this Mac',{exact:true}).waitFor({timeout:120000})
@@ -57,7 +58,7 @@ try {
  await enRow.getByRole('button',{name:manifest.source==='local'?'Install from file…':'Download',exact:true}).waitFor()
  await settings.locator('[data-precise-word-timing]').scrollIntoViewIfNeeded();await settings.screenshot({path:join(shots,'settings-removed.png')})
  for(const [state,extra] of [['downloading',{received:manifest.bytes/2}],['failed',{note:'Offline. Connect once and Retry.'}],['unavailable',{}]]) {
-  await app.evaluate(({BrowserWindow},{row,other})=>{for(const w of BrowserWindow.getAllWindows())if(w.webContents.getURL().includes('settings'))w.webContents.send('alignment:models-changed',[row,other])},{row:{language:'en',label:'English',state,bytes:manifest.bytes,host:manifest.url?new URL(manifest.url).hostname:undefined,local:manifest.source==='local',...extra},other:{language:'cs',label:'Czech',state:'absent',local:true,bytes:csManifest.bytes}})
+  await runInMain(app, ({BrowserWindow},{row,other})=>{for(const w of BrowserWindow.getAllWindows())if(w.webContents.getURL().includes('settings'))w.webContents.send('alignment:models-changed',[row,other])},{row:{language:'en',label:'English',state,bytes:manifest.bytes,host:manifest.url?new URL(manifest.url).hostname:undefined,local:manifest.source==='local',...extra},other:{language:'cs',label:'Czech',state:'absent',local:true,bytes:csManifest.bytes}})
   if(state==='downloading')await settings.getByRole('button',{name:'Cancel',exact:true}).waitFor()
   if(state==='failed')await settings.getByRole('button',{name:'Retry',exact:true}).waitFor()
   await settings.locator('[data-precise-word-timing]').scrollIntoViewIfNeeded();await settings.screenshot({path:join(shots,`settings-${state}-fixture.png`)})
@@ -80,10 +81,10 @@ try {
  await studio.screenshot({path:join(shots,'run-aligned.png')})
  await settings.reload();await settings.locator('button.bsw-nav[data-section="recording"]').click();await settings.locator('[data-precise-word-timing]').waitFor()
  const csRow=settings.locator('[data-precise-word-timing] .bsw-row').filter({has:settings.getByText('Czech',{exact:true})})
- await app.evaluate(({dialog},file)=>{dialog.showOpenDialog=async()=>({canceled:false,filePaths:[file]})},join(root,'scripts/precise-word-timing/local/cs/model-int8.onnx'))
+ await runInMain(app, ({dialog},file)=>{dialog.showOpenDialog=async()=>({canceled:false,filePaths:[file]})},join(root,'scripts/precise-word-timing/local/cs/model-int8.onnx'))
  await csRow.getByRole('button',{name:'Install from file…',exact:true}).click();await csRow.getByText('Precise word timing: installed on this Mac',{exact:true}).waitFor({timeout:120000})
  await settings.locator('[data-precise-word-timing]').scrollIntoViewIfNeeded();await settings.screenshot({path:join(shots,'settings-both-installed.png')})
- await app.evaluate(({BrowserWindow},{sid,home})=>{for(const w of BrowserWindow.getAllWindows())w.webContents.send('alignment:state',{sessionId:sid,home,state:'working',note:'Fixture: late progress for the previous Run'})},{sid,home:vault})
+ await runInMain(app, ({BrowserWindow},{sid,home})=>{for(const w of BrowserWindow.getAllWindows())w.webContents.send('alignment:state',{sessionId:sid,home,state:'working',note:'Fixture: late progress for the previous Run'})},{sid,home:vault})
  await studio.getByRole('button',{name:'Cancel alignment',exact:true}).waitFor()
  await editor.evaluate(sid=>window.tw.tools.open('studio',sid),csSid)
  await studio.getByText(csRaw.segments[0].text,{exact:true}).waitFor()
@@ -92,7 +93,7 @@ try {
  await studio.getByRole('button',{name:'Align words again',exact:true}).click();await studio.getByText(/Words aligned; .* words kept their earlier times/).waitFor({timeout:60000})
  const csSaved=JSON.parse(readFileSync(csTranscriptPath,'utf8'));assert.equal(csSaved.alignment.sha256,csManifest.sha256);assert.ok(csSaved.words.some(w=>w.alignment?.status==='aligned'),'Czech public speech must have confidently placed words')
  await studio.screenshot({path:join(shots,'run-czech-aligned.png')})
- const runtime=await app.evaluate(({app})=>({packaged:app.isPackaged,version:app.getVersion(),electron:process.versions.electron,node:process.versions.node,arch:process.arch,platform:process.platform}))
+ const runtime=await evaluateMain(app, ({app})=>({packaged:app.isPackaged,version:app.getVersion(),electron:process.versions.electron,node:process.versions.node,arch:process.arch,platform:process.platform}))
  writeFileSync(join(shots,'hidden-ui-evidence.json'),JSON.stringify({...runtime,source:sourceIdentity(),flavour:process.env.TW_ALIGNMENT_TEST_EXECUTABLE?'signed unpublished security-test':'development Electron with production source build',cancellationAfterNativeChunkProgress:true,realStates:['model absent','model verified installed','model removed','public Run aligning','public Run cancelled without write','public Run aligned after retry','Czech verified local installation','Czech public Run aligned through native utility'],eventFixtures:['model downloading','model failed/offline','language unavailable','late progress for previous Run during navigation']},null,2)+'\n')
  console.log('PASS hidden Settings absent/installed/removed; Settings event-fixture failure/progress/unavailable; actual public Run alignment cancel/retry/atomic save; screenshots captured')
 }catch(error){

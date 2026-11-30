@@ -9,6 +9,7 @@
 //   3. Before a session is live the preview shows the board frame with its columns and "Join link
 //      appears when the session is live".
 // TW_SHOTS_DIR=<dir> saves a screenshot of the window per state.
+import { runInMain } from './lib/main-process-evaluate.mjs'
 import { _electron as electron } from 'playwright'
 import { openTalkByTitle } from './lib/talklist.mjs'
 import { ensureFreshBuild } from './lib/ensure-fresh-build.mjs'
@@ -89,7 +90,7 @@ try {
   }
   const settle = async (ms = 2600) => { await page.waitForTimeout(ms) }
 
-  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1440, 900))
+  await runInMain(app, ({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1440, 900))
   await openTalkByTitle(page, 'Board authoring')
   await page.waitForTimeout(3000)
   if (!(await page.locator('.tw-inspector').count())) await page.keyboard.press('Meta+p') // the Inspector is the sidebar's default tab

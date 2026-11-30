@@ -9,6 +9,7 @@
 // Never the owner's data: the vault and the profile are fresh temp folders.
 //
 //   env -u ELECTRON_RUN_AS_NODE npm run test:thumbnail-prewarm:e2e
+import { evaluateMain, runInMain } from './lib/main-process-evaluate.mjs'
 import { createAppScratch, launchApp } from './lib/launch-app.mjs'
 import { fileURLToPath, pathToFileURL } from 'url'
 import { dirname, join } from 'path'
@@ -100,7 +101,7 @@ async function sample() {
     }
   }
 }
-const sampleOnce = () => app.evaluate(({ app: a }) => {
+const sampleOnce = () => runInMain(app, ({ app: a }) => {
   const prewarm = globalThis.__twPrewarm
   const usage = process.memoryUsage()
   let appBytes = 0
@@ -150,7 +151,7 @@ try {
   }
   record('every slide the Browser will ask for has its picture on disk', present === expected, `${present} of ${expected}`)
 
-  const windows = await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().map((w) => w.isVisible()))
+  const windows = await evaluateMain(app, ({ BrowserWindow }) => BrowserWindow.getAllWindows().map((w) => w.isVisible()))
   record('every window stayed hidden (TW_E2E)', windows.every((v) => !v), JSON.stringify(windows))
 
   const renderMs = firstRenderAt ? elapsed - (firstRenderAt - t0) : elapsed

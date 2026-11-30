@@ -1,4 +1,5 @@
 // Actual preview/thumbnail capture, opaque/nested srcdoc and workers, plus proxy-only positive control.
+import { runInMain } from './lib/main-process-evaluate.mjs'
 import assert from 'node:assert/strict'
 import { _electron as electron } from 'playwright'
 import { build } from 'esbuild'
@@ -54,7 +55,7 @@ try {
  app=await electron.launch({args:[entry,`--user-data-dir=${join(scratch,'profile')}`],env})
  const diagnostics=[];app.process().stderr.on('data',b=>{diagnostics.push(b.toString());if(diagnostics.length>30)diagnostics.shift()})
  const run=async(kind,arg)=>{
-  try{return await app.evaluate(async(_e,{kind,arg})=>{while(!globalThis.probe)await new Promise(r=>setTimeout(r,10));return globalThis.probe(kind,arg)},{kind,arg})}
+  try{return await runInMain(app, async(_e,{kind,arg})=>{while(!globalThis.probe)await new Promise(r=>setTimeout(r,10));return globalThis.probe(kind,arg)},{kind,arg})}
   catch(error){console.log(diagnostics.join(''));throw error}
  }
  const control=await run('control',url+'control')

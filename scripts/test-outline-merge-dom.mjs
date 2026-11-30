@@ -9,6 +9,7 @@ import { build } from 'esbuild'
 import { chromium } from 'playwright'
 import { prepareSource } from '../compiler/scripts/lib/08-source-adapters.mjs'
 import { buildPerSlideProjections } from '../compiler/scripts/lib/10-projections.mjs'
+import { editFrontmatterText } from '../src/shared/frontmatter-editor.ts'
 import { createOutlineDiskGuard } from '../src/main/outline-disk-guard.ts'
 import { createOutlineRecovery } from '../src/main/outline-recovery.ts'
 import { createOutlineSlideMerge } from '../src/main/outline-slide-merge.ts'
@@ -19,6 +20,7 @@ const path = join(scratch, 'outline.md')
 const base = '# Talk\n\n## One\n{id=a}\n\n- alpha\n- second\n\n## Two\n{id=b}\n\n- beta\n'
 const recovery = createOutlineRecovery(join(scratch, 'recovery'))
 let browser, page, writes = 0, plans = 0, replaceDiskOnPlan, removeAtPlan = false, removeAtApply = false
+let failPlanRead = false
 let holdMergeWrite = false, mergeWriteWaiting = false, resumeMergeWrite, mergeTimeoutMs
 const guard = createOutlineDiskGuard({
   canonical: canonicalOutlinePath,
@@ -33,7 +35,10 @@ const slideMerge = createOutlineSlideMerge({
     if (await page.evaluate(() => window.failRecovery)) throw new Error('unwritable archive')
     return recovery.preserveMerge(path, sources, use)
   } }, vaultFor: () => scratch,
-  readWindow: async () => page.evaluate(() => window.read().text),
+  readWindow: async () => {
+    if (failPlanRead) throw new Error('Fixture: the review could not read the editor snapshot')
+    return page.evaluate(() => window.read({ authoredOnly: true }).text)
+  },
   reservedIds: async () => [],
   get saveTimeoutMs() { return mergeTimeoutMs },
   stageInWindow: (_owner, request) => page.evaluate(request => window.commands.current.commitSlideMerge(request), request),
@@ -55,14 +60,11 @@ import Editor from './src/renderer/src/components/Editor.tsx'
 import {EditorView} from '@codemirror/view'
 import {useOutlineDiskChange} from './src/renderer/src/components/useOutlineDiskChange.ts'
 import {outlineWritesSettled} from './src/renderer/src/lib/saveQueue.ts'
-import {OutlineDiskChangeChip,OutlineDiskChangeSheet} from './src/renderer/src/components/OutlineDiskChangeBar.tsx'
-import OutlineMergeSheet from './src/renderer/src/components/OutlineMergeSheet.tsx'
-import SlideMergeCards from './src/renderer/src/components/SlideMergeCards.tsx'
-import SlideDiskReview from './src/renderer/src/components/SlideDiskReview.tsx'
+import {OutlineDiskChangeChip,OutlineDiskChangeSheet,OutlineRecoveryRetryNotice} from './src/renderer/src/components/OutlineDiskChangeBar.tsx'
+import OutlineDiskReview from './src/renderer/src/components/OutlineDiskReview.tsx'
 import Inspector from './src/renderer/src/components/Inspector.tsx'
 import {panelEdit} from './src/renderer/src/components/rightPanelDesigns.ts'
-import {singleSlideDiskReview} from './src/renderer/src/lib/slideDiskReview.ts'
-window.tw={shell:{showInFolder:async path=>{window.revealed=path;return true}},slide:{renderPreview:async()=>null},talk:{planSlideMerge:p=>window.ipcPlan(p),applySlideMerge:(p,g,c)=>window.ipcApply(p,g,c),waitForSlideMerge:(p,g)=>window.ipcWaitForMerge(p,g),slideMergePictures:async()=>({}),readOutline:(p)=>window.ipcRead(p),writeOutline:(p,t,o)=>window.ipcWrite(p,t,o),outlineDiskVersion:p=>window.ipcDisk(p),acceptOutlineDiskVersion:(p,h,o)=>window.ipcAccept(p,h,o),preserveOutlineMerge:(p,s)=>window.failRecovery?Promise.resolve(null):window.ipcPreserve(p,s),outlineRecovery:p=>window.ipcRecovery(p),discardOutlineRecovery:p=>window.ipcClear(p),discardRemovedOutline:p=>window.ipcClear(p),onOutlineChangedOnDisk:fn=>{window.diskEvent=fn;return()=>{window.diskEvent=null}}},vault:{onTalkMetaUpdated:()=>()=>{}},workFiles:{list:async()=>null},icons:{svg:async()=>null}}
+window.tw={shell:{showInFolder:async path=>{window.revealed=path;return true}},slide:{renderPreview:async()=>null},talk:{planSlideMerge:p=>window.ipcPlan(p),applySlideMerge:(p,g,c)=>window.ipcApply(p,g,c),waitForSlideMerge:(p,g)=>window.ipcWaitForMerge(p,g),slideMergePictures:(p,g,s)=>window.ipcMergePictures(p,g,s),readOutline:(p)=>window.ipcRead(p),writeOutline:(p,t,o)=>window.ipcWrite(p,t,o),outlineDiskVersion:p=>window.ipcDisk(p),acceptOutlineDiskVersion:(p,h,o)=>window.ipcAccept(p,h,o),preserveOutlineMerge:(p,s)=>window.failRecovery?Promise.resolve(null):window.ipcPreserve(p,s),outlineRecovery:p=>window.retryOffer??window.ipcRecovery(p),outlineRecoveryPending:async()=>window.recoveryPending===true,onOutlineRecoveryRetryChanged:fn=>{window.retryEvent=fn;return()=>{window.retryEvent=null}},discardOutlineRecovery:p=>window.ipcClear(p),discardRemovedOutline:p=>window.ipcClear(p),onOutlineChangedOnDisk:fn=>{window.diskEvent=fn;return()=>{window.diskEvent=null}}},vault:{onTalkMetaUpdated:()=>()=>{}},workFiles:{list:async()=>null},icons:{svg:async()=>null}}
 function Fixture(){
  const read=useRef(null),replace=useRef(null),cmd=useRef(null)
  const [content,setContent]=useState(window.source),[showPicture,setShowPicture]=useState(false)
@@ -76,8 +78,7 @@ function Fixture(){
  const row=compiled?.rows[compiled.index]
  window.compiledPicture=compiled;window.outlineContent=content
  const guard=useOutlineDiskChange({activeOutlinePath:window.outlinePath,readDoc:()=>read.current?.({authoredOnly:true})??null,replaceDoc:(t,o)=>replace.current?.(t,o)??null,saveBuffer:()=>cmd.current.forceSave(),flush:()=>cmd.current.flushSave(),settle:s=>cmd.current.settleSave(s),forceSave:s=>cmd.current.forceSave(s),cancelDebouncedSave:p=>cmd.current.cancelDebouncedSave(p),onDiscardTalk:()=>{}})
- const preview=guard.mergeReview && singleSlideDiskReview(guard.mergeReview)
- window.guard=guard;window.replace=(t,o)=>replace.current?.(t,o);window.read=()=>read.current?.();window.commands=cmd;window.openPicture=()=>setShowPicture(true)
+ window.guard=guard;window.replace=(t,o)=>replace.current?.(t,o);window.read=options=>read.current?.(options);window.commands=cmd;window.openPicture=()=>setShowPicture(true)
  return <><Editor talk={{outlinePath:window.outlinePath,path:'/',slug:'fixture',title:'Fixture'}} content={window.source} viewMode="markdown" onContentChange={text=>setContent(text)} registerReadDoc={fn=>read.current=fn} registerReplaceDoc={fn=>replace.current=fn} registerEditorCommands={c=>cmd.current=c}/>
  {row&&<Inspector talk={{outlinePath:window.outlinePath}} outlineContent={content} compiledSlides={compiled.rows}
    activeIndex={compiled.index} headingLine={row.source_line} triggerFindings={[]} centrePreview page={panelPage} onPageChange={setPanelPage}
@@ -85,13 +86,8 @@ function Fixture(){
      const doc=read.current()
      if(doc?.text===content) replace.current?.(panelEdit(doc.text,slide,design,layout),{ownUndoStep:true})
    }}/>}
- {guard.change&&<OutlineDiskChangeChip change={guard.change} busy={guard.busy} onChoose={guard.choose}/ >}{guard.sheet&&<OutlineDiskChangeSheet change={guard.sheet} onAnswer={guard.answerSheet}/ >}{guard.mergeReview&&window.pictureReview&&preview
-   ? <SlideDiskReview path={window.outlinePath} review={guard.mergeReview} change={preview} busy={guard.busy}
-       keep={()=>guard.applyMerge(guard.mergeReview.generation,{})} putBack={()=>guard.applyMerge(guard.mergeReview.generation,{},'put-back')} close={guard.dismissMerge}/>
-   : guard.mergeReview&&<OutlineMergeSheet key={guard.mergeReview.generation} review={guard.mergeReview} busy={guard.busy} onApply={()=>guard.applyMerge(guard.mergeReview.generation,{})} onDismiss={guard.dismissMerge}/>}
- {guard.slideReview&&<SlideMergeCards key={guard.slideReview.generation} path={window.outlinePath} title="Fixture" review={guard.slideReview}
-   busy={guard.busy} saving={guard.savingMerge} stillWriting={guard.stillWritingMerge} dismissible={guard.slideReviewDismissible} stale={guard.slideReviewStale} error={guard.slideReviewError} wholeTalk={guard.slideReviewWholeTalk}
-   onApply={guard.applySlideReview} onDismiss={guard.dismissMerge} onRefresh={guard.refreshSlideReview}/>}</>
+ {guard.recoveryPending&&<OutlineRecoveryRetryNotice/>}
+ {guard.change&&<OutlineDiskChangeChip change={guard.change} busy={guard.busy} onChoose={guard.choose}/ >}{guard.sheet&&<OutlineDiskChangeSheet change={guard.sheet} onAnswer={guard.answerSheet}/ >}<OutlineDiskReview guard={guard} path={window.outlinePath} title="Fixture"/></>
 }
 window.toasts=[];window.addEventListener('tw-toast',event=>window.toasts.push(event.detail.message))
 window.view=()=>EditorView.findFromDOM(document.querySelector('.cm-editor'))
@@ -114,6 +110,16 @@ window.mount=()=>createRoot(document.getElementById('root')).render(<Fixture/>)
   await page.exposeFunction('ipcApply', (p,g,c) => {
     if (removeAtApply) { unlinkSync(p); removeAtApply = false }
     return slideMerge.apply('window', p, g, c)
+  })
+  await page.exposeFunction('ipcMergePictures', async (p, generation, side) => {
+    const source = slideMerge.pictureSource('window', p, generation, side)
+    if (!source?.lines.length) return {}
+    const model = await prepareSource(p, source.text, 'Merge fixture', statSync(p), undefined, { projectionsOnly: true })
+    const rows = buildPerSlideProjections(model, 'merge-fixture')
+    // Electron rasterisation is outside this DOM harness. Supply an image only
+    // for rows the actual compiler found at main's authorised source lines.
+    const pixel = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7'
+    return Object.fromEntries(rows.filter(row => source.lines.includes(row.source_line)).map(row => [row.source_line, pixel]))
   })
   await page.exposeFunction('ipcWaitForMerge', (p,g) => slideMerge.waitForWrite('window', p, g))
   await page.exposeFunction('ipcAccept', (p,h,o) => guard.accept('window',p,h,o))
@@ -167,11 +173,26 @@ window.mount=()=>createRoot(document.getElementById('root')).render(<Fixture/>)
   await page.addStyleTag({content:'.tw-disk-chip{position:fixed;right:10px;bottom:10px}'})
   await page.evaluate(({path,base})=>{window.outlinePath=path;window.source=base;window.mount()}, {path,base})
   await page.waitForFunction(()=>window.read()?.base?.includes('alpha'))
+  await page.evaluate(() => { window.recoveryPending = true; window.retryEvent() })
+  const retryNotice = page.getByTestId('outline-recovery-pending')
+  await retryNotice.waitFor({ state: 'visible' })
+  assert.match(await retryNotice.textContent(), /will keep trying/)
+  assert.equal(await page.evaluate(() => window.read().text), base)
+  await page.evaluate(() => {
+    window.retryOffer = { id: 'retry-offer', text: 'recovered after retry', savedAt: Date.now(), canRestore: false }
+    window.recoveryPending = false
+    window.retryEvent()
+  })
+  await retryNotice.waitFor({ state: 'hidden' })
+  await page.getByRole('button', { name: 'Save my text as a copy' }).waitFor({ state: 'visible' })
+  await page.evaluate(() => { window.retryOffer = null })
+  await page.getByRole('button', { name: 'Discard', exact: true }).click()
+  await page.waitForFunction(() => !window.guard.change && !window.guard.busy)
   const external = async text => { writeFileSync(path,text); await guard.check(path) }
   const edit = async (before,after) => page.evaluate(({before,after})=>{const v=window.view(),at=v.state.doc.toString().indexOf(before);v.dispatch({changes:{from:at,to:at+before.length,insert:after}})}, {before,after})
   const keepReady = async () => {
     await page.waitForFunction(()=>window.guard.mergeReview && !window.guard.busy)
-    await page.getByRole('button',{name:'Keep the changes',exact:true}).click()
+    await page.getByRole('button',{name:/^Keep the changes?$/}).click()
   }
   const cards = page.locator('dialog.merge-cards[open]')
   const apply = () => cards.getByRole('button', { name: 'Apply to the file', exact: true })
@@ -179,16 +200,143 @@ window.mount=()=>createRoot(document.getElementById('root')).render(<Fixture/>)
   const chooseWindow = () => cards.getByRole('button', { name: "Keep this window's version", exact: true }).click()
   const chooseDisk = () => cards.getByRole('button', { name: 'Take the disk version', exact: true }).click()
   const closed = () => page.waitForFunction(() => !window.guard.change && !window.guard.busy && !window.guard.slideReview)
-  const fresh = async () => {
+  const fresh = async (source = base) => {
     // page.reload bypasses the app's guarded leave; settle a cleared change's save before reset.
     await page.evaluate(async()=>{await window.settled();if(!window.guard.change)await window.commands.current.flushSave();await window.settled()})
-    writeFileSync(path,base)
+    writeFileSync(path,source)
     await page.reload()
     await page.addStyleTag({content:readFileSync(join(import.meta.dirname,'../src/renderer/src/styles.css'),'utf8').replace(/^@import[^;]+;/gm,'')})
     await page.addStyleTag({content:'.tw-disk-chip{position:fixed;right:10px;bottom:10px}'})
-    await page.evaluate(({path,base})=>{window.outlinePath=path;window.source=base;window.mount()}, {path,base})
+    await page.evaluate(({path,source})=>{window.outlinePath=path;window.source=source;window.mount()}, {path,source})
     await page.waitForFunction(()=>window.read()?.base?.includes('alpha'))
   }
+  const fallback = page.locator('dialog.outline-merge-sheet[open]')
+  const cleanReviewButton = () => cards.getByRole('button', { name: /^Keep the changes?$/ })
+  const expectCleanCards = async (source, disk, check) => {
+    await fresh(source)
+    const count = writes
+    await external(disk)
+    await cards.waitFor({ timeout: 2400 })
+    await check()
+    await cleanReviewButton().click()
+    await closed()
+    assert.equal(writes, count, 'clean review adopts the disk snapshot without a write')
+    assert.equal(readFileSync(path, 'utf8'), disk)
+    assert.equal(await page.evaluate(() => window.read().text), disk.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n'))
+  }
+  const frontMatter = '---\ntitle: "Fixture: opening"\nauthor: Fixture\noutline_version: 2\n---\n\n'
+  const withDetails = frontMatter + base
+  const regressions = {
+    'clean multi-slide changes show both paired cards': async () => {
+      await expectCleanCards(base, base.replace('alpha', 'first outside edit').replace('beta', 'second outside edit'), async () => {
+        assert.equal(await cards.locator('article[data-merge-key]').count(), 2)
+        await cards.getByRole('img', { name: 'One — This window', exact: true }).waitFor({ timeout: 2400 })
+        await cards.getByRole('img', { name: 'One — On disk', exact: true }).waitFor({ timeout: 2400 })
+        assert.match(await cards.locator('[data-merge-key="id:a"] .merge-cards-diff pre').innerText(), /first outside edit/)
+      })
+    },
+    'title and subtitle writes show only the changed front-matter fields': async () => {
+      const disk = editFrontmatterText(withDetails, [{ key: 'title', value: 'Fixture' }, { key: 'subtitle', value: 'Opening' }])
+      await expectCleanCards(withDetails, disk, async () => {
+        const details = cards.getByRole('region', { name: 'Talk details' })
+        assert.match(await details.innerText(), /Title[\s\S]*Fixture: opening[\s\S]*Fixture/)
+        assert.match(await details.innerText(), /Subtitle[\s\S]*Opening/)
+        assert.doesNotMatch(await details.innerText(), /Author|outline_version|Text before the first slide changed/)
+        assert.deepEqual(await details.getByRole('columnheader').allTextContents(), ['Field', 'In this window', 'On disk'])
+        assert.equal(await details.getByRole('table').locator('del, ins').count(), 0)
+        const title = details.getByRole('row', { name: /^Title / })
+        assert.deepEqual(await title.getByRole('cell').allTextContents(), ['Fixture: opening', 'Fixture'])
+        assert.equal(await cards.locator('article[data-merge-key]').count(), 0)
+      })
+    },
+    'a change before the first slide is visible alongside changed fields': async () => {
+      const disk = editFrontmatterText(withDetails, [{ key: 'subtitle', value: 'Opening' }]).replace('# Talk', '# Updated talk heading')
+      await expectCleanCards(withDetails, disk, async () => {
+        const details = cards.getByRole('region', { name: 'Talk details' })
+        assert.equal(await details.getByRole('row', { name: /^Subtitle / }).count(), 1)
+        assert.equal(await details.getByText('Text before the first slide changed', { exact: true }).isVisible(), true)
+        assert.equal(await details.locator('details').getAttribute('open'), null)
+      })
+    },
+    'an empty stamped heading still pairs by slide ID': async () => {
+      const disk = withDetails.replace('## One\n{id=a}', '## \n{id=a}')
+      await expectCleanCards(withDetails, disk, async () => {
+        const row = cards.locator('[data-merge-key="id:a"]')
+        assert.equal(await row.count(), 1)
+        await row.getByRole('img', { name: 'Untitled slide — On disk', exact: true }).waitFor({ timeout: 2400 })
+        assert.match(await row.locator('.merge-cards-diff pre del').allTextContents().then(parts => parts.join('')), /One/)
+        assert.equal(await cards.locator('article[data-merge-key]').count(), 1)
+      })
+    },
+    'a large unpairable outline does not mark its common header or body as deleted': async () => {
+      const source = withDetails.replace('## Two\n{id=b}', '## Two\n{id=a}') + Array.from({ length: 530 }, (_, i) => `- Common line ${i}\n`).join('')
+      await fresh(source)
+      await external(source.replace('- alpha', '- disk edit').replace('Common line 528', 'another disk edit'))
+      await fallback.waitFor({ timeout: 2400 })
+      const deleted = await fallback.locator('.tw-review-diff del').allTextContents()
+      assert.doesNotMatch(deleted.join(''), /title:|Common line 0/)
+      assert.match(deleted.join(''), /alpha/)
+      assert.match(deleted.join(''), /Common line 528/)
+      assert.match(await fallback.innerText(), /same slide ID/)
+    },
+    'formatting-only fallback labels BOM and line endings without striking out text': async () => {
+      await fresh(withDetails)
+      await external('\uFEFF' + withDetails.replaceAll('\n', '\r\n'))
+      await fallback.waitFor({ timeout: 2400 })
+      const diff = fallback.locator('.tw-review-diff')
+      assert.match(await diff.innerText(), /BOM/)
+      assert.match(await diff.innerText(), /LF[\s\S]*CRLF/)
+      assert.doesNotMatch((await diff.locator('del').allTextContents()).join(''), /title:|author:/)
+      assert.match(await fallback.innerText(), /formatting/)
+    },
+    'the source diff exposes trailing spaces in an unpairable outline': async () => {
+      const source = withDetails.replace('## Two\n{id=b}', '## Two\n{id=a}')
+      await fresh(source)
+      const count = source.split('\n').filter(line => /\S$/.test(line)).length
+      await external(source.replace(/(?<=\S)\n/g, '  \n').replace('- alpha  \n', '- alpha\t\n'))
+      await fallback.waitFor({ timeout: 2400 })
+      const diff = await fallback.locator('.tw-review-diff').innerText()
+      assert.match(diff, new RegExp(`Trailing whitespace changed on ${count} lines`))
+      assert.match(diff, /1, 2, 3/)
+      assert.match(diff, /2 trailing spaces/)
+      assert.equal((diff.match(/Trailing whitespace changed/g) ?? []).length, 1)
+      assert.doesNotMatch((await fallback.locator('.tw-review-diff del').allTextContents()).join(''), /alpha/)
+    },
+    'review preparation errors open an explained, read-only fallback for dirty windows': async () => {
+      await fresh(withDetails)
+      await edit('alpha', 'window text')
+      const incoming = withDetails.replace('alpha', 'outside text')
+      failPlanRead = true
+      try {
+        await external(incoming)
+        await fallback.waitFor({ timeout: 2400 })
+        assert.match(await fallback.innerText(), /could not prepare the slide cards/)
+        assert.match((await fallback.locator('.tw-review-diff del').allTextContents()).join(''), /window text/)
+        assert.equal(await fallback.getByRole('button', { name: 'Keep the changes' }).count(), 0)
+        assert.equal(readFileSync(path, 'utf8'), incoming)
+        assert.match(await page.evaluate(() => window.read().text), /window text/)
+      } finally {
+        failPlanRead = false
+      }
+      await fallback.getByRole('button', { name: 'Stay here', exact: true }).click()
+      await page.getByRole('button', { name: 'Review merge', exact: true }).click()
+      await cards.waitFor({ timeout: 2400 })
+      assert.match(await cards.locator('[data-merge-key="id:a"] .merge-cards-diff pre').innerText(), /outside text/)
+      assert.equal(await apply().isDisabled(), true, 'retry still requires a choice for the competing edit')
+    },
+  }
+  const failedRegressions = []
+  for (const [name, check] of Object.entries(regressions)) {
+    try {
+      await check()
+      console.log(`PASS ${name}`)
+    } catch (error) {
+      console.error(`FAIL ${name}\n${error.message.slice(0, 400)}`)
+      failedRegressions.push(name)
+    }
+  }
+  assert.deepEqual(failedRegressions, [])
+  await fresh()
   // Drive the review's command through the real editor, with no existing sheet involved.
   for (const lateChange of [true, false]) {
     await fresh()
@@ -501,7 +649,6 @@ window.mount=()=>createRoot(document.getElementById('root')).render(<Fixture/>)
   assert.match(readFileSync(path,'utf8'),/mine stale watcher/)
   // CA2: after putting back a clean slide, the same external bytes must open a new review.
   await fresh()
-  await page.evaluate(()=>{window.pictureReview=true})
   const recurringSlideEdit=base.replace('- alpha','- outside icon {icon=lucide:circle}')
   for (const decision of ['Put it back', 'Keep the change']) {
     const beforeWrites=writes
@@ -511,8 +658,9 @@ window.mount=()=>createRoot(document.getElementById('root')).render(<Fixture/>)
     assert.equal(await page.evaluate(()=>window.read().text),base,'the editor must hold its old bytes during review')
     assert.equal(readFileSync(path,'utf8'),recurringSlideEdit,'opening review cannot write the talk')
     assert.equal(writes,beforeWrites)
-    assert.match(await dialog.locator('.tw-review-diff del').innerText(),/alpha/)
-    assert.match(await dialog.locator('.tw-review-diff ins').innerText(),/outside icon/)
+    await dialog.getByRole('button',{name:'Show full text',exact:true}).click()
+    assert.match(await dialog.locator('.tw-review-diff del').allTextContents().then(parts => parts.join('')),/alpha/)
+    assert.match(await dialog.locator('.tw-review-diff ins').allTextContents().then(parts => parts.join('')),/outside icon/)
     await dialog.getByRole('button',{name:decision,exact:true}).click()
     await page.waitForFunction(()=>!window.guard.change&&!window.guard.mergeReview&&!window.guard.busy)
     const expected=decision==='Put it back'?base:recurringSlideEdit

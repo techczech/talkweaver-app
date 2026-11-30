@@ -4,21 +4,28 @@ import { useEffect, useMemo, useState, useSyncExternalStore } from 'react'
 import { extractImageRefs } from '../../../shared/slide-handling/image-refs'
 
 // ── The query ──
-type QuerySource = 'quick' | 'detail'
+type QuerySource = 'quick' | 'detail' | 'regex'
 let current: { talk: string; query: string; source: QuerySource } = { talk: '', query: '', source: 'quick' }
+let regexQuery = { talk: '', query: '' }
 const queryListeners = new Set<() => void>()
 const subscribeQuery = (l: () => void): (() => void) => { queryListeners.add(l); return () => { queryListeners.delete(l) } }
-const getQuery = (): typeof current => current
+const getQuery = () => current
+const getRegexQuery = () => regexQuery
 
 export function setSlideQuery(talk: string, query: string, source: QuerySource = 'quick'): void {
-  if (current.talk === talk && current.query === query && current.source === source) return
-  current = { talk, query, source }
+  if (source === 'regex') {
+    if (regexQuery.talk === talk && regexQuery.query === query) return
+    regexQuery = { talk, query }
+  } else {
+    if (current.talk === talk && current.query === query && current.source === source) return
+    current = { talk, query, source }
+  }
   queryListeners.forEach((l) => l())
 }
 
 /** The query typed in the outline's or the grid's search box (the same string in both). Another talk starts empty. */
 export function useSlideQuery(talk: string, source: QuerySource = 'quick'): [string, (query: string) => void] {
-  const snap = useSyncExternalStore(subscribeQuery, getQuery)
+  const snap = useSyncExternalStore(subscribeQuery, source === 'regex' ? getRegexQuery : getQuery)
   return [snap.talk === talk ? snap.query : '', (q) => setSlideQuery(talk, q, source)]
 }
 
@@ -35,21 +42,22 @@ export function useSlideThumbs(): ReadonlyArray<string | null> | null {
   return useSyncExternalStore(subscribeThumbs, () => thumbs)
 }
 
-export function slideQuery(talk: string): string {
-  return current.talk === talk ? current.query : ''
+export function slideQuery(talk: string, regex = false): string {
+  const entry = regex ? regexQuery : current
+  return entry.talk === talk ? entry.query : ''
 }
 
 /** Subscribe only to whether the last revealed occurrence still belongs to the current query. */
-export function useSlideQueryMatches(talk: string, query: string | undefined): boolean {
-  return useSyncExternalStore(subscribeQuery, () => query !== undefined && slideQuery(talk) === query)
+export function useSlideQueryMatches(talk: string, query: string | undefined, regex = false): boolean {
+  return useSyncExternalStore(subscribeQuery, () => query !== undefined && slideQuery(talk, regex) === query)
 }
 
 export function fromDetailSearch(talk: string): boolean {
   return current.talk === talk && current.source === 'detail'
 }
 
-export function useSlideSearchActive(talk: string): boolean {
-  return useSyncExternalStore(subscribeQuery, () => Boolean(slideQuery(talk).trim()))
+export function useSlideSearchActive(talk: string, regex = false): boolean {
+  return useSyncExternalStore(subscribeQuery, () => Boolean(slideQuery(talk).trim() || (regex && slideQuery(talk, true))))
 }
 
 // ── Picture text, asked for only while a search is active ──

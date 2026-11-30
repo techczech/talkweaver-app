@@ -1,4 +1,5 @@
 // Hidden source Electron; every runtime write is confined to the integration fixture.
+import { evaluateMain, runInMain } from './lib/main-process-evaluate.mjs'
 import assert from 'node:assert/strict'
 import { showTalkView } from './lib/talklist.mjs'
 import { createAppScratch, launchApp } from './lib/launch-app.mjs'
@@ -21,11 +22,11 @@ try {
  assert.equal(JSON.parse(readFileSync(join(userData,'config.json'))).vaultRoot,vault)
  const env={...process.env,HOME:home,TMPDIR:join(fixture,'tmp'),NODE_COMPILE_CACHE:join(fixture,'compile-cache'),TW_E2E:'1',TW_REC_TEST:'1',TW_E2E_TRASH_DIR:join(fixture,'trash')};delete env.ELECTRON_RUN_AS_NODE
  app=(await launchApp({ scratch: appScratch, userData, env, args: ['.', '--use-mock-keychain'] })).app
- assert.equal(await app.evaluate(({app})=>app.getPath('userData')),userData);assert(await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows().every(w=>!w.isVisible())));pass('fixture config confirmed before launch; actual userData path and hidden windows confirmed')
+ assert.equal(await evaluateMain(app, ({app})=>app.getPath('userData')),userData);assert(await evaluateMain(app, ({BrowserWindow})=>BrowserWindow.getAllWindows().every(w=>!w.isVisible())));pass('fixture config confirmed before launch; actual userData path and hidden windows confirmed')
  const page=await app.firstWindow()
  const start=page.getByRole('region',{name:'Vault Explorer',exact:true})
  const initialTalk=start.getByRole('button',{name:'Set aside fixture',exact:true});await initialTalk.waitFor()
- const menuEntry=await app.evaluate(({Menu})=>{const find=items=>{for(const item of items){if(item.label==='Vault Explorer')return item;const nested=item.submenu&&find(item.submenu.items);if(nested)return nested}};const item=find(Menu.getApplicationMenu().items);if(!item)return false;item.click();return true})
+ const menuEntry=await runInMain(app, ({Menu})=>{const find=items=>{for(const item of items){if(item.label==='Vault Explorer')return item;const nested=item.submenu&&find(item.submenu.items);if(nested)return nested}};const item=find(Menu.getApplicationMenu().items);if(!item)return false;item.click();return true})
  assert(menuEntry)
  await page.waitForFunction(()=>document.activeElement?.getAttribute('aria-label')==='Search talks')
  pass('actual registry-derived native menu focuses Explorer search before a talk is selected')
@@ -71,9 +72,9 @@ try {
  assert(readFileSync(moved,'utf8').includes('post move typing'));pass('real folder creation and active-talk move preserve latest text; adopted editor accepts typing and saves at destination')
 
  const secondWindow=app.waitForEvent('window');await page.evaluate(()=>window.tw.windows.open());const second=await secondWindow
- await second.waitForFunction(()=>Boolean(window.tw?.windows));const claim=await second.evaluate(path=>window.tw.windows.claimTalk(path),moved);assert.equal(claim.ok,false);assert(await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows().every(w=>!w.isVisible())));await second.close();pass('actual second hidden editor window cannot claim the talk already held by the adopted editor')
+ await second.waitForFunction(()=>Boolean(window.tw?.windows));const claim=await second.evaluate(path=>window.tw.windows.claimTalk(path),moved);assert.equal(claim.ok,false);assert(await evaluateMain(app, ({BrowserWindow})=>BrowserWindow.getAllWindows().every(w=>!w.isVisible())));await second.close();pass('actual second hidden editor window cannot claim the talk already held by the adopted editor')
  const vaults=await page.evaluate(()=>window.tw.vault.galleryCatalogue(8123));const id=vaults.vaults[0].id
  const inventory=await page.evaluate(vaultId=>window.tw.vault.galleryInventory({vaultId,relativePath:'',generation:Date.now()+10000,recursive:true,confirmedRoot:true}),id)
  writeFileSync(join(evidence,'electron-inventory.json'),JSON.stringify(inventory,null,2));assert(['complete','partial'].includes(inventory.state));assert(inventory.counted>0);pass('actual Electron IPC and native utility complete explicit fixture-root inventory with nonzero checked entries')
 
-}catch(error){console.error(error);throw error}finally {if(app)await app.evaluate(({app})=>app.exit(0)).catch(()=>{});await appScratch.closeApp(app).catch(()=>{});writeFileSync(join(evidence,'electron-results.json'),JSON.stringify(results,null,2))}
+}catch(error){console.error(error);throw error}finally {if(app)await runInMain(app, ({app})=>app.exit(0)).catch(()=>{});await appScratch.closeApp(app).catch(()=>{});writeFileSync(join(evidence,'electron-results.json'),JSON.stringify(results,null,2))}

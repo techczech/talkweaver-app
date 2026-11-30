@@ -11,6 +11,7 @@
 //   (e) after recorded stop, the "change" demotion control persists kind=rehearsal.
 //
 // Run: cd talk-weaver && npm run build >/dev/null 2>&1 && node e2e/diagnose-recording.mjs
+import { runInMain } from './lib/main-process-evaluate.mjs'
 import { _electron as electron } from 'playwright'
 import { ensureFreshBuild } from './lib/ensure-fresh-build.mjs'
 import { fileURLToPath } from 'url'
@@ -128,7 +129,7 @@ async function requestClose(pres) {
     window.__twRequestCloseToken = value
   }, token).catch(() => {})
   const closed = pres.waitForEvent('close', { timeout: 650 }).then(() => true).catch(() => false)
-  await app.evaluate(async ({ BrowserWindow }, value) => {
+  await runInMain(app, async ({ BrowserWindow }, value) => {
     const presenters = BrowserWindow.getAllWindows().filter((win) =>
       !win.isDestroyed() && win.webContents.getURL().includes('-present.html')
     )

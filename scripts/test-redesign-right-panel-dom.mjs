@@ -146,7 +146,7 @@ try {
       })
       if (findPanel) bundle.onLoad({ filter: /inTalkSearch\.ts$/ }, ({ path }) => {
         const source = readFileSync(path, 'utf8')
-        const rebuild = 'if (revision?.text !== text) {'
+        const rebuild = 'if (revision?.text !== text || revision.resolveIcon !== resolveIcon) {'
         assert.ok(source.includes(rebuild))
         return { loader: 'ts', contents: source.replace(rebuild, rebuild +
           ' if (text) globalThis.talkSearchRebuilds = (globalThis.talkSearchRebuilds ?? 0) + 1;') }
@@ -470,13 +470,16 @@ window.showFixtureNotice = level => notify('Fixture ' + level, level, 'fixture-t
     const picker = page.getByRole('dialog', { name: 'Insert icon' })
     const search = picker.getByRole('textbox', { name: 'Search icons' })
     const cross = picker.getByRole('checkbox', { name: 'Cross out' })
-    await search.fill('phone')
-    await search.press('Tab')
-    await page.waitForFunction(() => document.activeElement?.getAttribute('type') === 'checkbox')
-    await cross.press('Space')
     const choice = picker.getByRole('option', { name: 'phone', exact: true })
+    await search.fill('phone')
+    // The search result arrives after the picker's deferred opening focus has settled.
+    await choice.waitFor()
+    await search.press('Tab')
+    await cross.and(picker.locator(':focus')).waitFor()
+    await cross.press('Space')
     await choice.locator('line[data-icon-cross]').waitFor({ state: 'attached' })
     await cross.press('Tab')
+    await search.and(picker.locator(':focus')).waitFor()
     await search.press('Enter')
 
     await picker.waitFor({ state: 'detached' })
@@ -2881,6 +2884,18 @@ window.showFixtureNotice = level => notify('Fixture ' + level, level, 'fixture-t
     const wholeWord = float.getByRole('button', { name: 'Whole word', exact: true })
     assert.equal(await matchCase.getAttribute('aria-pressed'), 'false')
     assert.equal(await wholeWord.getAttribute('aria-pressed'), 'false')
+    const regex = float.getByRole('button', { name: 'Regex', exact: true })
+    assert.equal(await regex.getAttribute('aria-pressed'), 'false')
+    await regex.click()
+    await slideSearch.fill('(')
+    await float.getByRole('status').filter({ hasText: 'Invalid regular expression' }).waitFor()
+    assert.equal(await slideSearch.getAttribute('aria-invalid'), 'true')
+    await slideSearch.fill('Mon(day)')
+    await results.getByText('Monday', { exact: true }).first().waitFor()
+    assert.equal(await slideSearch.getAttribute('aria-invalid'), null)
+    assert.equal(await outlineSearch.inputValue(), 'Monday', 'the sidebar keeps its literal query')
+    await regex.click()
+    assert.equal(await slideSearch.inputValue(), 'Monday', 'turning Regex off returns to the shared literal query')
     await slideSearch.fill('monday')
     await replaceButton.click()
     await float.getByRole('button', { name: 'Replace all 3', exact: true }).waitFor()

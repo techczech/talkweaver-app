@@ -1,4 +1,5 @@
 // Hidden Electron smoke for the app-level shortcut and the guarded writer through real preload IPC.
+import { evaluateMain } from './lib/main-process-evaluate.mjs'
 import assert from 'node:assert/strict'
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -28,7 +29,7 @@ try {
   const fixtureEnv = { ...process.env, TW_E2E: '1' }
   delete fixtureEnv.ELECTRON_RUN_AS_NODE
   app = await electron.launch({ args: ['.', `--user-data-dir=${userData}`], cwd: repo, env: fixtureEnv })
-  assert.equal(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().every(win => !win.isVisible())), true)
+  assert.equal(await evaluateMain(app, ({ BrowserWindow }) => BrowserWindow.getAllWindows().every(win => !win.isVisible())), true)
   const page = await app.firstWindow()
   page.setDefaultTimeout(15_000)
   const errors = []

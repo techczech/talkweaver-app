@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict'
-import { fileURLToPath } from 'node:url'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { build } from 'esbuild'
 import { chromium } from 'playwright'
 import { markSlidePreviewHtml } from '../src/shared/slide-preview.ts'
@@ -7,8 +10,13 @@ import { markSlidePreviewHtml } from '../src/shared/slide-preview.ts'
 const editor = 'https://editor-fixture.test'
 const preview = 'https://preview-fixture.test'
 const pane = '<!doctype html><div id="root"></div><script src="/fixture.js"></script>'
-const deck = markSlidePreviewHtml(`<!doctype html><html><head><meta charset="utf-8"></head><body>
-<main id="stage"><section class="slide" data-id="about">First slide</section><section class="slide" data-id="next">Next slide</section></main>
+const rawDeck = `<!doctype html><html><head><meta charset="utf-8"></head><body>
+<main id="stage">
+<section class="slide" data-id="deck-title">Cover</section>
+<section class="slide" data-id="about">First slide</section>
+<section class="slide" data-id="next">Next slide</section>
+<section class="slide" data-id="deck-thanks">Closing</section>
+</main>
 <script>
 function selectSlide() {
   for (const slide of document.querySelectorAll('.slide')) {
@@ -17,7 +25,8 @@ function selectSlide() {
 }
 selectSlide();
 window.addEventListener('hashchange', selectSlide);
-</script></body></html>`, { localPages: true })
+</script></body></html>`
+const deck = markSlidePreviewHtml(rawDeck, { localPages: true })
 
 const bundle = await build({
   stdin: { loader: 'tsx', resolveDir: fileURLToPath(new URL('../', import.meta.url)), contents: `
@@ -33,6 +42,43 @@ const bundle = await build({
 
 const browser = await chromium.launch({ headless: true })
 try {
+  const scratch = await mkdtemp(join(tmpdir(), 'tw-preview-navigation-'))
+  try {
+    await Promise.all([
+      writeFile(join(scratch, 'editor.html'), pane.replace('/fixture.js', './fixture.js')),
+      writeFile(join(scratch, 'fixture.js'), bundle.outputFiles[0].text),
+      writeFile(join(scratch, 'deck.html'), rawDeck)
+    ])
+    const local = await browser.newPage()
+    try {
+      await local.goto(pathToFileURL(join(scratch, 'editor.html')).href)
+      const url = pathToFileURL(join(scratch, 'deck.html')).href
+      const iframe = local.locator('iframe[title="Inspector live preview"]')
+      const stage = iframe.contentFrame()
+      await local.evaluate(() => {
+        document.addEventListener('load', event => {
+          if (event.target instanceof HTMLIFrameElement) event.target.dataset.fixtureLoaded = 'true'
+        }, true)
+      })
+      await local.evaluate(url => window.showPreview(url), url + '#about')
+      await stage.locator('.slide.active[data-id="about"]').waitFor()
+      await iframe.and(local.locator('[data-fixture-loaded]')).waitFor()
+      await stage.locator('body').evaluate(node => { node.dataset.fixtureDocument = 'original' })
+      for (const id of ['deck-title', 'deck-thanks']) {
+        await local.evaluate(url => window.showPreview(url), url + '#' + id)
+        assert.equal(await iframe.getAttribute('src'), url + '#' + id, 'loaded local decks accept fragment changes')
+        await stage.locator(`.slide.active[data-id="${id}"]`).waitFor()
+        assert.equal(await stage.locator('body').getAttribute('data-fixture-document'), 'original',
+          'the generated slide uses the existing document')
+      }
+    } finally {
+      await local.close()
+    }
+  } finally {
+    await rm(scratch, { recursive: true, force: true })
+  }
+  console.log('PASS a loaded local deck switches to its generated cover and closing slides')
+
   const page = await browser.newPage()
   await page.route(editor + '/**', route => route.request().url().endsWith('/fixture.js')
     ? route.fulfill({ contentType: 'text/javascript', body: bundle.outputFiles[0].text })

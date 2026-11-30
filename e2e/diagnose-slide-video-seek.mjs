@@ -1,4 +1,5 @@
 // Exercise the real, hidden Electron presenter and its paired audience window.
+import { evaluateMain } from './lib/main-process-evaluate.mjs'
 import assert from 'node:assert/strict'
 import { copyFileSync, mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -31,7 +32,7 @@ const current = presenter.frameLocator('#currentPreview > iframe[data-slide-id=c
 const seek = current.getByRole('slider', { name: 'Video position' })
 await seek.waitFor()
 const [audience] = await Promise.all([app.waitForEvent('window'), presenter.keyboard.press('F5')])
-assert(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().every(window => !window.isVisible())))
+assert(await evaluateMain(app, ({ BrowserWindow }) => BrowserWindow.getAllWindows().every(window => !window.isVisible())))
 const projected = audience.locator('#stage .slide.active video')
 await projected.waitFor()
 await presenter.locator('#presenterMediaPlay').click()

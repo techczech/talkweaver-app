@@ -1,4 +1,5 @@
 // Hidden Electron, synthetic large deck only. No real vault or installed app is opened.
+import { evaluateMain, runInMain } from './lib/main-process-evaluate.mjs'
 import assert from 'node:assert/strict'
 import { showSlidesSidebar, openTalkByTitle } from './lib/talklist.mjs'
 import { _electron as electron } from 'playwright'
@@ -66,7 +67,7 @@ try {
   // Real workspace, five successive moves on the large fixture, with one shared undo per move.
   // Fault injection wraps the existing IPC handler, as in diagnose-history: no production seam.
   // A failed FIRST compile still counts as opening; subsequent ordinary typing must wait 900ms.
-  assert.ok(await app.evaluate(({ipcMain}, path) => {
+  assert.ok(await runInMain(app, ({ipcMain}, path) => {
     const handlers = ipcMain._invokeHandlers, compile = handlers?.get('talk:compile')
     if (!compile) return false
     globalThis.__compileSchedule = []
@@ -85,7 +86,7 @@ try {
   const editor = page.locator('[data-view="outline"] .cm-content[contenteditable="true"]')
   await editor.waitFor()
   await page.getByText('Couldn’t compile this talk', {exact:false}).waitFor()
-  const openingCalls = await app.evaluate(() => globalThis.__compileSchedule)
+  const openingCalls = await evaluateMain(app, () => globalThis.__compileSchedule)
   assert.equal(openingCalls.length, 1, 'first opening attempts compilation once even when it fails')
   assert.ok(openingCalls[0].at - openingAt < 900, 'first opening does not incur the typing debounce')
   await editor.focus()
@@ -93,10 +94,10 @@ try {
   const typedAt = Date.now()
   await page.keyboard.insertText(' scheduling regression')
   await page.waitForTimeout(250)
-  assert.equal(await app.evaluate(() => globalThis.__compileSchedule.length), 1,
+  assert.equal(await evaluateMain(app, () => globalThis.__compileSchedule.length), 1,
     'typing outside the grid after a failed first compile stays debounced')
   await page.waitForFunction(() => !document.body.textContent.includes('Couldn’t compile this talk'))
-  const typedCalls = await app.evaluate(() => globalThis.__compileSchedule)
+  const typedCalls = await evaluateMain(app, () => globalThis.__compileSchedule)
   assert.equal(typedCalls.length, 2, 'the pending typed revision eventually compiles once')
   assert.ok(typedCalls[1].at - typedAt >= 450, 'ordinary typing retains the full 450ms debounce')
   console.log('PASS failed first compile then ordinary typing: ' + (typedCalls[1].at - typedAt) + 'ms debounce')
@@ -114,7 +115,7 @@ try {
     // the newest edit until any in-flight compile for this talk replies.
     await page.waitForFunction(() => window.__compileSettledCount === window.__compileCallCount)
     const start=performance.now()
-    const priorCompiles=await app.evaluate(()=>globalThis.__compileSchedule.length)
+    const priorCompiles=await evaluateMain(app, ()=>globalThis.__compileSchedule.length)
     const mutationAt=await card(0).evaluate((s,i)=>{
       const d=[...document.querySelectorAll('.grid-cell')].find(c=>[...c.querySelectorAll('span')].some(x=>x.textContent===`Slide ${i}`))
       const dt=new DataTransfer()
@@ -127,7 +128,7 @@ try {
       return titles.indexOf('Slide 0')===titles.indexOf(`Slide ${i}`)+1 && titles.includes('Slide 0')
     },i)
     await page.waitForFunction(prior => window.__compileCallCount > prior, priorCompiles)
-    const calls=await app.evaluate(()=>globalThis.__compileSchedule)
+    const calls=await evaluateMain(app, ()=>globalThis.__compileSchedule)
     const scheduleMs=calls[priorCompiles].at-mutationAt
     assert.ok(scheduleMs>=0 && scheduleMs<900,
       `deliberate grid movement compiles without the typing debounce (${scheduleMs}ms from drag start)`)
@@ -175,7 +176,7 @@ try {
   await page.evaluate(() => { window.__refreshUpdates=[]; window.__stopRefreshProbe=window.tw.talk.onThumbnailProgress(p=>window.__refreshUpdates.push({id:p.requestId,count:Object.keys(p.thumbnails).length})) })
   await page.getByTitle('Talk menu', { exact: true }).click()
   const rebuildDeadlineMs = 10_000
-  const beforeRefresh=await app.evaluate(()=>globalThis.__compileSchedule.length)
+  const beforeRefresh=await evaluateMain(app, ()=>globalThis.__compileSchedule.length)
   // Hold renderer timers as long as the typing pause until after the compile deadline. A compile
   // that uses that path cannot reach IPC, even when clearing the cache takes longer than 900 ms.
   await page.evaluate(({typingPauseMs,deadlineMs}) => {
@@ -192,7 +193,7 @@ try {
   } finally {
     await page.evaluate(() => { window.__restoreRebuildTimers(); delete window.__restoreRebuildTimers })
   }
-  const rebuildCall=await app.evaluate((_electron,index)=>globalThis.__compileSchedule[index], beforeRefresh)
+  const rebuildCall=await evaluateMain(app, (_electron,index)=>globalThis.__compileSchedule[index], beforeRefresh)
   assert.equal(rebuildCall.text,baseline,'the rebuild requests compilation for the current outline')
   assert.ok(rebuildCall.at-refreshAt<rebuildDeadlineMs,'the rebuild requests compilation within 10 seconds')
   await page.waitForFunction(({selector,count})=>{
@@ -206,12 +207,12 @@ try {
   const firstPreviewImage=page.locator(previewImages).and(page.getByAltText('Slide 0',{exact:true}))
   const imageBefore=await firstPreviewImage.getAttribute('src')
   const rowZero=cold.rows.find(r=>r.slide_id==='s0')
-  await app.evaluate(({BrowserWindow},payload)=>BrowserWindow.getAllWindows().find(w=>!w.isDestroyed()&&w.webContents.getURL().includes('index.html')).webContents.send('talk:thumbnail-progress',payload),{outlinePath,requestId:'expired-request',thumbnails:{[rowZero.render_hash]:'twthumb://wrong/expired.png'}})
+  await runInMain(app, ({BrowserWindow},payload)=>BrowserWindow.getAllWindows().find(w=>!w.isDestroyed()&&w.webContents.getURL().includes('index.html')).webContents.send('talk:thumbnail-progress',payload),{outlinePath,requestId:'expired-request',thumbnails:{[rowZero.render_hash]:'twthumb://wrong/expired.png'}})
   await page.waitForTimeout(100)
   assert.equal(await firstPreviewImage.getAttribute('src'),imageBefore,'expired thumbnail events cannot replace the current slide image')
   await page.evaluate(()=>window.__stopRefreshProbe())
   console.log(`PASS manual rebuild requested compilation in ${rebuildCall.at-refreshAt}ms with typing timers held, displays progressively and ignores an expired request`)
-  assert.ok(await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows().every(w=>!w.isVisible())),'all app and render windows remain hidden')
+  assert.ok(await evaluateMain(app, ({BrowserWindow})=>BrowserWindow.getAllWindows().every(w=>!w.isVisible())),'all app and render windows remain hidden')
   console.log('PASS progressive thumbnails, cache-first delivery, reorder reuse and five large-deck moves/Undo')
 } finally {
   try { await app?.close() } finally { rmSync(scratch,{recursive:true,force:true}) }

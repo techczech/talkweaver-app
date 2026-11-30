@@ -10,6 +10,8 @@ import { captureEntryName, encodeCaptureEntry } from '../compiler/scripts/lib/li
 
 const title = 'Watering trials in the garden'
 const sourceUrl = 'https://example.test/garden/trial-notes'
+const firstViewUrl = 'https://example.test/garden/first-view'
+const firstViewImage = 'assets/live-page-captures/abcdef1234567890.jpg'
 const quote = 'The shaded beds held water through the dry weeks.'
 const paragraph = 'Three volunteers recorded soil moisture before the morning watering round.'
 const mainFile = 'watering.md'
@@ -21,7 +23,7 @@ const capture = {
   viewport: { w: 420, h: 210, zoom: 1 }, scroll: { fx: 0, fy: 0 }
 }
 
-export async function writeResearchReaderFixture(folder) {
+export async function writeResearchReaderFixture(folder, newPageUrl) {
   const research = join(folder, 'research'), assets = join(folder, 'assets')
   mkdirSync(research, { recursive: true })
   mkdirSync(join(assets, 'live-page-captures'), { recursive: true })
@@ -36,6 +38,7 @@ export async function writeResearchReaderFixture(folder) {
     '[Trial notes](https://example.test/garden/trial-notes)', '',
     '![Beds at the start of the trial](beds.svg "Beds at dawn")', '',
     '[Embed: watering.html]', '',
+    ...(newPageUrl ? [`[A new garden page](${newPageUrl})`, ''] : []),
     '| Bed | Moisture |', '| --- | --- |', '| A | 28% |', '| B | 34% |', '',
     '- Check the sheltered beds', '- Measure after sunrise', '- Record the readings'
   ].join('\n'))
@@ -49,7 +52,7 @@ export async function writeResearchReaderFixture(folder) {
 }
 
 export async function researchReaderFixture(page, folder, vaultRoot) {
-  const fixture = await writeResearchReaderFixture(folder)
+  const fixture = await writeResearchReaderFixture(folder, firstViewUrl)
   const { research } = fixture
   const assets = join(folder, 'assets')
   const store = createScratchpadStore(folder)
@@ -66,11 +69,28 @@ export async function researchReaderFixture(page, folder, vaultRoot) {
     writeFileSync(join(assets, 'reader-beds.svg'), Buffer.from(bytes))
     return ['assets/reader-beds.svg']
   })
+  const firstView = { image: firstViewImage, capturedAt: capture.capturedAt }
+  const firstCapture = Promise.withResolvers()
+  let cachedView
+  let captureCount = 0
+  await page.exposeFunction('researchFirstViewFixture', async ({ outlinePath, slideId, pageUrl }) => {
+    assert.equal(join(folder, 'garden-outline.md'), outlinePath)
+    assert.match(slideId, /^[\da-f-]{36}$/)
+    assert.equal(pageUrl, firstViewUrl)
+    assert.doesNotMatch(readFileSync(outlinePath, 'utf8'), new RegExp(slideId))
+    if (!cachedView) {
+      captureCount++
+      copyFileSync(join(folder, capture.image), join(folder, firstViewImage))
+      cachedView = firstView
+      await firstCapture.promise
+    }
+    return cachedView
+  })
   await page.exposeFunction('copyResearchPageFixture', () => {
     copyFileSync(join(research, 'watering.html'), join(assets, 'reader-watering.html'))
     return { ok: true, embedPath: 'assets/reader-watering.html' }
   })
-  return { ...fixture, store }
+  return { ...fixture, store, finishFirstCapture: firstCapture.resolve, captureCount: () => captureCount }
 }
 
 export const researchReaderIpc = `
@@ -83,10 +103,11 @@ Object.assign(window.tw.research, {
       title: 'Archive passage', kind: 'evidence', created: '', by: '', prompt: '', sources: [], artefacts: [],
       body: 'A synthetic archive passage is available to read.', preview: 'A synthetic archive passage.'
     }] } : window.listResearchFixture(input),
+  firstPageView: input => window.researchFirstViewFixture(input),
   copyPage: () => window.copyResearchPageFixture(),
   whereUsed: () => { throw new Error('Used in must never call Scout or the usage IPC') }
 })
-window.tw.objects = { ...window.tw.objects, earlierViews: async () => ({ ok: true, views: ${JSON.stringify([capture])} }) }
+window.tw.objects = { ...window.tw.objects, earlierViews: async (_outline, url) => ({ ok: true, views: url === ${JSON.stringify(sourceUrl)} ? ${JSON.stringify([capture])} : [] }) }
 window.tw.asset.pasteTalkPictures = (_outline, pictures) => window.copyResearchPictureFixture(Array.from(new Uint8Array(pictures[0])))
 let scratchObserver
 Object.assign(window.tw.scratchpad, {
@@ -237,6 +258,32 @@ export async function checkResearchReader(page, outline, fixture, screenshotDire
     await undo.click()
     await section.getByRole('button', { name: button, exact: true }).waitFor()
   }
+  const newPage = part('web page').filter({ hasText: firstViewUrl })
+  const makeNewPage = newPage.getByRole('button', { name: 'Make web page slide', exact: true })
+  await makeNewPage.click()
+  const capturing = newPage.getByRole('button', { name: 'Capturing…', exact: true })
+  try {
+    await capturing.waitFor()
+    assert.equal(await capturing.isDisabled(), true)
+  } finally { fixture.finishFirstCapture() }
+  await usedButton().waitFor()
+  assert.ok(markdown().includes(`[Embed: ${firstViewUrl}]
+<!-- saved views {capture} -->
+`))
+  assert.ok(markdown().includes(`(${firstViewImage}){capture}`))
+  deck = await compile(); slide = inserted(deck)
+  assert.equal(slide.blocks[0].resourceUrl, firstViewUrl)
+  assert.match(rendered(deck, slide.id).html, /embed-saved-views/)
+  await undo.click()
+  await makeNewPage.waitFor()
+  await page.waitForFunction(image => !window.savedFixture.includes(image), firstViewImage)
+  assert.ok(!markdown().includes(firstViewImage), 'one Undo removes the slide and its view reference')
+  await makeNewPage.click()
+  await usedButton().waitFor()
+  assert.ok(markdown().includes(`(${firstViewImage}){capture}`))
+  assert.equal(fixture.captureCount(), 1)
+  await undo.click()
+  await page.waitForFunction(image => !window.savedFixture.includes(image), firstViewImage)
   const list = part('points')
   await list.scrollIntoViewIfNeeded()
   assert.equal(await select('Measure after sunrise'), true)

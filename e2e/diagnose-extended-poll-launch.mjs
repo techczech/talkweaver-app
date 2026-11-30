@@ -1,3 +1,4 @@
+import { evaluateMain, runInMain } from './lib/main-process-evaluate.mjs'
 import assert from 'node:assert/strict'
 import { createAppScratch, launchApp } from './lib/launch-app.mjs'
 import { mkdirSync, writeFileSync } from 'node:fs'
@@ -52,7 +53,7 @@ const app = (await launchApp({
   env: { ...process.env, TW_REC_TEST: '1', TW_LIVE_LOCAL: '1' },
 })).app
 try {
-  await app.evaluate(({ app, BrowserWindow }) => {
+  await runInMain(app, ({ app, BrowserWindow }) => {
     const hide = win => { win.setPosition(-20000, -20000); win.hide() }
     BrowserWindow.getAllWindows().forEach(hide)
     app.on('browser-window-created', (_event, win) => hide(win))
@@ -84,9 +85,9 @@ try {
     await presenter.waitForFunction(() => document.querySelector('#presenterPollChip')?.textContent === 'Poll closed · 0')
   }
   assert.deepEqual(errors, [])
-  assert.ok(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().every(win => !win.isVisible())))
+  assert.ok(await evaluateMain(app, ({ BrowserWindow }) => BrowserWindow.getAllWindows().every(win => !win.isVisible())))
 } finally {
   // This fixture tests poll delivery, not the interactive recording/close workflow.
-  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().forEach(win => win.destroy())).catch(() => {})
+  await runInMain(app, ({ BrowserWindow }) => BrowserWindow.getAllWindows().forEach(win => win.destroy())).catch(() => {})
   await appScratch.closeApp(app)
 }

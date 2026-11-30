@@ -1,9 +1,9 @@
 /** One active capture and a bounded waiting list; an obsolete caller owns its cancellation. */
-export function createEmbedPreviewQueue(
-  capture: (url: string, signal: AbortSignal) => Promise<string | null>,
+export function createEmbedPreviewQueue<T>(
+  capture: (url: string, signal: AbortSignal) => Promise<T | null>,
   maxJobs = 8
 ) {
-  type Job = { url: string; signal?: AbortSignal; controller: AbortController; resolve: (image: string | null) => void; stop: () => void }
+  type Job = { url: string; signal?: AbortSignal; controller: AbortController; resolve: (image: T | null) => void; stop: () => void }
   const waiting: Job[] = []
   let active: Job | null = null
   const drain = async (): Promise<void> => {
@@ -20,7 +20,7 @@ export function createEmbedPreviewQueue(
       void drain()
     }
   }
-  return (url: string, signal?: AbortSignal): Promise<string | null> => {
+  return (url: string, signal?: AbortSignal): Promise<T | null> => {
     if (signal?.aborted || waiting.length + (active ? 1 : 0) >= maxJobs) return Promise.resolve(null)
     return new Promise(resolve => {
       const controller = new AbortController()

@@ -2,6 +2,7 @@
 // style of diagnose-presenter-layers.mjs: hidden Electron, fake devices, a throwaway profile and vault.
 // Never opens the owner's profile. Needs `npm run build` first. Screenshots go to built/slice-3a/shots/.
 //   node e2e/diagnose-recording-panel.mjs
+import { runInMain } from './lib/main-process-evaluate.mjs'
 import { createRequire } from 'node:module'
 import { spawnSync } from 'node:child_process'
 import { _electron as electron } from 'playwright'
@@ -172,7 +173,7 @@ try {
 
   // Export: the save panel is answered with a throwaway path.
   const destination = join(out, 'layered.mp4')
-  await app.evaluate(({ dialog }, file) => { dialog.showSaveDialog = async () => ({ canceled: false, filePath: file }) }, destination)
+  await runInMain(app, ({ dialog }, file) => { dialog.showSaveDialog = async () => ({ canceled: false, filePath: file }) }, destination)
   await tools.getByRole('button', { name: 'Export video…' }).click()
   await tools.getByRole('dialog', { name: 'Export' }).waitFor()
   await tools.getByLabel('Sound only (M4A)').check()
@@ -228,7 +229,7 @@ try {
 
   await tools.getByRole('button', { name: 'Done', exact: true }).click()
   // A failed export: a folder that does not exist.
-  await app.evaluate(({ dialog }, file) => { dialog.showSaveDialog = async () => ({ canceled: false, filePath: file }) }, join(root, 'no-such-folder', 'x.mp4'))
+  await runInMain(app, ({ dialog }, file) => { dialog.showSaveDialog = async () => ({ canceled: false, filePath: file }) }, join(root, 'no-such-folder', 'x.mp4'))
   await tools.getByRole('button', { name: 'Export video…' }).click()
   await tools.getByRole('button', { name: 'Export…' }).click()
   await tools.getByText(/recording and your edits are safe/).waitFor({ timeout: 60000 })

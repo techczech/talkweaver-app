@@ -2,6 +2,8 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { EditorState } from '@codemirror/state'
 import { history, undo } from '@codemirror/commands'
+import { normalizeIconOverrideKey } from '../compiler/scripts/lib/05-icons.mjs'
+import { renderInline } from '../compiler/scripts/lib/00-inline-render.mjs'
 import { createTalkSearchIndex } from '../src/renderer/src/lib/inTalkSearch.ts'
 import { createOutlineMutator } from '../src/renderer/src/lib/outlineMutation.ts'
 import { replaceDocTransaction } from '../src/renderer/src/lib/replaceDocTransaction.ts'
@@ -291,4 +293,116 @@ test('120 slides: keystroke search comes in under 50 ms', () => {
     ' ms · peak thread CPU ' + maxCpu.toFixed(2) + ' ms')
   assert.ok(slowestMedian < 50, 'slowest keystroke median ' + slowestMedian.toFixed(2) + ' ms')
   assert.ok(maxCpu < 50, 'slowest keystroke CPU time ' + maxCpu.toFixed(2) + ' ms')
+})
+
+test('bare HTTP URLs remain findable and only prose is replaced', () => {
+  const source = '## Slide\nNeedle https://needle.test/a(needle)?q=needle&other=1 and HTTP://needle.test/{icon=needle}.'
+  const prepared = createTalkSearchIndex().read(source)
+  const { hits } = prepared.search('needle')
+  assert.equal(hits.length, 6)
+  assert.equal(hits.filter(hit => hit.edit).length, 1)
+  assert.equal(prepared.planReplace(hits, 'new').text, source.replace('Needle', 'new'))
+  assert.equal(prepared.search('https://needle.test/a(needle)?q=needle&other=1').hits.length, 1)
+})
+
+test('Find indexes visible brace text and protects it from Replace', () => {
+  const source = [
+    '## Slide {id=secret}',
+    'Prose: the set {a, b}',
+    '- List: the set {a, b}',
+    '- A literal {this-is-not-a-known-icon}',
+    '- An icon {lucide:brain}',
+    '- Another icon {brain}',
+    '- An explicit icon {icon=hidden}{title=hidden}',
+  ].join('\n')
+  const prepared = createTalkSearchIndex().read(source, undefined, undefined, normalizeIconOverrideKey)
+  const { hits } = prepared.search('{a, b}')
+  assert.equal(hits.filter(hit => hit.context.match === '{a, b}').length, 2)
+  assert.ok(hits.every(hit => !hit.edit))
+  assert.equal(prepared.planReplace(hits, 'new').count, 0)
+  assert.equal(prepared.search('this-is-not-a-known-icon').hits.length, 1)
+  for (const term of ['secret', 'brain', 'hidden']) assert.equal(prepared.search(term).hits.length, 0)
+})
+
+test('Replace refuses contrast separators, indented code and empty poll items', () => {
+  for (const [source, query, replacement, message] of [
+    ['## Slide {contrast}\n- Left item :: Right item', 'item', 'extra :: side', /contrast.*separator/i],
+    ['## Slide\n{contrast=tint}\n- Left x: Right', 'x', ':', /contrast.*separator/i],
+    ['## Slide\nNeedle text', 'needle', '    ', /indented code/i],
+    ['## Slide\n   Needle text', 'needle', '\t', /indented code/i],
+    ['## Slide\n{poll=single}\n- Needle\n- Other', 'needle', '', /poll.*empty/i],
+    ['## Slide {poll=ranking}\n1. x x\n2. Other', 'x', ' ', /poll.*empty/i],
+    ['## Slide {poll=single}\n- Needle {icon=lucide:check}\n- Other', 'needle', '', /poll.*empty/i],
+  ]) {
+    const prepared = createTalkSearchIndex().read(source)
+    const { hits } = prepared.search(query)
+    assert.ok(hits.some(hit => hit.edit))
+    assert.throws(() => prepared.planReplace(hits, replacement), message)
+  }
+  const contrast = createTalkSearchIndex().read('## Slide {contrast}\n- Left :: Right')
+  assert.equal(contrast.planReplace(contrast.search('left').hits, 'Updated').text, '## Slide {contrast}\n- Updated :: Right')
+  const plain = createTalkSearchIndex().read('## Slide\nTime: Needle\n- Needle')
+  assert.equal(plain.planReplace(plain.search('needle').hits, '::').count, 2)
+})
+
+test('regex is opt-in, validates syntax and supports different captures per match', () => {
+  const prepared = createTalkSearchIndex().read('## Slide\nPlot 12, plot 34, plot 56x.\nplot (.')
+  const regex = { regex: true, wholeWord: true }
+  assert.equal(prepared.search('plot (\\d+)').hits.length, 0)
+  assert.match(prepared.search('(', '', regex).error, /invalid regular expression/i)
+  assert.equal(prepared.search('(').hits.length, 1)
+  const run = prepared.search('(plot) (?<number>\\d+)', '', regex)
+  assert.deepEqual(run.hits.map(hit => hit.context.match), ['Plot 12', 'plot 34'])
+  assert.equal(prepared.planReplace(run.hits, '$<number>-$1-$$-$&').text,
+    '## Slide\n12-Plot-$-Plot 12, 34-plot-$-plot 34, plot 56x.\nplot (.')
+  assert.equal(prepared.search('(plot) (\\d+)', '', { ...regex, matchCase: true }).hits.length, 1)
+  assert.equal(prepared.search('^', '', regex).hits.length, 0)
+  const protectedUrl = createTalkSearchIndex().read('## Slide\nType 4 or see https://site.test/Type5.')
+  assert.equal(protectedUrl.search('Type\\s*\\d', '', regex).hits.filter(hit => hit.edit).length, 1)
+})
+
+test('regex searches repeated text without backtracking', () => {
+  const prepared = createTalkSearchIndex().read('## Slide\n' + 'a'.repeat(40_000) + '!')
+  const run = prepared.search('^(a+)+$', '', { regex: true })
+  assert.equal(run.error, undefined)
+  assert.equal(run.hits.length, 0)
+})
+
+test('Replace refuses newly exposed markup and removal of contrast structure', () => {
+  const cases = [
+    ['## Slide\n- Apple {brain} pie', ' pie$', '', true],
+    ['## Title {poll} more', ' more', '', false],
+    ['## Slide\n- Apple pie', 'pie', '{brain}', false],
+    ['## Slide\nApple {icon=brain} pie', ' pie$', '', true],
+    ['## Table {table}\n- Apple {brain} pie\n  - Value', ' pie$', '', true],
+    ['## Slide {contrast}\n- Left :: Right', '::', '', false],
+    ['## Slide {contrast}\n- Left :: Right x: end', '::|x', ':', true]
+  ]
+  for (const [source, query, replacement, regex] of cases) {
+    const prepared = createTalkSearchIndex().read(source, undefined, undefined, normalizeIconOverrideKey)
+    const hits = prepared.search(query, '', { regex }).hits
+    assert.ok(hits.some(hit => hit.edit), source)
+    assert.throws(() => prepared.planReplace(hits, replacement), /structure|separator|icon|attribute/i, source)
+  }
+  const source = '## Slide\n- Apple {not-an-icon-name} pie'
+  const prepared = createTalkSearchIndex().read(source, undefined, undefined, normalizeIconOverrideKey)
+  assert.equal(prepared.planReplace(prepared.search(' pie$', '', { regex: true }).hits, '').text,
+    '## Slide\n- Apple {not-an-icon-name}')
+})
+
+test('regex matches in NFC and substitutes captures with the authored spelling', () => {
+  const prepared = createTalkSearchIndex().read('## Slide\n😀 ŘEŘICH 12.')
+  const run = prepared.search('(?<word>řeřich) (\\d+)', '', { regex: true })
+  assert.equal(run.hits[0]?.context.match, 'ŘEŘICH 12')
+  assert.equal(prepared.planReplace(run.hits, '$2 $<word>').text, '## Slide\n😀 12 ŘEŘICH.')
+  const literal = prepared.search('slide')
+  assert.strictEqual(prepared.search('(?<word>řeřich) (\\d+)', '', { regex: true }), run)
+  assert.strictEqual(prepared.search('slide'), literal)
+})
+
+test('www and email spellings that the slide compiler leaves as prose stay editable', () => {
+  const prose = 'See www.example.org or email a@example.org and <b@example.org>.'
+  assert.doesNotMatch(renderInline(prose), /<a href=/)
+  const prepared = createTalkSearchIndex().read('## Slide\n' + prose)
+  assert.equal(prepared.planReplace(prepared.search('example').hits, 'test').count, 3)
 })

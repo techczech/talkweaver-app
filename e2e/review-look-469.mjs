@@ -1,4 +1,5 @@
 // Look review of PR 469 (redesign slice 4). Hidden Electron, synthetic talks.
+import { evaluateMain, runInMain } from './lib/main-process-evaluate.mjs'
 import assert from 'node:assert/strict'
 import { showSlidesSidebar, openTalkByTitle } from './lib/talklist.mjs'
 import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
@@ -72,21 +73,21 @@ async function run(kind, body) {
     page.on('pageerror', error => { log.page.push(error.message); console.error('PAGEERROR', error.message) })
     page.setDefaultTimeout(8000)
     const setSize = async (w, h) => {
-      await app.evaluate(({ BrowserWindow }, size) => {
+      await runInMain(app, ({ BrowserWindow }, size) => {
         for (const win of BrowserWindow.getAllWindows()) win.setContentSize(size.w, size.h)
       }, { w, h })
       await page.waitForFunction(({ w, h }) => innerWidth === w && innerHeight === h, { w, h })
     }
     const setTheme = async theme => {
-      await app.evaluate(({ nativeTheme }, value) => { nativeTheme.themeSource = value }, theme)
+      await runInMain(app, ({ nativeTheme }, value) => { nativeTheme.themeSource = value }, theme)
       await page.emulateMedia({ colorScheme: theme })
       await page.waitForFunction(value => document.documentElement.dataset.theme === value, theme)
     }
-    const comeBack = () => app.evaluate(({ BrowserWindow }) => { for (const win of BrowserWindow.getAllWindows()) win.emit('focus') })
-    await app.evaluate(({ session }) => {
+    const comeBack = () => runInMain(app, ({ BrowserWindow }) => { for (const win of BrowserWindow.getAllWindows()) win.emit('focus') })
+    await runInMain(app, ({ session }) => {
       session.defaultSession.webRequest.onBeforeRequest({ urls: ['http://*/*', 'https://*/*'] }, (_request, reply) => reply({ cancel: true }))
     })
-    assert.ok(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().every(win => !win.isVisible())))
+    assert.ok(await evaluateMain(app, ({ BrowserWindow }) => BrowserWindow.getAllWindows().every(win => !win.isVisible())))
     await setSize(1440, 900)
     const ctx = { tag: kind === 'new' ? 'N-L1440' : 'O' }
     const shot = async name => { await sleep(350); await page.screenshot({ path: join(out, `${ctx.tag}-${name}.png`) }); log.steps.push(`${ctx.tag}-${name}`) }
@@ -415,8 +416,9 @@ await run('new', async t => {
     await goto('Three priorities')
     const before = disk()
     await outside('95-outside-two', before.replace('- Repair the beds', '- Repair the raised beds').replace('- Tomatoes and beans did well', '- Tomatoes, beans and squash did well'))
-    assert.match(await sheet.locator('.tw-review-diff').innerText(), /raised beds/)
-    assert.match(await sheet.locator('.tw-review-diff ins').allTextContents().then(lines => lines.join('')), /squash/)
+    const diff = sheet.locator('.merge-cards-diff pre, .tw-review-diff')
+    assert.match((await diff.allTextContents()).join(''), /raised beds/)
+    assert.match((await diff.locator('ins').allTextContents()).join(''), /squash/)
     fact('N-J-outside-two-text', (await sheet.innerText().catch(() => 'no sheet')).replace(/\n+/g, ' | ').slice(0, 500))
     await sheet.getByRole('button', { name: 'Keep the changes', exact: true }).click(); await sleep(1800); await shot('96-outside-two-kept')
     fact('N-J-outside-two-kept', disk().includes('raised beds') && disk().includes('squash'))

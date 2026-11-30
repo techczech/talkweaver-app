@@ -1,5 +1,6 @@
 // Hidden Electron, synthetic source. Timing starts in the renderer's input event,
 // and finishes when the corresponding picture has decoded or the stage is ready.
+import { evaluateMain, runInMain } from './lib/main-process-evaluate.mjs'
 import assert from 'node:assert/strict'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
@@ -79,7 +80,7 @@ let app
 let fullResourceReport = false
 try {
   app = await electron.launch({ args: ['.', `--user-data-dir=${profile}`], cwd: root, env })
-  await app.evaluate(({ BrowserWindow, session }) => {
+  await runInMain(app, ({ BrowserWindow, session }) => {
     session.defaultSession.webRequest.onBeforeRequest({ urls: ['http://*/*', 'https://*/*'] }, (_request, reply) => reply({ cancel: true }))
     globalThis.layoutNavigationFailures = []
     for (const win of BrowserWindow.getAllWindows()) {
@@ -89,7 +90,7 @@ try {
       })
     }
   })
-  assert.ok(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().every(win => !win.isVisible())))
+  assert.ok(await evaluateMain(app, ({ BrowserWindow }) => BrowserWindow.getAllWindows().every(win => !win.isVisible())))
   const page = await app.firstWindow()
   page.setDefaultTimeout(20000)
   page.on('pageerror', error => console.error('editor page error', error.message))
@@ -134,7 +135,7 @@ try {
       active: document.querySelector('section.slide.active')?.dataset.id,
       body: document.body.innerText.slice(0, 80), ready: document.readyState
     })).catch(() => null)))
-    const failure = await app.evaluate(async ({ net }, url) => {
+    const failure = await runInMain(app, async ({ net }, url) => {
       const nav = globalThis.layoutNavigationFailures
       if (!url) return { nav }
       try {
@@ -180,7 +181,7 @@ try {
   let talkDesignMs
   const trialRss = {}
   if (stress) {
-    await app.evaluate(({ app, BrowserWindow }, profile) => {
+    await runInMain(app, ({ app, BrowserWindow }, profile) => {
       const editor = BrowserWindow.getAllWindows().find(win => /\/index\.html(?:[?#]|$)/.test(win.webContents.getURL()))
       if (!editor) throw new Error('Could not identify the fixture editor window')
       const count = () => {
@@ -202,7 +203,7 @@ try {
       monitor.unref()
       globalThis.authoringProcesses = { count, before, peak, monitor, usage }
     }, !!profilePath)
-    if (profilePath) await app.evaluate(({ ipcMain }) => {
+    if (profilePath) await runInMain(app, ({ ipcMain }) => {
       const topic = 'layout:variant-thumbnail'
       const handler = ipcMain._invokeHandlers.get(topic)
       globalThis.designSampleTimes = []
@@ -229,7 +230,7 @@ try {
     talkDesignMs = await measure('click', designButton, () => designButton.click(), allSamples)
       .catch(error => { if (!baseline) throw error; return null })
     console.log('Talk Design cards (ms)', JSON.stringify({ allTwelveDecoded: talkDesignMs }))
-    if (profilePath) console.log('Talk Design sample IPC (ms)', JSON.stringify(await app.evaluate(() => globalThis.designSampleTimes)))
+    if (profilePath) console.log('Talk Design sample IPC (ms)', JSON.stringify(await evaluateMain(app, () => globalThis.designSampleTimes)))
     if (!baseline) {
       for (const kind of ['theme', 'titles']) {
         const images = await talkDesign.locator('[data-talk-design-sample="' + kind + '"] img').evaluateAll(nodes => nodes.map(img => img.src))
@@ -257,7 +258,7 @@ try {
           stage.locator('section.slide.active[data-id="' + id + '"] ' + selector).waitFor()])
         trials += 1
         if (trials === 25 || trials === 50) {
-          trialRss[trials] = await app.evaluate(() =>
+          trialRss[trials] = await runInMain(app, () =>
             Math.max(globalThis.authoringProcesses.peak.rss, process.memoryUsage.rss()))
         }
       }
@@ -287,7 +288,7 @@ try {
 
   // Observe the editor's own request. Polling this IPC as a second requester
   // takes over the editor's render and can leave its just-edited picture blank.
-  await app.evaluate(({ ipcMain }, path) => {
+  await runInMain(app, ({ ipcMain }, path) => {
     const handlers = ipcMain._invokeHandlers
     const request = handlers.get('talk:thumbnails')
     let serial = 0
@@ -302,7 +303,7 @@ try {
   }, outlinePath)
   const editor = page.locator('.workspace-slide-text .cm-content[contenteditable="true"]')
   await editor.waitFor()
-  await app.evaluate(startTypingDelayProbe)
+  await runInMain(app, startTypingDelayProbe)
   await page.evaluate(() => {
     window.longTypingTasks = []
     window.typingObserver = new PerformanceObserver(list => {
@@ -321,7 +322,7 @@ try {
   await note.pressSequentially(noteText, { delay: 75 })
   await page.waitForFunction(({ path, note }) => window.tw.talk.readOutline(path).then(text => text.includes(note)),
     { path: outlinePath, note: noteText })
-  const main = summariseTypingDelay(await app.evaluate(() => globalThis.finishTypingDelayProbe()))
+  const main = summariseTypingDelay(await runInMain(app, () => globalThis.finishTypingDelayProbe()))
   for (const stall of main.journalStalls) {
     console.warn('Editor recovery journal fsync stalled the main loop. See the editor journal follow-up.', JSON.stringify(stall))
   }
@@ -351,7 +352,7 @@ try {
   }
   await page.waitForFunction(gridPublished, { count: 121, note: noteText }, { timeout: 60_000 })
   if (profilePath) writeFileSync(profilePath + '.grid-before.md', await page.evaluate(() => window.gridThumbnailCompletion.text))
-  await app.evaluate(({ app, BrowserWindow }) => {
+  await runInMain(app, ({ app, BrowserWindow }) => {
     globalThis.gridCaptures = []
     const hook = contents => {
       const capture = contents.capturePage.bind(contents)
@@ -384,7 +385,7 @@ try {
       order.map(([title], index) => [title, String(index + 1).padStart(2, '0')]))
   }
   compare(afterDelete, expected)
-  const capturesAfterDelete = await app.evaluate(() => globalThis.gridCaptures)
+  const capturesAfterDelete = await evaluateMain(app, () => globalThis.gridCaptures)
   const deleteCaptures = capturesAfterDelete.length
   console.log('Grid delete captures', JSON.stringify(capturesAfterDelete))
   if (!baseline) {
@@ -410,19 +411,19 @@ try {
   const order = afterDelete.filter(([title]) => title !== 'Orchard item 3')
   order.splice(order.findIndex(([title]) => title === 'Orchard item 8') + 1, 0, afterDelete.find(([title]) => title === 'Orchard item 3'))
   compare(afterMove, order)
-  const moveCaptures = await app.evaluate(() => globalThis.gridCaptures.length) - deleteCaptures
+  const moveCaptures = await evaluateMain(app, () => globalThis.gridCaptures.length) - deleteCaptures
   if (!baseline) {
     assert.equal(moveCaptures, 0, 'a within-section move reuses the surviving thumbnails')
     assert.deepEqual(afterMove.map(row => row[2]), order.map(row => row[2]))
   }
   console.log('Grid', JSON.stringify({ deleteCaptures, moveCaptures, survivingCards: afterMove.length }))
   if (stress) {
-    const sample = () => app.evaluate(() => {
+    const sample = () => runInMain(app, () => {
       const { count, before, peak } = globalThis.authoringProcesses
       return { now: count(), before, peak }
     })
     const processes = baseline ? await sample() : await waitForAuthoringIdle(sample)
-    await app.evaluate(() => clearInterval(globalThis.authoringProcesses.monitor))
+    await runInMain(app, () => clearInterval(globalThis.authoringProcesses.monitor))
     console.log('50 layout tries and 30 seconds of typing', JSON.stringify({ ...processes, trialRss }))
     const writes = await finishWrites()
     console.log('sampled app-data writes (bytes)', JSON.stringify(writes))
@@ -450,7 +451,7 @@ try {
   }
 } finally {
   if (app && finishWrites && !fullResourceReport) {
-    const processes = await app.evaluate(() => {
+    const processes = await runInMain(app, () => {
       const sample = globalThis.authoringProcesses
       return sample ? { now: sample.count(), before: sample.before, peak: sample.peak } : null
     }).catch(() => null)
@@ -458,7 +459,7 @@ try {
   }
   try {
     if (app && profilePath) {
-      const snapshot = await app.evaluate((_electron, path) => ({
+      const snapshot = await runInMain(app, (_electron, path) => ({
         usage: globalThis.authoringProcesses?.usage,
         memory: process.memoryUsage(),
         path: process.getBuiltinModule('node:v8').writeHeapSnapshot(path)

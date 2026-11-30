@@ -1,5 +1,6 @@
 // One synthetic vault, real compiler/IPC, live editor, capture window, genuinely paired presenter,
 // audience and exported handout. Screenshots and the Markdown result table go to TW_SHOTS_DIR.
+import { evaluateMain, runInMain } from './lib/main-process-evaluate.mjs'
 import assert from 'node:assert/strict'
 import { cpSync, mkdirSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
@@ -149,7 +150,7 @@ try {
   const { app, page } = run
   page.setDefaultTimeout(5500)
   listen(page, 'Workspace')
-  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().forEach(win => win.setContentSize(1440, 900)))
+  await runInMain(app, ({ BrowserWindow }) => BrowserWindow.getAllWindows().forEach(win => win.setContentSize(1440, 900)))
   await openTalkByTitle(page, matrixTitle)
   await mode(page, 'Grid')
   const rows = await page.evaluate(([path, outline]) => window.tw.talk.compile(path, outline), [path, outline])
@@ -338,7 +339,7 @@ try {
     })
   }
 
-  assert.ok(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().every(win => !win.isVisible())), 'all test windows are hidden')
+  assert.ok(await evaluateMain(app, ({ BrowserWindow }) => BrowserWindow.getAllWindows().every(win => !win.isVisible())), 'all test windows are hidden')
 } finally {
   writeResults()
   try { await browser?.close() } finally { await scratch.close() }

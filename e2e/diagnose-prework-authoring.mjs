@@ -6,6 +6,7 @@
 //      session" section, no step rows and no right-answer select: nothing writes the section.
 //   2. Presenting the talk shows no pre-work slide; present from a step starts after the section.
 // TW_SHOTS_DIR=<dir> saves a screenshot of the window per state.
+import { runInMain } from './lib/main-process-evaluate.mjs'
 import { _electron as electron } from 'playwright'
 import { openTalkByTitle } from './lib/talklist.mjs'
 import { ensureFreshBuild } from './lib/ensure-fresh-build.mjs'
@@ -126,7 +127,7 @@ try {
   const waitTitle = async (text) => { for (let wait = 0; wait < 25 && await title() !== text; wait += 1) await page.waitForTimeout(300) }
   const chips = async () => (await page.locator('.tw-inspector-jumplist button').allTextContents()).map((chip) => chip.trim())
 
-  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1440, 900))
+  await runInMain(app, ({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1440, 900))
   await openTalkByTitle(page, 'The current state of AI agents')
   await page.waitForTimeout(3000)
   await page.keyboard.press('Meta+p') // Inspector mode

@@ -9,6 +9,7 @@
 // Editor assertions read CodeMirror's own document; file assertions read the real file.
 //
 // Run: cd talk-weaver && npm run build >/dev/null 2>&1 && node e2e/diagnose-close-freeze.mjs
+import { runInMain } from './lib/main-process-evaluate.mjs'
 import { createAppScratch, launchApp } from './lib/launch-app.mjs'
 import { openTalkByTitle } from './lib/talklist.mjs'
 import { typeAtOutlineLineEnd } from './lib/outline-typing.mjs'
@@ -83,7 +84,7 @@ try {
   const editorWindow = await app.browserWindow(page)
   let pageClosed = false
   page.once('close', () => { pageClosed = true })
-  await editorWindow.evaluate((w) => w.close())
+  await runInMain(app, (w) => w.close(), undefined, editorWindow)
   const frozenAfter = await waitFor(async () => (await freezeText()) === 'Saving before closing…', 2000)
   // SECOND_EDIT three ways while the close's save runs: typed, pasted, and an undo.
   await page.keyboard.type(' SECOND_EDIT').catch(() => {})
@@ -113,7 +114,7 @@ try {
   await decideLater.click()
   await review.waitFor({ state: 'hidden' })
   const win2 = await app.browserWindow(page)
-  await win2.evaluate((w) => w.close())
+  await runInMain(app, (w) => w.close(), undefined, win2)
   await keepSlide.waitFor()
   const typedBeforeDismiss = await editorText()
   const openWithTyping = !page.isClosed() &&
@@ -143,7 +144,7 @@ try {
   await typeAtEndOfBody(' QUIT_EDIT')
   const proc = app.process()
   const exited = new Promise((resolve) => proc.once('exit', () => resolve(true)))
-  await app.evaluate(({ app: a }) => { a.quit() })
+  await runInMain(app, ({ app: a }) => { a.quit() })
   const frozenAtQuit = await waitFor(async () => (await freezeText().catch(() => '')) === 'Saving before closing…', 1500)
   const quitDone = await Promise.race([exited, sleep(10000).then(() => false)])
   app = null

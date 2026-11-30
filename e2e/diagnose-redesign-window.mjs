@@ -1,4 +1,5 @@
 // ADR-0045, FR1 → FR4 → WN1. Real hidden Electron, with a synthetic Documents folder.
+import { runInMain } from './lib/main-process-evaluate.mjs'
 import assert from 'node:assert/strict'
 import sharp from 'sharp'
 import { _electron as electron } from 'playwright'
@@ -42,7 +43,7 @@ try {
   app = await electron.launch({ cwd: root, args: ['.', `--user-data-dir=${profile}`], env })
   const page = await app.firstWindow()
   page.on('pageerror', error => console.error('[renderer]', error.message))
-  await app.evaluate(({ app, BrowserWindow, session, shell }, dir) => {
+  await runInMain(app, ({ app, BrowserWindow, session, shell }, dir) => {
     app.setPath('documents', dir)
     shell.openExternal = async () => {}
     shell.openPath = async () => ''
@@ -280,7 +281,7 @@ try {
   }
   console.log('Three synthetic legacy outlines preserved byte for byte. Layouts and render hashes match the unchanged base compiler.')
 
-  await app.evaluate(({ BrowserWindow }) => {
+  await runInMain(app, ({ BrowserWindow }) => {
     const editor = BrowserWindow.getAllWindows().find(win => /index\.html/.test(win.webContents.getURL()))
     editor?.setContentSize(1000, 631)
   })

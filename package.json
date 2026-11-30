@@ -1,6 +1,6 @@
 {
   "name": "talk-weaver",
-  "version": "0.50.1-alpha.2",
+  "version": "0.50.1",
   "description": "Desktop authoring app for the presentation ecosystem",
   "main": "./out/main/index.js",
   "engines": {
@@ -38,6 +38,7 @@
     "test:internal-integration": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/test-internal-integration.mjs",
     "test:publication-preservation": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/test-publication-preservation.mjs",
     "test:tier-working-tree": "node scripts/test-tier-working-tree.mjs",
+    "test:main-process-evaluate": "node scripts/test-main-process-evaluate.mjs",
     "test:unit": "node scripts/run-tests.mjs --tier unit",
     "test:dom": "node scripts/run-tests.mjs --tier dom",
     "test:e2e": "node scripts/run-tests.mjs --tier e2e --jobs 2",
@@ -458,7 +459,7 @@
     "test:vault-settings-ipc": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/test-vault-settings-ipc.mjs",
     "test:shell-path-policy": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/test-shell-path-policy.mjs",
     "test:vault-file:e2e": "node e2e/diagnose-vault-file.mjs",
-    "test:selector": "node scripts/test-selector-logic.mjs",
+    "test:selector": "npm run -s test:browser",
     "test:layout-picker": "node scripts/test-layout-picker-model.mjs && node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/test-layout-picker-column.mjs && npm run -s test:picture-strictmode",
     "test:picture-strictmode": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/test-picture-queue-strictmode.mjs",
     "test:layout-verbs": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/test-layout-verbs.mjs",
@@ -1223,6 +1224,7 @@
     "markmap-view": "^0.18.12",
     "mermaid": "^11.16.0",
     "onnxruntime-node": "1.31.1",
+    "re2js": "2.10.0",
     "sharp": "^0.35.5",
     "wrangler": "4.153.0",
     "yaml": "2.9.0"

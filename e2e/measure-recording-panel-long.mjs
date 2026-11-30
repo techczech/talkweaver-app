@@ -3,6 +3,7 @@
 // with fake devices (so the Run and its capture manifest are the app's own), then its three layer files
 // are replaced by ten-minute generated ones. Hidden Electron, throwaway profile. Needs `npm run build`.
 //   node e2e/measure-recording-panel-long.mjs [minutes]
+import { evaluateMain, runInMain } from './lib/main-process-evaluate.mjs'
 import { createRequire } from 'node:module'
 import { spawnSync } from 'node:child_process'
 import { _electron as electron } from 'playwright'
@@ -55,7 +56,7 @@ try {
   run.slideTimeIndex = [{ event: 'enter', slideId: 'one', tMs: 0 }, { event: 'enter', slideId: 'two', tMs: Math.round(lengthMs / 2) }]
   writeFileSync(join(runsDir, runFile), JSON.stringify(run))
 
-  const metrics = async () => app.evaluate(({ app: a }) => a.getAppMetrics().map((m) => ({ type: m.type, kb: m.memory.workingSetSize, peakKb: m.memory.peakWorkingSetSize })))
+  const metrics = async () => evaluateMain(app, ({ app: a }) => a.getAppMetrics().map((m) => ({ type: m.type, kb: m.memory.workingSetSize, peakKb: m.memory.peakWorkingSetSize })))
   let peak = { totalMb: 0, byType: {} }
   const sample = async () => {
     const rows = await metrics()
@@ -92,7 +93,7 @@ try {
   const reopenMs = Date.now() - r0
   // Export the whole recording, with captions and sound only.
   const out = join(root, 'out'); mkdirSync(out)
-  await app.evaluate(({ dialog }, file) => { dialog.showSaveDialog = async () => ({ canceled: false, filePath: file }) }, join(out, 'long.mp4'))
+  await runInMain(app, ({ dialog }, file) => { dialog.showSaveDialog = async () => ({ canceled: false, filePath: file }) }, join(out, 'long.mp4'))
   await tools2.getByRole('button', { name: 'Export video…' }).click()
   const e0 = Date.now()
   await tools2.getByRole('button', { name: 'Export…' }).click()

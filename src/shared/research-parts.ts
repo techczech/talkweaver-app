@@ -1,5 +1,6 @@
 import { lexMarkdownBlocksWith } from '../../compiler/scripts/lib/03-markdown-lexer-core.mjs'
-import { CAPTURE_VIEWS_MARKER, captureMarkupLine } from '../../compiler/scripts/lib/live-page-capture-markup.mjs'
+import { isVideoEmbedUrl } from '../../compiler/scripts/lib/02-triggers-layout.mjs'
+import { CAPTURE_VIEWS_MARKER, captureMarkupLine, embedLinePageUrl, slideCaptureMarkup } from '../../compiler/scripts/lib/live-page-capture-markup.mjs'
 import { researchDirectory, researchLabel, researchQuoteSource, researchSlideNotes, researchTitle, researchWebUrl, resolveResearchPath, type ResearchArtefact, type ResearchItem } from './research.ts'
 
 export interface ResearchListEntry { text: string; ordered?: boolean; children?: ResearchListEntry[] }
@@ -86,9 +87,33 @@ export function researchParts(item: ResearchItem): ResearchPart[] {
   return parts
 }
 
+export type ResearchSavedView = { image: string; capturedAt: string; mode?: 'page' }
+
 export interface ResearchSlideMedia {
   ref?: string
-  views?: readonly { image: string; capturedAt: string; mode?: 'page' }[]
+  views?: readonly ResearchSavedView[]
+  firstViewFailed?: true
+}
+
+export async function researchPageMedia(text: string, url: string, deps: {
+  earlierViews(): Promise<{ ok: true; views: ResearchSavedView[] } | { ok: false }>
+  firstView?(pageUrl: string): Promise<ResearchSavedView | null>
+}): Promise<ResearchSlideMedia> {
+  const key = embedLinePageUrl(`[Embed: ${url}]`)
+  if (!key) return {}
+  for (const page of slideCaptureMarkup(text.split('\n')).pages) {
+    if (page.pageUrl !== key) continue
+    const view = page.captures.find(entry => entry.savedView)
+    if (view) return { views: [{ image: view.src, capturedAt: '', ...(view.alt.startsWith('Entire page') ? { mode: 'page' } : {}) }] }
+  }
+  const earlier = await deps.earlierViews().catch(() => null)
+  if (earlier?.ok && earlier.views.length) return { views: earlier.views.slice(0, 1) }
+  if (!deps.firstView || isVideoEmbedUrl(url)) return {}
+  if (!earlier?.ok) return { firstViewFailed: true }
+  try {
+    const first = await deps.firstView(key)
+    return first ? { views: [first] } : { firstViewFailed: true }
+  } catch { return { firstViewFailed: true } }
 }
 
 export const literalResearchText = (value: string): string => {

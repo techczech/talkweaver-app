@@ -10,6 +10,7 @@
 //   - a Run's presenter takes its own Run's publish and not another Run's; a reloaded page and a
 //     re-present of the same Run keep that link; presented as the other Run, the window is that Run's.
 // Run: cd talk-weaver && node e2e/diagnose-presenter-publication.mjs
+import { evaluateMain, runInMain } from './lib/main-process-evaluate.mjs'
 import { createAppScratch, launchApp } from './lib/launch-app.mjs'
 import { createServer } from 'node:http'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
@@ -108,7 +109,7 @@ try {
     env: { ...clean, TW_REC_TEST: '1', TW_LIVE_LOCAL: '1', TALKWEAVER_LIVE_ADMIN_SECRET: 'stand-in-admin-secret' },
     args: ['.', '--use-fake-device-for-media-stream'],
   })).app
-  await app.evaluate(({ shell, BrowserWindow, app: electronApp }) => {
+  await runInMain(app, ({ shell, BrowserWindow, app: electronApp }) => {
     shell.openExternal = async () => {}
     const hide = (win) => { win.setPosition(-20000, -20000); win.hide() }
     BrowserWindow.getAllWindows().forEach(hide)
@@ -305,7 +306,7 @@ try {
   await stale.presenter.close({ runBeforeUnload: false }).catch(() => {})
 
   // The publish is held at its build (its job is not handed to the build's process) until the window is up.
-  await app.evaluate(({ utilityProcess }) => {
+  await runInMain(app, ({ utilityProcess }) => {
     const fork = utilityProcess.fork
     utilityProcess.fork = (path, args, options) => {
       const child = fork.call(utilityProcess, path, args, options)
@@ -319,11 +320,11 @@ try {
   })
   let inFlightDone = false
   const inFlight = publish(epsilon).then((answer) => { inFlightDone = true; return answer })
-  await until(() => app.evaluate(() => typeof globalThis.__twReleasePublish === 'function'), Boolean, 20_000)
+  await until(() => evaluateMain(app, () => typeof globalThis.__twReleasePublish === 'function'), Boolean, 20_000)
   const pending = await openPresenter(epsilon)
   const openedWhileGoing = !inFlightDone && await stamp(pending.presenter) === ''
   const pendingMark = await pageMark(pending.presenter)
-  await app.evaluate(() => globalThis.__twReleasePublish())
+  await runInMain(app, () => globalThis.__twReleasePublish())
   const finished = await inFlight
   const pendingStamp = await until(() => stamp(pending.presenter), Boolean)
   const pendingAfter = await pageMark(pending.presenter)

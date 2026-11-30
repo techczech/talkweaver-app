@@ -19,7 +19,8 @@ export interface SlideMergeReview extends Pick<SlideMergePlan, 'details' | 'orde
   /** Exact UTF-8 outline text for the three source panes. */
   sources: { base: string; mine: string; disk: string }
   unchanged: number
-  recovery: { path: string; savedAt: number }
+  /** Null for a read-only plan whose disk snapshot can be adopted without writing. */
+  recovery: { path: string; savedAt: number } | null
 }
 
 export interface SlideMergeSummary {
@@ -34,7 +35,7 @@ export interface SlideMergeSummary {
 
 export type SlideMergeFailure =
   | Extract<SlideMergeResult, { ok: false }>
-  | { ok: false; reason: 'ownership' | 'no-conflict' | 'stale-plan' | 'stale-disk' | 'window-changed' | 'recovery-failed' | 'save-failed' | 'save-timeout'; error: string }
+  | { ok: false; reason: 'ownership' | 'no-conflict' | 'plan-failed' | 'stale-plan' | 'stale-disk' | 'window-changed' | 'recovery-failed' | 'save-failed' | 'save-timeout'; error: string }
 
 export type SlideMergeReviewReply = ({ ok: true } & SlideMergeReview) | SlideMergeFailure
 export type SlideMergeApplyResult = { ok: true; summary: SlideMergeSummary; savedAt: number } | SlideMergeFailure
