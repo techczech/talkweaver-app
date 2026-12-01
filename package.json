@@ -1,6 +1,6 @@
 {
   "name": "talk-weaver",
-  "version": "0.50.1",
+  "version": "0.50.2",
   "description": "Desktop authoring app for the presentation ecosystem",
   "main": "./out/main/index.js",
   "engines": {
@@ -827,6 +827,7 @@
     "test:live-page:dom": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/test-live-page-dom.mjs",
     "test:live-page-gallery:dom": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/test-live-page-gallery-dom.mjs",
     "test:live-page:e2e": "node e2e/diagnose-live-page-present.mjs",
+    "test:paired-page-scroll:e2e": "node e2e/diagnose-paired-page-scroll.mjs",
     "test:live-page-capture:e2e": "node e2e/live-page-capture-present.mjs",
     "test:live-page-capture-embed:e2e": "node e2e/live-page-capture-embed-window.mjs",
     "test:insert-html-page-flow": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/test-insert-html-page-flow.mjs",

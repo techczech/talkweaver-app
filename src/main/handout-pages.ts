@@ -3,7 +3,7 @@
 //
 // A heavy handout is tens of megabytes of text: the compile inlines every picture, the pages are
 // built and searched as whole strings, every picture is re-encoded to fit Cloudflare Pages' 25 MiB
-// file limit, and the files are hashed and written. Done on the main process's thread, each of
+// file limit when needed, and the files are hashed and written. Done on the main process's thread, each of
 // those steps held it for up to a second at a time, and macOS showed the beachball. So this work
 // runs in a worker thread (handout-pages-worker.ts, started by the main process for one publish and
 // ended with it). The main process keeps everything that reads its own state or decides what may be
@@ -19,9 +19,8 @@
 //          Build Run handout also uses), then build the Run's handout, its copy in the talk's dist/
 //          folder, the lazy page and the home page (buildRunHandoutHtml, also shared).
 //   pages  Pages the caller has built already: only the writing happens here.
-// Both then write the pages exactly as before: the lazy pages and the Download page through
-// publishLazyHandoutPagesAsync (assets first, pages by temp + rename, slimming with `slim`), the venue
-// screen (slimmed), and the site's 404 page.
+// All public views share slide assets. The builder writes assets first and then renames page
+// files into place. The download embeds media within the inline budget and links to overflow pictures.
 //
 // No Electron import and erasable TypeScript only: scripts/test-handout-from-buffer.mjs and
 // test-prework-publish.mjs run `buildHandoutPages` in their own process, as the worker does.
@@ -36,6 +35,9 @@ import { stampHandoutUrl } from '../shared/handout-stamp.ts'
 import { injectPathwayRuntime, resolvePathways, type Pathway, type PathwaySlideRow } from './pathways.ts'
 import { injectRunCoverMetadata } from './runs.ts'
 import { requireAllowedAssetRoots } from './compile-roots.ts'
+import { compressImages, IMAGE_STEPS, SLIM_TARGET_BYTES } from './handout-slimming.ts'
+import { createHandoutMediaStager } from './handout-media-assets.ts'
+import { appWrittenLoopback } from './handout-publishing.ts'
 import { withRunExtraIds, type PlacedRunExtra, type RunExtrasModel } from '../../compiler/scripts/lib/run-extras.mjs'
 import type { RunExtraSlide } from '../shared/run-extras.ts'
 
@@ -203,15 +205,17 @@ export function runHandoutSourceFrom(
   }
 }
 
+export type HandoutSlideImages = { total: number; included: number; placeholders: number }
+
 export type HandoutPagesResult = {
   publicationFiles?: PublicationFileCheck
   warnings: string[]
+  slideImages?: HandoutSlideImages
   /** A Run's job: the slides its handout shows, and the pathway's slides that are no longer in the talk. */
   slideIds?: string[]
   missing?: string[]
 }
 
-type Slim = (html: string) => string | Promise<string>
 
 const load = async <T>(compilerDir: string, file: string): Promise<T> => (await import(pathToFileURL(join(compilerDir, file)).href)) as T
 
@@ -222,7 +226,7 @@ const load = async <T>(compilerDir: string, file: string): Promise<T> => (await 
  */
 export async function buildRunHandoutHtml(
   compilerDir: string, source: RunHandoutSource,
-  options: { slug: string; workerBaseUrl: string; lazyAssets?: boolean },
+  options: { slug: string; workerBaseUrl: string; lazyAssets?: boolean; onlineVideoUrl?: string },
 ): Promise<{ html: string; lazyHtml?: string; slides: Array<{ id: string; html: string; notes: string }>; styles: string }> {
   const { extractStyles, extractSlides } = await load<{ extractStyles: (html: string) => string; extractSlides: (html: string) => Array<{ id: string; html: string; notes: string }> }>(compilerDir, 'lib/04-html-extraction.mjs')
   const { buildShareHtml } = await load<{ buildShareHtml: (args: Record<string, unknown>) => string }>(compilerDir, 'lib/09-output-builders.mjs')
@@ -232,7 +236,7 @@ export async function buildRunHandoutHtml(
   const slides = allSlides.filter((slide) => !preworkIds.has(slide.id))
   const shareArgs = {
     title: source.title, slides, styles, includeNotes: false, slug: options.slug,
-    workerBaseUrl: options.workerBaseUrl, liveTalkSlug: source.liveTalkSlug,
+    workerBaseUrl: options.workerBaseUrl, liveTalkSlug: source.liveTalkSlug, onlineVideoUrl: options.onlineVideoUrl,
   }
   const html = buildShareHtml(shareArgs)
   // The published <slug>.html sits beside the home page (index.html): it links back to it.
@@ -241,7 +245,7 @@ export async function buildRunHandoutHtml(
 }
 
 /** Build (for a talk or a Run) and write a handout's pages. Runs in the worker; tests run it in their own process. */
-export async function buildHandoutPages(job: HandoutPagesJob, slim: Slim): Promise<HandoutPagesResult> {
+export async function buildHandoutPages(job: HandoutPagesJob): Promise<HandoutPagesResult> {
   if (job.kind === 'preflight') {
     const { prepareSource } = await load<{ prepareSource: (...args: unknown[]) => Promise<{ publicationFiles: PublicationFileCheck }> }>(job.compilerDir, 'lib/08-source-adapters.mjs')
     const model = await prepareSource(job.outlinePath, job.text, basename(job.outlinePath), statSync(job.outlinePath), undefined,
@@ -250,10 +254,19 @@ export async function buildHandoutPages(job: HandoutPagesJob, slim: Slim): Promi
     return { warnings: [], publicationFiles: model.publicationFiles }
   }
   const { compilerDir, talkOutDir, siteDir, slug, live, url, qr, downloadFile, handoutFile } = job
+  const stageMedia = createHandoutMediaStager(talkOutDir)
+  const publishMedia = {
+    publishVideo: async (...args: Parameters<typeof stageMedia>) => (await stageMedia(...args)).src,
+    publishImage: stageMedia,
+    imageInlineLimitBytes: SLIM_TARGET_BYTES,
+    mediaInlineBudgetBytes: 96 * 1024 * 1024,
+    limitPublishedWidgets: true,
+  }
   let pages: HandoutPage[]
   let venue: VenueSource
   let slideIds: string[] | undefined
   let missing: string[] | undefined
+  let slideImages: HandoutSlideImages | undefined
   // Keep publication dependency failures; editorial hints are not publish/phase warnings.
   let sourceWarnings: string[] = []
   if (job.kind === 'talk') {
@@ -263,9 +276,9 @@ export async function buildHandoutPages(job: HandoutPagesJob, slim: Slim): Promi
     const text = stampHandoutUrl(job.text, url)
     const model = await prepareSource(job.outlinePath, text, slug, statSync(job.outlinePath), undefined, {
       allowedAssetRoots: requireAllowedAssetRoots(job.assetRoots, 'The handout build'),
-      limitPublishedWidgets: true,
+      ...publishMedia,
     })
-    sourceWarnings = Array.isArray(model.warnings) ? model.warnings.filter((warning): warning is string => typeof warning === 'string' && /^(?:missing-asset|missing-image|asset-outside-vault|widget-media-omitted):/.test(warning)) : []
+    sourceWarnings = publicationSourceWarnings(model.warnings)
     const title = pageTitleOf(model, slug)
     const fullHtml = model.fullHtml as string
     const { extractStyles, extractSlides } = await load<{ extractStyles: (html: string) => unknown; extractSlides: (html: string) => Array<{ id: string; html: string; notes: string }> }>(compilerDir, 'lib/04-html-extraction.mjs')
@@ -273,10 +286,21 @@ export async function buildHandoutPages(job: HandoutPagesJob, slim: Slim): Promi
     const styles = extractStyles(fullHtml)
     // Ticket 09: pre-work steps are never slides of a handout (the evergreen one included).
     const slides = withoutPreworkSlides(extractSlides(fullHtml), model.prework as CompiledPrework | undefined)
+    const counts = model.imageCounts as Record<string, { total: number; included: number }> | undefined
+    if (counts) {
+      slideImages = { total: 0, included: 0, placeholders: 0 }
+      for (const { id } of slides) {
+        const count = counts[id]
+        if (!count) continue
+        slideImages.total += count.total
+        slideImages.included += count.included
+      }
+      slideImages.placeholders = slideImages.total - slideImages.included
+    }
     const license = model.license
-    const shareArgs = { title, slides, styles, includeNotes: false, slug, license, workerBaseUrl: live, liveTalkSlug: slug }
+    const shareArgs = { title, slides, styles, includeNotes: false, slug, license, workerBaseUrl: live, liveTalkSlug: slug, onlineVideoUrl: url }
     const handoutHtml = buildShareHtml(shareArgs)
-    // <slug>.html links back to the home page beside it (index.html); the download file stays self-contained.
+    // <slug>.html links back to the home page beside it (index.html).
     const lazyHandoutHtml = buildShareHtml({ ...shareArgs, lazyAssets: true, homeHref: './' })
     // The home page the QR code and short link open: the handout bundle in home mode (locked design
     // 2026-10-07 "Handout 4b"), so its live layout is the handout's own live client.
@@ -301,14 +325,14 @@ export async function buildHandoutPages(job: HandoutPagesJob, slim: Slim): Promi
     const text = stampHandoutUrl(job.text, url)
     const model = await prepareSource(job.outlinePath, text, talkFileSlug, statSync(job.outlinePath), job.defaults, {
       allowedAssetRoots: requireAllowedAssetRoots(job.assetRoots, 'The handout build'),
-      limitPublishedWidgets: true,
+      ...publishMedia,
       ...(run ? { run } : {}),
     })
-    sourceWarnings = Array.isArray(model.warnings) ? model.warnings.filter((warning): warning is string => typeof warning === 'string' && /^(?:missing-asset|missing-image|asset-outside-vault|widget-media-omitted):/.test(warning)) : []
+    sourceWarnings = publicationSourceWarnings(model.warnings)
     const from = runHandoutSourceFrom(model, buildPerSlideProjections(model, talkFileSlug) ?? null, job.run, talkFileSlug, job.talkSlug)
     slideIds = from.slideIds
     missing = from.missing
-    const built = await buildRunHandoutHtml(compilerDir, from.source, { slug, workerBaseUrl: live, lazyAssets: true })
+    const built = await buildRunHandoutHtml(compilerDir, from.source, { slug, workerBaseUrl: live, lazyAssets: true, onlineVideoUrl: url })
     // The Run's handout as a file on this computer too, as Build Run handout writes it: only inside a
     // talk folder that is there (a vanished vault is never re-created).
     const distDir = dirname(job.distPath)
@@ -332,19 +356,38 @@ export async function buildHandoutPages(job: HandoutPagesJob, slim: Slim): Promi
     venue = job.venue
   }
 
-  // <slug>.html and index.html load their slide media lazily from slide-assets/ (moved out before any
-  // slimming); the Download button saves <slug>-download.html, the self-contained handout, slimmed for
-  // the 25 MiB/file Pages cap. Written together: new assets, then pages via temp + rename, then a prune
-  // that keeps the previous publish's assets for phones still open on it.
+  // All online views share one set of slide assets, including the venue screen. Very large
+  // HTML is shipped in section-sized parts on static Pages.
   mkdirSync(talkOutDir, { recursive: true })
-  const { publishLazyHandoutPagesAsync } = await load<{ publishLazyHandoutPagesAsync: (dir: string, pages: HandoutPage[], options: { slim: Slim }) => Promise<{ warnings: string[] }> }>(compilerDir, 'lib/handout-lazy-assets.mjs')
-  const written = await publishLazyHandoutPagesAsync(talkOutDir, pages, { slim })
+  const { publishLazyHandoutPagesAsync } = await load<{
+    publishLazyHandoutPagesAsync: (
+      dir: string, pages: HandoutPage[], options: {
+        bounded: true
+        compress: (html: string, minBytes?: number) => Promise<string>
+        validateChunkedPage: (fileName: string, html: string) => void
+      }
+    ) => Promise<{ warnings: string[] }>
+  }>(compilerDir, 'lib/handout-lazy-assets.mjs')
   const { buildVenuePageHtml, buildUnavailableVenuePageHtml } = await load<{ buildVenuePageHtml: (args: Record<string, unknown>) => string; buildUnavailableVenuePageHtml: () => string }>(compilerDir, 'lib/venue-page.mjs')
-  const venueDir = join(talkOutDir, 'p')
-  mkdirSync(venueDir, { recursive: true })
-  writeFileSync(join(venueDir, 'index.html'), await slim(buildVenuePageHtml({
-    ...venue, slug, workerBaseUrl: live, qr, handoutUrl: url,
-  })), 'utf8')
+  const venueHtml = buildVenuePageHtml({ ...venue, slug, workerBaseUrl: live, qr, handoutUrl: url, lazyAssets: true })
+  const compressed = new Map<string, string>()
+  const written = await publishLazyHandoutPagesAsync(talkOutDir, [...pages, { fileName: 'p/index.html', html: venueHtml }], {
+    bounded: true,
+    validateChunkedPage: (fileName, html) => {
+      // The site's final pass checks the .html entry point. Check the full original before it
+      // becomes binary parts, where that pass cannot see the app's live and join links.
+      const localAddress = appWrittenLoopback(fileName, html)
+      if (localAddress) throw new Error(`${fileName}: ${localAddress}. Upload stopped before splitting the page.`)
+    },
+    compress: (html, minBytes) => Buffer.byteLength(html) > SLIM_TARGET_BYTES
+      ? compressImages(html, { ...IMAGE_STEPS[1], effort: 1 }, minBytes, compressed)
+      : Promise.resolve(html),
+  })
   writeFileSync(join(siteDir, '404.html'), buildUnavailableVenuePageHtml(), 'utf8')
-  return { warnings: [...sourceWarnings, ...written.warnings], ...(slideIds ? { slideIds, missing: missing ?? [] } : {}) }
+  return { warnings: [...sourceWarnings, ...written.warnings], ...(slideImages ? { slideImages } : {}), ...(slideIds ? { slideIds, missing: missing ?? [] } : {}) }
+}
+
+function publicationSourceWarnings(warnings: unknown): string[] {
+  return Array.isArray(warnings) ? warnings.filter((warning): warning is string => typeof warning === 'string' &&
+    /^(?:missing-asset|missing-image|asset-outside-vault|widget-media-omitted|publish-media-poster|publish-image-unavailable):/.test(warning)) : []
 }

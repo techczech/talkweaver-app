@@ -446,10 +446,14 @@ await check('no compile in the main process or its worker threads is left withou
   // Keep the original two-build invariant; a one-line preflight must not consume the following build.
   const pageJobs = index.match(/buildHandoutPagesOffThread\(\{(?=\s*\n)[\s\S]*?\n\s*\}\)/g) ?? []
   assert.equal(pageJobs.length, 2)
-  assert.equal(pageJobs.filter((job) => /assetRoots: assetRootsFor\((?:talk\.)?outlinePath\)/.test(job)).length, 2)
+  assert.equal(pageJobs.filter(job => /kind: 'run'/u.test(job) && /assetRoots: retainedRoot \? \[retainedRoot\] : assetRootsFor\(talk\.outlinePath\)/u.test(job)).length, 1)
+  assert.equal(pageJobs.filter(job => /kind: 'talk'/u.test(job) && /\.\.\.compileFrom\(published, prepared\.loadedRoot\)/u.test(job)).length, 1)
   const fileChecks = index.match(/buildHandoutPagesOffThread\(\{ kind: 'preflight',[^\n]+\}\)/g) ?? []
   assert.equal(fileChecks.length, 2)
-  assert.equal(fileChecks.filter((job) => /assetRoots: assetRootsFor\((?:talk\.)?outlinePath\)/.test(job)).length, 2)
+  assert.equal(fileChecks.filter(job => /assetRoots: retainedRoot \? \[retainedRoot\] : assetRootsFor\(talk\.outlinePath\)/u.test(job)).length, 1)
+  assert.equal(fileChecks.filter(job => /\.\.\.compileFrom\(published, prepared\.loadedRoot\)/u.test(job)).length, 1)
+  assert.match(index, /const loadedRoot = refusal \? editorRoot\?\.\(\) : undefined/u)
+  assert.match(index, /const compileFrom = \(published: string, loadedRoot: string \| undefined\) => \(\{\s*text: resolvePooledRefs\(published, outlinePath, loadedRoot\),\s*assetRoots: loadedRoot \? \[loadedRoot\] : assetRootsFor\(outlinePath\),\s*\}\)/u)
   assert.equal((index.match(/buildHandoutPagesOffThread\(\{/g) ?? []).length, 4, 'all two builds and two preflight jobs are accounted for')
   assert.match(readFileSync(join(process.cwd(), 'src/main/shared-talk-build.ts'), 'utf8'), /const compileOptions = input\.allowedAssetRoots \? \{ allowedAssetRoots: input\.allowedAssetRoots \} : \{\}/)
   assert.match(index, /allowedAssetRoots: assetRootsFor\(outlinePath\),\n\s+\/\/ The talk's vault's personal author/)
@@ -483,11 +487,11 @@ await check('a compile job without allowed roots is refused, in the live compile
     downloadFile: 'talk-download.html', handoutFile: 'talk.html', kind: 'talk', outlinePath, text, outline: pooledSource, homeDetails: {},
   }
   for (const assetRoots of [undefined, ['relative/vault']]) {
-    await assert.rejects(buildHandoutPages({ ...handoutJob, assetRoots }, (html) => html), /was refused/, JSON.stringify(assetRoots))
+    await assert.rejects(buildHandoutPages({ ...handoutJob, assetRoots }), /was refused/, JSON.stringify(assetRoots))
   }
   assert.equal(fsSync.existsSync(site), false, 'a refused handout build writes nothing')
   const runJob = { ...handoutJob, kind: 'run', defaults: {}, talkSlug: 'talk', run: {}, homePrework: null, distPath: join(talk, 'dist', 'run.html') }
-  await assert.rejects(buildHandoutPages(runJob, (html) => html), /was refused/)
+  await assert.rejects(buildHandoutPages(runJob), /was refused/)
   assert.equal(fsSync.existsSync(join(talk, 'dist')), false)
 })
 
@@ -987,13 +991,18 @@ await check('a loose talk\'s pooled id is not pointed at the current vault, and 
   }
   // In the app the rewrite goes through one function that takes the talk's own vault.
   const index = readMainSource()
-  assert.match(index, /function resolvePooledRefs\(content: string, outlinePath: string\): string \{\n  const root = talkVaultRoot\(vaultRegistry, outlinePath\)\n  return root \? resolveImageRefs\(content, root, outlinePath\) : content\n\}/)
+  assert.match(index, /function resolvePooledRefs\(content: string, outlinePath: string, loadedRoot\?: string\): string \{\n  const root = loadedRoot \?\? talkVaultRoot\(vaultRegistry, outlinePath\)\n  return root \? resolveImageRefs\(content, root, outlinePath\) : content\n\}/)
   const tree = ts.createSourceFile('src/main/index.ts', index, ts.ScriptTarget.Latest, true)
   let preparationRewrites = false
   function inspect(node, inPreparation = false) {
     inPreparation ||= ts.isFunctionDeclaration(node) && node.name?.text === 'prepareTalk'
     if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === 'resolvePooledRefs') {
       const path = node.arguments[1]?.getText(tree) ?? ''
+      if (node.arguments.length > 2) {
+        const args = node.arguments.map(arg => arg.getText(tree)).join(', ')
+        assert.match(args, /^(?:published, outlinePath, loadedRoot|content, talk\.outlinePath, retainedRoot)$/,
+          'only publishing may supply the retained root of a loaded editor')
+      }
       assert.match(path, /^(?:\w+\.)?outlinePath$/, 'a pooled-reference rewrite receives its outline path')
       if (inPreparation) {
         assert.equal(node.arguments[0]?.getText(tree), 'content')

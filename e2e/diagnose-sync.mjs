@@ -62,10 +62,10 @@ const page = await app.firstWindow()
 await page.waitForLoadState('domcontentloaded')
 await page.waitForTimeout(1200)
 
-async function activeCardText() {
+async function activeCardTitle() {
   return page.evaluate(() => {
     const c = document.querySelector('.tw-slide-card[data-active="true"]')
-    return c ? (c.textContent || '').trim() : null
+    return c ? (c.getAttribute('title') || '').trim() : null
   })
 }
 async function clickLine(text) {
@@ -80,34 +80,34 @@ try {
 
   // h3 (baseline)
   await clickLine('### Slide B')
-  let t = await activeCardText()
+  let t = await activeCardTitle()
   record('h3 → that slide (Slide B)', !!t && /slide b/i.test(t), `active="${t}"`)
 
   // h2 → section-title
   await clickLine('## Section Two')
-  t = await activeCardText()
+  t = await activeCardTitle()
   record('h2 → section title (Section Two)', !!t && /section two/i.test(t), `active="${t}"`)
 
   // h4 → containing slide (Slide A)
   await clickLine('#### Sub heading of A')
-  t = await activeCardText()
+  t = await activeCardTitle()
   record('h4 → containing slide (Slide A)', !!t && /slide a/i.test(t), `active="${t}"`)
 
   // body under a slide → that slide
   await clickLine('Body of slide C.')
-  t = await activeCardText()
+  t = await activeCardTitle()
   record('body → its slide (Slide C)', !!t && /slide c/i.test(t), `active="${t}"`)
 
   // h2 → section one
   await clickLine('## Section One')
-  t = await activeCardText()
+  t = await activeCardTitle()
   record('h2 → section title (Section One)', !!t && /section one/i.test(t), `active="${t}"`)
 
   // h1 → title/cover slide (first card)
   await clickLine('# Deck Title Heading')
-  t = await activeCardText()
+  t = await activeCardTitle()
   const firstCard = await page.evaluate(
-    () => (document.querySelector('.tw-slide-card')?.textContent || '').trim()
+    () => (document.querySelector('.tw-slide-card')?.getAttribute('title') || '').trim()
   )
   record('h1 → title slide (first card)', !!t && t === firstCard, `active="${t}" first="${firstCard}"`)
 } catch (e) {

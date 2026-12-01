@@ -22,15 +22,9 @@ Markdown outline = canonical source. Slides and exported decks are projections. 
 - Never ask for a token or key in chat; never put one in an argument. See [set-up procedure](references/talkweaver-setup.md).
 - Use the app for deck previews and local handout exports. See [available surfaces](references/available-surfaces.md).
 
-## Search the knowledge stores first
+## Reuse existing material
 
-- Before producing new material, search the federated stores you have, for outlines, saved slide versions, session abstracts, lessons, research reports and reading highlights.
-- Run: `scout search --hybrid --limit 20 --json "<query>"` (all corpora), or add `--in <corpus>` to restrict. `scout similar <passage-id>` finds neighbours.
-- Passage ids look like `<corpus>:<path>:<line>`.
-- Reuse a hit by reference: copy it with its passage id or `scout cite` output as provenance. Never retype it without that. Check quotes with `scout verify-quote`.
-- Nothing reusable stays only in chat: before your final answer, file every table, visualisation, piece of evidence and search result worth keeping with `scout capture` into the project's `research/` folder, with its sources.
-- Command: `scout capture --project <talk folder> --kind <kind> --title "<title>" [--prompt "<question>"] [--source scout:<id>|URL|file:<path>]... [--artefact <file>] --by agent --json -` (body on stdin). Kinds: `evidence`, `table`, `visualisation`, `snippet`, `search`, `widget`.
-- Inspect: `scout capture --list --project <talk folder>`; `scout capture --where-used <file>` finds Markdown that mentions a file.
+Search the material the author has made available before drafting new slides. Keep a source link or file reference with anything you reuse. Check quotations against their source. See the [research folder](references/research-folder.md) for filing material alongside a Talk.
 
 ## Establish the task
 
@@ -53,7 +47,7 @@ What this skill does require of any plan:
 
 ## Choose the content operation
 
-- For SVG figures, interactive HTML widgets and source-linked visual galleries with portable insertion codes, use `talkweaver-visuals` when available.
+- For SVG figures, interactive HTML widgets and source-linked visual galleries with portable insertion codes, use the supported visual formats and keep any insertion instructions with the asset.
 - Website or web app on a slide: `[embed: <url>]` first, then one or more screenshots under it as saved views, so the presenter can show the live site and fall back to the screenshots on a slow connection. Capture fresh screenshots into the Talk's `assets/` when none exist:
 
   ```
@@ -63,7 +57,7 @@ What this skill does require of any plan:
   ```
 - Shorter or reordered cut of existing slides: a Pathway. Keep the outline and slide IDs unchanged.
 - Revised ideas or wording: precise source edits. Move whole slide blocks with notes, triggers and assets. Do not renumber IDs after a move or title change.
-- Before building a custom HTML widget or diagram image, choose a native layout or object from the [layout and object chooser](references/layout-and-object-chooser.md): every registered trigger by content shape, with syntax, an example and how often it is used. Native slides stay editable by the author; a widget is for interaction a slide cannot show.
+- Before building a custom HTML widget or diagram image, choose a native layout or object from the [layout and object chooser](references/layout-and-object-chooser.md): every registered trigger by content shape, with syntax and an example. Native slides stay editable by the author; a widget is for interaction a slide cannot show.
 - Sketch or Scratchpad request: follow [Sketches and the Slide Scratchpad](references/sketches-and-scratchpad.md). Work in the named Scratchpad file and leave the talk outline intact.
 - Put the subtitle in the `subtitle:` front-matter field (CLI: `--subtitle`), never as “Title: subtitle”.
 - New content: a draft outline. Use registered layout and object syntax; do not invent triggers from their English names.
@@ -73,13 +67,12 @@ What this skill does require of any plan:
 
 ## Conversion, handouts and recordings
 
-- After a talk or workshop has been delivered and recorded, "a handout" (with "more explanation to go along with the slides") means the Run's **Notes**, drafted from the recording into the Run pack, approved in TalkWeaver and exported with the Run handout. It never means a new web page or a page on another site.
-- Every talk gets a self-study companion as well as its recording: a summary per section, the talk's widgets in self-study mode, and links. Offer it when a talk is finished, together with a short summary video: a new script written from the transcript and Notes, voiced in the house narrator, about 5-7 minutes for an hour's talk or several 2-4 minute videos for a workshop, linked from the Notes (`animated-talk-video` N76, N77). With several videos, one companion covers the whole session, each video placed in the part of the argument it explains (N85).
+- For a handout that expands on a recorded talk, draft the Run’s **Notes** from the recording in the Run pack, have them approved in TalkWeaver and export them with the Run handout. It never means a new web page or a page on another site. Use the existing Talk or Run for this deliverable.
 - [Extraction and conversion](references/talkweaver-extraction-conversion.md): PowerPoint to outline, import-cleanup packs, gaps report.
 - [Handout creation](references/talkweaver-handout-creation.md): select Talk or Run, build the audience export through the app, verify, publish only to an authorised destination.
 - [Recording and transcript processing](references/talkweaver-recording-processing.md): locate audio and transcript, clean the Script, draft Notes in the app-prepared pack.
 
-These workflows use the current app contracts. Older standalone conversion, handout-site and lecture-notes skills may describe different formats; use them only for a matching legacy project or an explicitly requested alternative. Do not create a new website or repair application code to complete an ordinary content request.
+Use the current app contracts for these workflows. Do not create a new website or repair application code to complete an ordinary content request.
 
 ## File-only workflow
 
@@ -95,5 +88,5 @@ Check stable IDs, Pathway order, missing references, balanced fences and relativ
 
 ## Image crop and markup
 
-The in-process verbs `imageEdit.read` and `imageEdit.save` are the typed functions `readImageEdit` and `saveImageEdit` in `src/main/image-edit.ts`. Read with the target talk's authorised vault root and pooled image id. Save with original id, a version-1 recipe (crop rectangle and arrow/box/highlight/text marks in original oriented pixels), and a live vault-write check. Direct posture; save returns a new image id. The UI uses these same operations through `window.tw.asset.readImageEdit` / `saveImageEdit`. Files are a derived PNG plus `<id>.edit.json` in `_assets`, beside the untouched original. Use the returned reference only where requested. Reopening an edited id reads its original and recipe. No external CLI route is provided for these in-process verbs.
+The app provides the in-process operations `imageEdit.read` and `imageEdit.save`. Read with the target talk's authorised vault root and pooled image id. Save with original id, a version-1 recipe (crop rectangle and arrow/box/highlight/text marks in original oriented pixels), and a live vault-write check. Direct posture; save returns a new image id. Files are a derived PNG plus `<id>.edit.json` in `_assets`, beside the untouched original. Use the returned reference only where requested. Reopening an edited id reads its original and recipe. No external CLI route is provided for these in-process verbs.
 For static offline HTML copies of web pages and local widgets, see [Offline web pages](references/offline-web-pages.md).

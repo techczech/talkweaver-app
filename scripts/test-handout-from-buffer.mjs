@@ -1,5 +1,5 @@
 import { withTalkPublishOperation } from './lib/read-ipc-registration.mjs'
-import { readMainSource } from './lib/read-source.mjs'
+import { functionBody, readMainSource } from './lib/read-source.mjs'
 import { hasGitConflictMarkers } from '../src/main/conflict-copies.mjs'
 import { publicationMediaReview, publicationBuildWarnings } from '../src/shared/publication-files.ts'
 import { preservationMessage } from '../src/main/publication-preservation.ts'
@@ -14,7 +14,7 @@ import { preservationMessage } from '../src/main/publication-preservation.ts'
 // talk handout — the REAL bundled compiler, and the REAL publishing sequence (handout-publishing.ts)
 // with leave always given. The upload, the live service and the ledger are fakes.
 import assert from 'node:assert/strict'
-import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { open } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join, relative } from 'node:path'
@@ -68,7 +68,7 @@ function loadHandler(channel, dependencies) {
   return Function(...Object.keys(ports), `${transpiled}\nreturn handler`)(...Object.values(ports))
 }
 
-const root = mkdtempSync(join(tmpdir(), 'tw-handout-buffer-'))
+const root = realpathSync(mkdtempSync(join(tmpdir(), 'tw-handout-buffer-')))
 try {
 let seq = 0
 const OUTLINE = [
@@ -196,7 +196,7 @@ function publishDeps(siteDir, trace) {
     pickShortId: () => { throw new Error('short ids are off') }, generateShortId: () => 'x', randomBytes: () => Buffer.alloc(8), buildRedirects: () => '',
     ...shortIds,
     slimHandoutHtml: (html) => html,
-    buildHandoutPagesOffThread: (job) => buildHandoutPages(job, (html) => html),
+    buildHandoutPagesOffThread: (job) => buildHandoutPages(job),
     SITE_FOLDER_REFUSED, publishedFolders, removeSiteFolder, writableSiteFolder,
     withoutPreworkSlides,
     handoutHomeDetails, handoutHomePrework,
@@ -209,6 +209,55 @@ const handoutOf = (siteDir, path) => {
   const slug = basename(path).replace('-outline.md', '')
   const file = join(siteDir, slug, `${slug}.html`)
   return existsSync(file) ? readFileSync(file, 'utf8') : null
+}
+
+// An already loaded editor can publish even after the selected vault changes.
+{
+  const path = talkFile()
+  const trace = { liveWorker: 0, deploys: 0, sealed: [] }
+  const site = join(root, 'site-vault-changed')
+  const unrelated = join(root, 'unrelated')
+  mkdirSync(unrelated)
+  const editor = editorWindow(path, OUTLINE + '\n## Still open {id=ab34}\n\n- Latest editor text\n')
+  const host = publishDeps(site, trace)
+  host.outlineRefused = p => outlineRefusal(unrelated, p)
+  host.assetRootsFor = () => [unrelated]
+  const builds = []
+  const buildPages = host.buildHandoutPagesOffThread
+  host.buildHandoutPagesOffThread = job => {
+    builds.push(job)
+    return buildPages(job)
+  }
+  const receipts = new Map()
+  const identity = outlineIdentity(path)
+  const windows = new Map([[301, { outlinePath: path, win: { isDestroyed: () => false } }]])
+  const loadedRootFunction = ts.transpileModule(functionBody(sourceText, 'loadedEditorRoot'), {
+    compilerOptions: { target: ts.ScriptTarget.ES2022 },
+  }).outputText
+  const loadedEditorRoot = Function(
+    'editorWindows', 'editorJournalSources', 'establishedGalleryClaims', 'retiredMovePaths',
+    'galleryReservations', 'outlineIdentity', 'outlineRefusal', 'statSync',
+    loadedRootFunction + '\nreturn loadedEditorRoot',
+  )(windows, receipts, new Map(), new Map(), new Map(), outlineIdentity, outlineRefusal, statSync)
+  const publish = loadHandler('talk:publish-handout', { ...host, loadedEditorRoot, editorJournalSources: receipts, activeHandoutPublishes: new Map() })
+  const sender = id => ({ sender: { id, isDestroyed: () => false } })
+  try {
+    assert.equal((await publish(sender(301), path, OUTLINE)).success, false, 'a claim alone gives no publish access')
+    receipts.set(301, { outlinePath: path, realPath: identity.realPath,
+      loadedFile: { root: dirname(path), key: identity.key, birthtimeMs: statSync(path).birthtimeMs } })
+    assert.equal((await publish(sender(302), path, OUTLINE)).success, false, 'another window cannot use the loaded editor grant')
+    const result = await publish(sender(301), path, OUTLINE)
+    assert.equal(result.success, true, result.error)
+    assert.match(handoutOf(site, path), /Latest editor text/)
+    assert.deepEqual(builds.map(job => job.assetRoots), [[dirname(path)], [dirname(path)]], 'preflight and build use the loaded vault')
+    assert.equal(editor.saves.length, 2, 'the editor performed the flush and link stamp')
+    renameSync(path, path + '.previous')
+    writeFileSync(path, OUTLINE)
+    const replaced = await publish(sender(301), path, OUTLINE)
+    assert.equal(replaced.success, false, 'a replacement file gets no access from the old receipt')
+    assert.match(replaced.error, /changed on disk.*Reopen/)
+    assert.equal(trace.deploys, 1)
+  } finally { closeAll() }
 }
 
 // 1. The renderer's copy trails the buffer, and the person types again right after the flush's save
@@ -501,14 +550,14 @@ function runDeps(path, built, extra = {}) {
     assetRootsFor: () => [root],
     presenterPublications: { ticket: () => 1, published: () => [] },
     buildHandoutPagesOffThread: async (job) => {
-      if (job.kind === 'preflight') return buildHandoutPages(job, html => html)
+      if (job.kind === 'preflight') return buildHandoutPages(job)
       built.push(job.text)
       if (extra.stopAfterBuild) throw new Error('stop after build')
       return { warnings: [], slideIds: [], missing: [] }
     },
     preservationMessage, handoutPublishing: () => extra.publishing ??= grantedPublishing({ siteDir: join(root, 'run-site') }),
     publishSiteDir: () => join(root, 'run-site'),
-    existsSync, mkdirSync, readdirSync, join, resolveBase, SITE_FOLDER_REFUSED, publishedFolders, removeSiteFolder, writableSiteFolder,
+    basename, dirname, existsSync, mkdirSync, readdirSync, join, resolveBase, SITE_FOLDER_REFUSED, publishedFolders, removeSiteFolder, writableSiteFolder,
     readHandoutRegistry: () => ({}),
     runHandoutSlug: () => 'run-slug',
     process: { env: {} },
@@ -538,6 +587,35 @@ function runDeps(path, built, extra = {}) {
   const bytes=readFileSync(runPath);renameSync(runPath,runPath+'.held');writeFileSync(runPath,bytes)
   assert.throws(checkRun,/run-identity-changed/)
   rmSync(runPath);renameSync(runPath+'.held',runPath)
+}
+
+// An open Run's exact outline stays usable when its vault is closed in Settings.
+{
+  const path = talkFile()
+  const slug = basename(path).replace('-outline.md', '')
+  const editor = editorWindow(path, OUTLINE)
+  const built = []
+  const deps = runDeps(path, built, { stopAfterBuild: true })
+  const vault = { id: 'fixture', root, open: false }
+  Object.assign(deps, runPublicationFixture(sourceText, REPO, () => [vault], () => [{ slug, outlinePath: path }]), {
+    vaultRegistry: { get: id => id === vault.id ? vault : undefined },
+    editorWindows: new Map([[301, { outlinePath: path }]]),
+    loadedEditorRoot: (id, outline) => id === 301 && outline === path ? root : undefined,
+    runVaultFor: () => ({ error: 'Vault is closed' }),
+    assetRootsFor: () => assert.fail('the Run must use the loaded vault'),
+    resolvePooledRefs: (text, outline, retainedRoot) => {
+      assert.equal(outline, path)
+      assert.equal(retainedRoot, root)
+      return text
+    },
+  })
+  try {
+    const publish = loadHandler('run:publish-handout', deps)
+    const request = { talkSlug: slug, runId: 'run-1', vaultId: vault.id }
+    assert.equal((await publish({ sender: { id: 302 } }, request)).error, 'Vault is closed')
+    assert.equal((await publish({ sender: { id: 301 } }, request)).error, 'stop after build')
+    assert.deepEqual(built, [editor.doc])
+  } finally { closeAll() }
 }
 
 // 4. A Run's handout (build and publish) from an open talk with unsaved edits: the editor saves the

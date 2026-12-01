@@ -65,10 +65,14 @@ export const buildVenuePageHtml = () => '<html>venue</html>'
 export const buildUnavailableVenuePageHtml = () => '<html>unavailable</html>'
 `)
 writeFileSync(join(lib, 'handout-lazy-assets.mjs'), `
-import { writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { mkdirSync, writeFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
 export async function publishLazyHandoutPagesAsync(dir, pages) {
-  for (const page of pages) writeFileSync(join(dir, page.fileName), page.html, 'utf8')
+  for (const page of pages) {
+    const target = join(dir, page.fileName)
+    mkdirSync(dirname(target), { recursive: true })
+    writeFileSync(target, page.html, 'utf8')
+  }
   return { warnings: [] }
 }
 `)

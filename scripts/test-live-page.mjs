@@ -2,6 +2,7 @@
 // rule, the deck's report, bounds and zoom, the test-only loopback gate, the session's request rule
 // (every request treated as embedded), the app-wide guard leaving live views alone, the session
 // hardening, and the host's lifecycle against fake windows and views. No Electron, no browser.
+import { READ_PAGE_SCROLL } from '../src/main/page-scroll-follow.ts'
 import assert from 'node:assert/strict'
 import {
   hostPortOf, livePageRequestScheme, livePageStateScript, livePageUserAgent, parseLivePageUrl, presenterZoom, slotToViewBounds,
@@ -247,10 +248,16 @@ function fakeView(log) {
     setZoomFactor(z) { this.zoom = z },
     getZoomFactor() { return this.zoom },
     scrollAnswer: [0, 500, 0, 1000],
+    followAnswer: [[[], 0, 500]],
+    enableDeviceEmulation(parameters) { this.emulation = parameters },
     captures: 0, picture: { tag: 'picture' }, pictureGate: null,
     debugger: fakeCdp(),
     capturePage() { this.captures++; return this.pictureGate ? this.pictureGate.then(() => this.picture) : Promise.resolve(this.picture) },
-    executeJavaScriptInIsolatedWorld(world, scripts) { this.scripts.push({ world, code: scripts[0].code }); return Promise.resolve(scripts[0].code.includes('scrollTo(') ? undefined : this.scrollAnswer) }
+    executeJavaScriptInIsolatedWorld(world, [{ code }]) {
+      this.scripts.push({ world, code })
+      if (code === READ_PAGE_SCROLL || code.includes("behavior: 'instant'")) return Promise.resolve(this.followAnswer)
+      return Promise.resolve(code.includes('scrollTo(') ? undefined : this.scrollAnswer)
+    }
   })
   const view = { webContents: wc, bounds: null, visible: null, setBounds(b) { this.bounds = b }, setVisible(v) { this.visible = v }, setBackgroundColor() {} }
   log.push(view)
@@ -489,16 +496,17 @@ await test('pairing: audience follows presenter scroll (isolated world, numbers 
   const [pv, av] = views[0].webContents.id < views[1].webContents.id && views[0].bounds?.width === 640 ? [views[0], views[1]] : [views.find((v) => v.webContents.muted), views.find((v) => !v.webContents.muted)]
   pv.webContents.emit('dom-ready'); av.webContents.emit('dom-ready')
   await timers.tick(100)
-  assert.equal(pv.webContents.zoom, 0.5, 'presenter laid out at the audience width')
+  assert.deepEqual(pv.webContents.emulation.viewSize, { width: 1280, height: 720 })
+  assert.equal(pv.webContents.emulation.scale, 0.5, 'presenter shows the audience viewport at half size')
   assert.equal(av.webContents.zoom, 1)
   assert.notEqual(sessions[0].p, sessions[1].p, 'separate partitions per role')
   await timers.tick(200)
   const set = av.webContents.scripts.find((s) => s.code.includes('scrollTo('))
   assert.ok(set, 'audience scrolled')
   assert.equal(set.world, LIVE_PAGE_WORLD_ID)
-  assert.match(set.code, /0\.00000 \*.*0\.50000 \*/)
+  assert.ok(set.code.includes('[[[],0,500]]'), 'follows pixel offset')
   assert.ok(pv.webContents.scripts.every((s) => s.world === LIVE_PAGE_WORLD_ID))
-  pv.webContents.scrollAnswer = ['bad', 1, 2, 3]
+  pv.webContents.followAnswer = [[[], 'bad', 500]]
   const count = av.webContents.scripts.length
   await timers.tick(200)
   assert.equal(av.webContents.scripts.length, count, 'a page answering anything but numbers moves nothing')

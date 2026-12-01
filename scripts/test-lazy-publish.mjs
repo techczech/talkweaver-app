@@ -15,7 +15,7 @@ import { deflateSync, crc32 } from 'node:zlib'
 import { randomBytes } from 'node:crypto'
 import ts from 'typescript'
 import { buildShareHtml } from '../compiler/scripts/lib/09-output-builders.mjs'
-import { publishLazyHandoutPages, publishLazyHandoutPagesAsync, SLIDE_ASSET_DIR } from '../compiler/scripts/lib/handout-lazy-assets.mjs'
+import { externaliseSlideAssets, publishLazyHandoutPages, publishLazyHandoutPagesAsync, SLIDE_ASSET_DIR } from '../compiler/scripts/lib/handout-lazy-assets.mjs'
 import { slimHandoutHtml } from '../src/main/handout-slimming.ts'
 
 // A PNG stored without compression (deflate level 0), so slim would re-encode it to WebP.
@@ -36,6 +36,16 @@ const imgSlide = (id, png, extra = '') => ({ html: `<section class="slide" data-
 const page = (slides, lazyAssets = true) => buildShareHtml({ title: 'Publish', slides, styles: '', includeNotes: false, slug: 'pub', license: null, lazyAssets })
 const assetFiles = (dir) => (existsSync(join(dir, SLIDE_ASSET_DIR)) ? readdirSync(join(dir, SLIDE_ASSET_DIR)).sort() : [])
 const refs = (html) => [...html.matchAll(/data-lazy-(?:src|poster)="([^"]+)"/g)].map((m) => m[1])
+
+// This authored SVG is large enough to externalise, but must stay in the browser's image context.
+{
+  const svg = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="80" height="50"><script>window.example = 1</script>' +
+    '<!--' + 'x'.repeat(12 * 1024) + '--></svg>').toString('base64')
+  const html = `<section data-share-index="0"><img src="data:image/svg+xml;base64,${svg}"></section>`
+  const staged = externaliseSlideAssets(html, { splitLarge: true })
+  assert.equal(staged.html, html)
+  assert.deepEqual(staged.files, [])
+}
 
 const root = mkdtempSync(join(tmpdir(), 'tw-lazy-publish-'))
 try {

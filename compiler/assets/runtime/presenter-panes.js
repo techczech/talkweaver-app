@@ -19,7 +19,7 @@
 export function createPresenterPanes(deck) {
   const {
     isPresenter, els, slides, EMBED_LOCAL_FRAMES, previewFitSources, previewResizeObserver, fittedPanePictures,
-    galleryIn, renderInteractiveSim, livePageFrameOf, renderLivePageSlot, renderLivePreviewEmbed, releasePaneEmbeds,
+    galleryIn, renderInteractiveSim, livePageMode, livePageFrameOf, renderLivePageSlot, renderLivePreviewEmbed, renderSavedViewPreview, releasePaneEmbeds,
     retainCurrentVideos, connectCurrentVideos, flatStepSlide, imageSequenceBegun, containerSignature,
     stampEmphasisPlainWeight, linkPreviewClone, paintEmphasisStates, paintAudioStates, fragments,
     applyExclusiveCards, slideSteps, clampStepTo, paintMediaStepMarks, mediaStepMarkIcon, applyHighlightPayload,
@@ -204,19 +204,22 @@ export function createPresenterPanes(deck) {
         renderInteractiveSim(target, slide, sim, Math.max(0, allEmbedFrames.indexOf(sim)), revealValue, modeState, beat, beatIndex);
         return;
       }
-      const remote = embedRoot.querySelector("figure.slide-embed > iframe[data-embed-url]");
-      // 2026-07-08: only take over the whole pane when the embed IS the slide's visual (media
-      // layout / embed-only slide). On a COMPOSED slide (copy-visual, columns, …) the full-pane
-      // live embed hid the rest of the slide — keep the static clone there so the presenter sees
-      // the layout the audience sees (the embed area shows as a placeholder; the audience deck
-      // plays the real embed independently).
+      const remote = (livePageMode && embedRoot.querySelector("figure.slide-embed > iframe[data-embed-url]:not([data-embed-video])")) ||
+        embedRoot.querySelector("figure.slide-embed > iframe[data-embed-url]");
+      // A composed slide keeps its picture and puts the interactive page in the picture's embed box.
       const embedOwnsSlide = !!slide.querySelector(".slide-content.layout-media, .slide-content.layout-embed");
       if (remote && embedOwnsSlide && livePageFrameOf(slide) === remote) {
         renderLivePageSlot(target, remote);
         return;
       }
-      if (remote && embedOwnsSlide && !remote.parentElement?.classList.contains("has-saved-views")) {
-        renderLivePreviewEmbed(target, remote);
+      if (livePageMode && remote?.parentElement?.classList.contains("has-saved-views")) {
+        renderSavedViewPreview(target, remote, () => previewSlide(target, slide, revealValue, modeState, beat, beatIndex, true));
+        return;
+      }
+      if (remote && (embedOwnsSlide || (livePageMode && !remote.hasAttribute("data-embed-video"))) &&
+          !remote.parentElement?.classList.contains("has-saved-views")) {
+        renderLivePreviewEmbed(target, remote, embedOwnsSlide ? null :
+          () => previewSlide(target, slide, revealValue, modeState, beat, beatIndex, true));
         return;
       }
     }

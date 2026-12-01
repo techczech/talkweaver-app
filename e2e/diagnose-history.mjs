@@ -609,7 +609,7 @@ try {
   const headsBefore = headingsOf(diskBeforeReorder)
   const dragStarted = await page.evaluate(() => {
     const cards = Array.from(document.querySelectorAll('.tw-slide-card'))
-    const byTitle = (t) => cards.find((c) => (c.textContent || '').includes(t))
+    const byTitle = (t) => cards.find((c) => (c.getAttribute('title') || '').includes(t))
     const src = byTitle('Close'); const dst = byTitle('Opening')
     if (!src || !dst) return { ok: false, cards: cards.length, src: !!src, dst: !!dst }
     const dt = new DataTransfer()

@@ -8,17 +8,21 @@ import ts from 'typescript'
 const src = readMainSource()
 const start = src.indexOf('function renewEstablishedGalleryClaims()')
 const renew = src.slice(start, start + src.slice(start).indexOf('\n}\n') + 2)
-const pre = src.split(/^async function attemptEditorOutlineSave\([^\n]*\) \{\n/m)[1].split('  // An outline outside')[0]
+const pre = src.split(/^async function attemptEditorOutlineSave\([^\n]*\) \{\n/m)[1].split('  const vaultRoot = vaultRootFor(outlinePath)')[0]
 const code = ts.transpileModule(renew + '\n' + pre + '\nreturn {ok:true,authorize,advance:n=>galleryEpoch=n};', { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText
 const claims = new Map([[1, { vaultId: 'A', root: 'root-A', path: 'talk-A', dev: 1, ino: 2, revoked: false }]])
 const epochs = new Map([[1, 0]]), reservations = new Map()
 const windows = new Map([[1, { win: { isDestroyed: () => false }, outlinePath: 'talk-A' }]])
 let unavailable = false
+let registered = true
+let loaded = false
+let rootInode = 2
 const env = {
   retiredMovePaths: new Map(), movedEditorReceipts: new Map(), establishedGalleryClaims: claims, galleryClaimEpochs: epochs,
-  galleryReservations: reservations, editorWindows: windows, vaultRegistry: { get: () => ({ open: true, root: 'root-A' }) },
+  galleryReservations: reservations, editorWindows: windows, vaultRegistry: { get: () => registered ? { open: true, root: 'root-A' } : null },
+  loadedEditorRoot: () => loaded ? 'root-A' : undefined,
   checkVaultAvailability: async () => false,
-  vaultAvailability: { isUnavailable: () => unavailable }, realpathSync: () => 'root-A', statSync: () => ({ dev: 1, ino: 2 }),
+  vaultAvailability: { isUnavailable: () => unavailable }, realpathSync: () => 'root-A', statSync: () => ({ dev: 1, ino: rootInode }),
   otherEditorHolding: () => null, outlineIdentity: (p) => ({ key: p }),
 }
 const save = (epoch = 0) => Function('_event', 'outlinePath', 'galleryEpoch', ...Object.keys(env), code)({ sender: { id: 1, isDestroyed: () => false } }, 'talk-A', epoch, ...Object.values(env))
@@ -36,3 +40,8 @@ queued.advance(3)
 assert.throws(queued.authorize, /temporarily unavailable/, 'registry churn holds back an already-started write')
 assert.equal(save(3).ok, true, 'the next save can renew against the current epoch')
 console.log('PASS a transient folder timeout does not stop later saves')
+registered = false
+loaded = true
+assert.equal(save(4).ok, true, 'settings churn preserves ownership for the exact file already loaded')
+rootInode++
+assert.equal(save(4).refused, 'ownership', 'a replaced vault root still revokes a gallery claim')

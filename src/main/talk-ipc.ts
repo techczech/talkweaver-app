@@ -15,7 +15,7 @@ import { readTalkOutline, writeTalkOutline } from './talk-writer'
 import { existsSync, statSync, readFileSync, writeFileSync, mkdirSync, rmSync } from 'fs'
 import { createHash, randomUUID } from 'crypto'
 import { resolve as resolvePath } from 'path'
-import { thumbCacheDir } from './vault-paths'
+import { outlineRefusal, thumbCacheDir } from './vault-paths'
 import { pathStaysInside } from './path-containment'
 import { copySlideLocalFiles, hasSlideLocalFile } from './slide-local-files'
 import { copyPastedSlideFiles } from './widget-repair'
@@ -41,7 +41,7 @@ import { withoutPreworkSlides, type CompiledPrework } from '../shared/run-prewor
 import { prepareCrossVaultInsert, type SlideOrigin } from './cross-vault-insert'
 import { deckWindowKeyAction, deckWindowMode } from './deck-window-keys'
 import { presentWindowPreferences } from './present-window-prefs'
-import { followRemotePages } from './remote-page-follow'
+import { followPairedPageFrames } from './remote-page-follow'
 import { pairLivePageHosts } from './live-page-host'
 import { pageTitleOf } from '../shared/page-title.ts'
 import { plainInlineText } from '../../compiler/scripts/lib/00-inline-render.mjs'
@@ -79,7 +79,7 @@ export function registerTalkIpc(host: TalkIpcHost): void {
     latestThumbnailRequest, ledgerSeal, livePageAllowance, livePageHosts, livePresenterContexts,
     localHandoutWorkerBaseUrl, logThumbnails, maybeOfferOutlineMigration, metadataDefaults, mkdirInVault,
     normaliseToWebp, ocrCandidates, ocrIndex, openDeckAudience, outlineDiskGuard, outlineRecovery, outlineSlideMerge,
-    outlineRefused, outlineUrlOnDisk, pendingOrigins, pictureTextForCompile, plannedRunOf, prepareTalk,
+    loadedEditorRoot, outlineRefused, outlineUrlOnDisk, pendingOrigins, pictureTextForCompile, plannedRunOf, prepareTalk,
     preparedTalkCache, presentWindows, presentedVaultDeps, presenterAudienceWindows, presenterGuide,
     provenanceStore, refreshDeckFromEditor, resolveOcrBin,
     resolvePooledRefs, rootFs, screen, shell, talkActivity, talkThumbCacheDir, thumbNamespaceDir,
@@ -336,6 +336,7 @@ export function registerTalkIpc(host: TalkIpcHost): void {
   ipcMain.handle('talk:read-outline', async (event, outlinePath: string, opts?: { forEditor?: boolean; revision?: unknown }) => {
     const refusal = outlineRefused(outlinePath) // writes beside the outline: refuse one outside the vault
     if (refusal) return null
+    const loadedRoot = opts?.forEditor === true ? vaultRootFor(outlinePath) : undefined
     try {
       const editorPath = opts?.forEditor === true ? canonicalOutlinePath(outlinePath) : undefined
       const talkId = editorPath ? await recoveryTalkIdentity(editorPath) : undefined
@@ -383,8 +384,11 @@ export function registerTalkIpc(host: TalkIpcHost): void {
             return null
           }
           if (!stillOpening()) return null
+          const loadedFile = loadedRoot && before.isFile() && !outlineRefusal(loadedRoot, outlinePath)
+            ? { root: loadedRoot, key: `${before.dev}:${before.ino}`, birthtimeMs: before.birthtimeMs }
+            : undefined
           outlineDiskGuard.track(String(event.sender.id), outlinePath, loaded, mtime)
-          editorJournalSources.set(event.sender.id, { outlinePath, realPath, baseDiskHash, talkId })
+          editorJournalSources.set(event.sender.id, { outlinePath, realPath, baseDiskHash, talkId, loadedFile })
           event.sender.send?.('outline:recovery-retry-changed')
           // The text loaded is the file's, at the editor's revision now (editor-revisions.ts).
           editorRevisions.loaded(event.sender.id, opts.revision)
@@ -894,13 +898,12 @@ export function registerTalkIpc(host: TalkIpcHost): void {
           child.once('closed', () => { if (!win.isDestroyed()) win.removeListener('closed', closeChild) })
           return
         }
-        // A web page on a slide: the audience side's copy follows the presenter pane's scrolling
-        // (remote-page-follow.ts). The presenter's Audience window, or the Presenter window opened from
-        // a presentation window (then the presentation window is the audience side).
+        // The presenter leads the audience for interactive frames, saved views and native live pages.
+        // A presentation window can open the presenter and become the audience side of the pair.
         const followPair = mode === 'presenter' && details?.url?.includes('audience=1') ? [win.webContents, child.webContents]
           : mode !== 'presenter' && details?.url?.includes('presenter=1') ? [child.webContents, win.webContents] : null
         if (followPair) {
-          const stopFollowing = followRemotePages(followPair[0], followPair[1])
+          const stopFollowing = followPairedPageFrames(followPair[0], followPair[1])
           child.once('closed', stopFollowing)
           win.once('closed', stopFollowing)
           // The same pair for a live web page: the child deck window gets its own host (it loads the
@@ -1116,6 +1119,13 @@ export function registerTalkIpc(host: TalkIpcHost): void {
     try {
       return await publishTalkHandout(host, outlinePath, content, mediaChoice, {
         retryAttemptId: options?.retryAttemptId,
+        editorRoot: sender && (() => sender.isDestroyed() ? undefined : loadedEditorRoot(sender.id, outlinePath)),
+        editorFileChanged: sender && (() => {
+          const source = editorJournalSources.get(sender.id)
+          if (!source?.loadedFile || source.outlinePath !== outlinePath) return false
+          const actual = outlineIdentity(outlinePath)
+          return actual.key !== source.loadedFile.key || actual.realPath !== source.realPath
+        }),
         signal: active.controller.signal,
         onProgress: progress => {
           active.canCancel = progress.canCancel

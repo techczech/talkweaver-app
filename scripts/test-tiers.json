@@ -975,6 +975,7 @@
     "test:images:e2e",
     "test:media-permission:e2e",
     "test:present-launch:e2e",
+    "test:paired-page-scroll:e2e",
     "test:presenter-qol:e2e",
     "test:recording-countdown:e2e",
     "test:settings:e2e",

@@ -159,3 +159,24 @@ assert.ok(page.includes('createLazySlideAssets'))
 }
 
 console.log('lazy slide assets: queue + externaliser ok')
+
+// A split video is excluded from idle and neighbouring live tiers. Exact viewport visibility,
+// the current slide and a play request each make it eligible.
+{
+  const queue = createSlideAssetQueue([{ url: 'video', slides: [6], visibleOnly: true }])
+  queue.setLive(true)
+  queue.setCurrent(5)
+  assert.equal(queue.take(true), null, 'the next slide is still ineligible at idle')
+  queue.setVisible(6, true)
+  assert.equal(queue.take(true), null, 'ordinary prefetch visibility does not qualify')
+  queue.setVisible(6, true, true)
+  assert.equal(queue.take(false)?.url, 'video')
+  queue.reset('video')
+  queue.setVisible(6, false, true)
+  queue.setLocal(6)
+  assert.equal(queue.takeCurrent()?.url, 'video')
+  queue.reset('video')
+  queue.setLocal(0)
+  queue.request('video', true)
+  assert.equal(queue.takeCurrent()?.url, 'video')
+}

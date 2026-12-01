@@ -7,7 +7,8 @@ import { redactPublishException, redactPublishText, type PublishDiagnostic, type
 import type { MediaPublishChoice, PublishNotReady } from '../shared/publish-status.ts'
 import { publicationMediaReview, publicationBuildWarnings } from '../shared/publication-files.ts'
 import { hasGitConflictMarkers } from './conflict-copies.mjs'
-import { publishedFolders, writableSiteFolder } from './handout-publishing.ts'
+import { publishedFolders, writableSiteFolder, type BuildPreview } from './handout-publishing.ts'
+import type { HandoutSlideImages } from './handout-pages.ts'
 import type { TalkIpcHost } from './index'
 import { outlineIdentity } from './outline-identity.ts'
 import { preservationMessage, PreservationRefusal, type PreservationReason } from './publication-preservation.ts'
@@ -27,13 +28,16 @@ export type TalkPublishOptions = {
   savedOnly?: true
   onWarning?: (warning: string) => void
   pinSource?: true
+  /** Main-process proof of a file loaded by this editor window. */
+  editorRoot?: () => string | undefined
+  editorFileChanged?: () => boolean
 }
 
 export type TalkPublishResult =
   | { success: false; error?: string; code?: PreservationReason; details?: string; notReady?: PublishNotReady; diagnostic?: PublishDiagnostic; cancelled?: true }
   | { success: true; url: string; unchanged?: true; display?: string; updatedOutline?: string; warning?: string;
       liveNotice?: string; liveDetails?: string; earlierNotice?: string; earlierDetails?: string }
-  | { success: true; preview: { files: number; bytes: number }; warning?: string }
+  | { success: true; preview: BuildPreview & { slideImages?: HandoutSlideImages }; warning?: string }
 
 /** The handout operation used by the editor, history retry and the command line. */
 export async function publishTalkHandout(host: TalkPublishHost, outlinePath: string, content: string, mediaChoice?: MediaPublishChoice,
@@ -50,10 +54,16 @@ export async function publishTalkHandout(host: TalkPublishHost, outlinePath: str
     dryRun: options.dryRun,
     onUnexpectedFailure: (failure: PublishDiagnostic) => { diagnostic = failure },
   }
+  const fileChangedError = 'The talk file changed on disk. Reopen it before publishing.'
   let expectedSite: string | undefined
   let retryKey: string | undefined
   const refused = (error: string, reply?: { success: false; error: string }) =>
     ({ ok: false as const, error: redactPublishText(error), reply })
+  const editorRoot = options.retryAttemptId === undefined ? options.editorRoot : undefined
+  const sourceRefused = () => {
+    const refusal = outlineRefused(outlinePath)
+    return refusal && !editorRoot?.() ? refusal : null
+  }
   const input = async () => {
     if (options.retryAttemptId !== undefined) {
       const attemptId = options.retryAttemptId
@@ -69,8 +79,10 @@ export async function publishTalkHandout(host: TalkPublishHost, outlinePath: str
       content = ''
       mediaChoice = undefined
     }
-    const refusal = outlineRefused(outlinePath) // writes beside the outline: refuse one outside the vault
-    if (refusal) return refused(refusal)
+    if (editorRoot && options.editorFileChanged?.()) return refused(fileChangedError)
+    const refusal = outlineRefused(outlinePath)
+    const loadedRoot = refusal ? editorRoot?.() : undefined
+    if (refusal && !loadedRoot) return refused(refusal)
     const identity = outlineIdentity(outlinePath)
     if (retryKey && identity.key !== retryKey) return refused('The original talk has moved or been replaced. Open it to publish it.')
     sourceOutline = { path: outlinePath, key: identity.key }
@@ -99,13 +111,23 @@ export async function publishTalkHandout(host: TalkPublishHost, outlinePath: str
     }
     const blockedNow = unresolvedOutboundFailure(published)
     if (blockedNow) return refused(blockedNow.error, blockedNow)
-    return { ok: true as const, compilerDir, published, sourceKey: identity.key }
+    return { ok: true as const, compilerDir, published, sourceKey: identity.key, sourcePath: identity.realPath, loadedRoot }
   }
   try {
     const prepared = await input().catch(error => {
       const cause = redactPublishException(error)
       if (!options.pinSource) console.error(`[publish-handout] preparing: ${cause}`)
       return { ...refused('TalkWeaver could not read or save the talk before publishing.'), cause }
+    })
+    const sourceChanged = () => {
+      if (editorRoot && options.editorFileChanged?.()) return true
+      if (!prepared.ok || sourceRefused()) return true
+      const identity = outlineIdentity(outlinePath)
+      return identity.key !== prepared.sourceKey || identity.realPath !== prepared.sourcePath
+    }
+    const compileFrom = (published: string, loadedRoot: string | undefined) => ({
+      text: resolvePooledRefs(published, outlinePath, loadedRoot),
+      assetRoots: loadedRoot ? [loadedRoot] : assetRootsFor(outlinePath),
     })
     const mediaNotices: string[] = []
     const presenterTicket = presenterPublications.ticket()
@@ -116,8 +138,8 @@ export async function publishTalkHandout(host: TalkPublishHost, outlinePath: str
     const outcome = await handoutPublishing().publish({
       entry: 'talk',
       ...tracked, sourceOutline, expectedSite,
-      ...((retryKey || options.pinSource) && prepared.ok ? { revision: () => {
-        if (outlineRefused(outlinePath) || outlineIdentity(outlinePath).key !== prepared.sourceKey) throw new PreservationRefusal('PUBLISH_IDENTITY_CHANGED')
+      ...((retryKey || options.pinSource || editorRoot) && prepared.ok ? { revision: () => {
+        if (sourceChanged()) throw new PreservationRefusal('PUBLISH_IDENTITY_CHANGED')
         return prepared.sourceKey
       } } : {}),
       begin: async (report) => {
@@ -126,7 +148,7 @@ export async function publishTalkHandout(host: TalkPublishHost, outlinePath: str
         if (retryKey && outlineIdentity(outlinePath).key !== retryKey) return { fail: { error: 'The original talk has moved or been replaced. Open it to publish it.' } }
         if (hasGitConflictMarkers(published)) return { fail: { error: 'The talk has unresolved Git conflict markers. Resolve them before publishing.', reply: { success: false, error: 'The talk has competing edits from syncing', notReady: { kind: 'not-ready', title: 'The talk has competing edits from syncing', detail: 'Keep both versions and resolve the Git conflict before publishing.', fix: { action: 'show-source', label: 'Reveal talk source' } } } } }
         if (mediaChoice === 'with-placeholders') return null
-        const fileCheck = await buildHandoutPagesOffThread({ kind: 'preflight', compilerDir, outlinePath, text: resolvePooledRefs(published, outlinePath), assetRoots: assetRootsFor(outlinePath) })
+        const fileCheck = await buildHandoutPagesOffThread({ kind: 'preflight', compilerDir, outlinePath, ...compileFrom(published, prepared.loadedRoot) })
           .catch(() => ({ warnings: ['The media check could not finish.'], publicationFiles: undefined }))
         if (fileCheck.publicationFiles) {
           const { checked, findings } = fileCheck.publicationFiles
@@ -188,14 +210,14 @@ export async function publishTalkHandout(host: TalkPublishHost, outlinePath: str
         const pagesWritten = await buildHandoutPagesOffThread({
           kind: 'talk', compilerDir, talkOutDir: outDir, siteDir, slug, live, url, qr,
           downloadFile: `${slug}-download.html`, handoutFile: `${slug}.html`,
-          outlinePath, text: resolvePooledRefs(published, outlinePath), outline: published, assetRoots: assetRootsFor(outlinePath),
+          outlinePath, outline: published, ...compileFrom(published, prepared.loadedRoot),
           homeDetails: handoutHomeDetails({ outline: published }),
         })
 
 
         // The redirect file, as it was checked before the build began.
         if (redirectsText !== null) writeSiteFile(join(siteDir, '_redirects'), redirectsText)
-        return { ok: true, built: { url, warnings: [...mediaNotices, ...publicationBuildWarnings(pagesWritten.warnings)] } }
+        return { ok: true, built: { url, warnings: [...mediaNotices, ...publicationBuildWarnings(pagesWritten.warnings)], slideImages: pagesWritten.slideImages } }
       },
       handoutUrl: built => built.url,
     })
@@ -203,7 +225,7 @@ export async function publishTalkHandout(host: TalkPublishHost, outlinePath: str
     if (!outcome.ok && outcome.reply) return { ...(outcome.reply as { success: false; error: string }), diagnostic: outcome.diagnostic }
     if (!outcome.ok) {
       const code = outcome.error.startsWith('PUBLISH_') ? outcome.error as PreservationReason : undefined
-      const error = code
+      const error = code === 'PUBLISH_IDENTITY_CHANGED' && editorRoot && options.editorFileChanged?.() ? fileChangedError : code
         ? (outcome.details?.includes('cannot be compared safely') || outcome.details?.startsWith('Publishing stopped because the local file ')
           ? outcome.details : preservationMessage(code))
         : outcome.error
@@ -215,12 +237,12 @@ export async function publishTalkHandout(host: TalkPublishHost, outlinePath: str
     }
     if (!prepared.ok) return { success: false, error: 'TalkWeaver could not prepare the handout.' }
     const { published } = prepared
-    const { url, warnings } = outcome.built
+    const { url, warnings, slideImages } = outcome.built
     const warning = [...warnings, outcome.localWarning].filter(Boolean).join(' ')
-    if (outcome.preview) return { success: true, preview: outcome.preview, warning }
+    if (outcome.preview) return { success: true, preview: { ...outcome.preview, ...(slideImages ? { slideImages } : {}) }, warning }
     publishedUrl = url
     unchanged = outcome.unchanged
-    if ((retryKey || options.pinSource) && (outlineRefused(outlinePath) || outlineIdentity(outlinePath).key !== prepared.sourceKey)) {
+    if ((retryKey || options.pinSource || editorRoot) && sourceChanged()) {
       return { success: true, url, unchanged: outcome.unchanged, warning: 'The original talk has moved or been replaced, so its published link could not be saved.' }
     }
 
@@ -236,8 +258,8 @@ export async function publishTalkHandout(host: TalkPublishHost, outlinePath: str
         outlinePath,
         current => options.savedOnly && current !== published ? current : stampHandoutUrl(current, url),
         'publish-handout',
-        options.savedOnly ? { authorize: () => {
-          if (outlineRefused(outlinePath) || outlineIdentity(outlinePath).key !== prepared.sourceKey) throw new PreservationRefusal('PUBLISH_IDENTITY_CHANGED')
+        options.savedOnly || editorRoot ? { authorize: () => {
+          if (sourceChanged()) throw new PreservationRefusal('PUBLISH_IDENTITY_CHANGED')
         } } : undefined,
       )
       if (stamped.ok && (!options.savedOnly || readHandoutUrl(stamped.text) === url)) updatedOutline = stamped.text

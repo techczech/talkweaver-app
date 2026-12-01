@@ -143,7 +143,7 @@ const outlineRows = async () => {
 }
 const cardNumbers = (selector) => page.locator(selector).evaluateAll((elements) => elements.map(el => ({
   index: Number(el.dataset.slideIndex),
-  number: Number((el.querySelector('.tw-structure-row-number, .tw-strip-caption span')?.textContent
+  number: Number((el.querySelector('.tw-structure-row-number, .tw-strip-number')?.textContent
     ?? el.innerText.split('\n').map(line => line.trim()).find(line => /^\d{2,}$/.test(line))
     ?? '').trim()),
 })))
@@ -183,14 +183,7 @@ await check('the outline numbers every slide once, as the strip and the grid do,
   const strip = await cardNumbers('[data-slides-mode="previews"] [data-slide-index]')
   assert.equal(strip.length, total, 'the previews include every compiled slide')
   strip.forEach(card => assert.equal(card.number, card.index + 1, `preview card ${card.index + 1} reads ${card.number}`))
-  const chips = await previews.locator('.tw-slide-card').evaluateAll(elements => elements.map(el => ({
-    no: Number(el.dataset.slideIndex) + 1,
-    name: el.querySelector('.tw-strip-layout')?.textContent,
-  })))
-  for (const { no, name } of chips.slice(0, 6)) {
-    const layout = rows.find(row => row.no === no)?.layout
-    if (layout && name) assert.equal(name, layoutDisplayName(layout), `slide ${no}: preview ${name}, outline ${layout}`)
-  }
+  assert.equal(await previews.locator('.tw-strip-caption').count(), 0, 'the previews leave the picture and its number visible')
   await world.rcTab('inspector').click(); await sleep(300)
 })
 const talkTitles = await page.evaluate(() => 0).then(async () => { await world.showVault(); await sleep(500); return page.locator('aside.talk-list [data-talk-title]').evaluateAll((els) => els.map((e) => e.getAttribute('data-talk-title'))) })

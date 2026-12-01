@@ -156,7 +156,7 @@ import { beginPublication, candidatePath, preservationMessage, publicationPaths,
 import { createHash, randomUUID } from 'node:crypto'
 import type { StoredPublishEvent } from './publish-history.ts'
 import { redactPublishException, redactPublishText, type PublishDiagnostic, type PublishProgress } from '../shared/publish-diagnostic.ts'
-import { type Stats, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmdirSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
+import { type Stats, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmdirSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join, relative, resolve } from 'node:path'
 import { PUBLISH_SUPERSEDED_ERROR, type PublishAuthorisation, type PublishGrant } from './cloudflare-connection.ts'
@@ -350,14 +350,14 @@ export function earlierPageLoopback(file: string, text: string): boolean {
 }
 
 /** Every page and redirect file under `dir`, as a path relative to it with forward slashes. */
-function pagesUnder(dir: string): string[] {
+function pagesUnder(dir: string, includeParts = false): string[] {
   const pages: string[] = []
   if (!existsSync(dir)) return pages
   const walk = (folder: string): void => {
     for (const entry of readdirSync(folder, { withFileTypes: true })) {
       const path = join(folder, entry.name)
       if (entry.isDirectory()) { walk(path); continue }
-      if (entry.isFile() && (entry.name === '_redirects' || /\.html?$/i.test(entry.name))) pages.push(relative(dir, path).split('\\').join('/'))
+      if (entry.isFile() && (entry.name === '_redirects' || /\.html?$/i.test(entry.name) || (includeParts && /^[a-f0-9]{32}\.page\.bin$/u.test(entry.name)))) pages.push(relative(dir, path).split('\\').join('/'))
     }
   }
   walk(dir)
@@ -435,11 +435,13 @@ export type PublishFailure = {
   reply?: unknown
 }
 
+export type BuildPreview = { files: number; bytes: number; largestFileBytes: number; pages: number; pageParts: number; buildMs: number }
+
 export type PublishSuccess<Built> = {
   ok: true
   built: Built
   unchanged?: true
-  preview?: { files: number; bytes: number }
+  preview?: BuildPreview
   localWarning?: string
   /** The Run handout is confirmed live, but its link could not be written to the local Run. */
   localRecordFailed?: true
@@ -712,7 +714,7 @@ export function createHandoutPublishing(ports: PublishingPorts): HandoutPublishi
 
   /** Every page and redirect file of the site, with its size and time of change: to tell which ones a build wrote. */
   function stamps(dir: string): Map<string, string> {
-    return new Map(pagesUnder(dir).map((file) => { const stat = statSync(join(dir, file)); return [file, `${stat.size}:${stat.mtimeMs}:${stat.ino}`] }))
+    return new Map(pagesUnder(dir, true).map((file) => { const stat = statSync(join(dir, file)); return [file, `${stat.size}:${stat.mtimeMs}:${stat.ino}`] }))
   }
 
   /**
@@ -720,9 +722,44 @@ export function createHandoutPublishing(ports: PublishingPorts): HandoutPublishi
    * sends nothing. Pages it did not write (the empty stand-ins of the live site) are not read.
    */
   function checkBuilt(dir: string, before: Map<string, string>): PublishFailure | null {
-    const written = [...stamps(dir)].filter(([file, stamp]) => before.get(file) !== stamp).map(([file]) => ({ file, path: join(dir, file) }))
-    const finds = written.flatMap(({ file, path }) => {
-      const found = appWrittenLoopback(file, readFileSync(path, 'latin1'))
+    const after = stamps(dir)
+    const changed = [...after].filter(([file, stamp]) => before.get(file) !== stamp).map(([file]) => file)
+    const changedParts = new Set(changed.filter(file => file.endsWith('.page.bin')).map(file => file.split('/')[0]))
+    const written = new Set(changed.filter(file => !file.endsWith('.page.bin')))
+    for (const file of after.keys()) {
+      if (/\.html?$/i.test(file) && changedParts.has(file.split('/')[0])) written.add(file)
+    }
+    const realDir = realpathSync(dir)
+    const finds = [...written].flatMap(file => {
+      const path = join(dir, file)
+      const shell = readFileSync(path, 'latin1')
+      const shellFinding = appWrittenLoopback(file, shell)
+      if (shellFinding) return [`${file}: ${shellFinding}`]
+      const refs = [...shell.matchAll(/<meta data-handout-chunk="([^"]+)">/gu)].map(match => match[1])
+      let text = shell
+      if (refs.length) {
+        const buffers: Buffer[] = []
+        for (const ref of refs) {
+          const prefix = file.endsWith('/p/index.html') ? '../' : ''
+          const expected = /^slide-assets\/([a-f0-9]{32})\.page\.bin$/u.exec(ref.slice(prefix.length))
+          if (!ref.startsWith(prefix) || !expected) return [`${file}: invalid document part reference`]
+          const part = resolve(dirname(path), ref)
+          const actual = relative(dir, part)
+          try {
+            const info = lstatSync(part)
+            if (!info.isFile() || info.size > 8 * 1024 * 1024 || realpathSync(part) !== join(realDir, actual)) {
+              return [`${file}: unsafe document part`]
+            }
+            const bytes = readFileSync(part)
+            if (createHash('sha256').update(bytes).digest('hex').slice(0, 32) !== expected[1]) {
+              return [`${file}: document part changed after building`]
+            }
+            buffers.push(bytes)
+          } catch { return [`${file}: document part unavailable`] }
+        }
+        text = Buffer.concat(buffers).toString('latin1')
+      }
+      const found = refs.length ? appWrittenLoopback(file, text) : null
       return found ? [`${file}: ${found}`] : []
     })
     return finds.length ? { ok: false, error: PUBLISH_LOOPBACK_REFUSED, details: finds.slice(0, 20).join('\n') } : null
@@ -1107,7 +1144,22 @@ export function createHandoutPublishing(ports: PublishingPorts): HandoutPublishi
         }
       }
       mkdirSync(stagingRoot, { recursive: true })
-      shadow = mkdtempSync(join(stagingRoot, 'tw-site-'))
+      // A terminated publisher cannot reach finally. Prune only staging directories with
+      // a recorded owner that is gone, and only from the app's private staging root.
+      if (ports.stagingRoot) {
+        for (const entry of readdirSync(stagingRoot, { withFileTypes: true })) {
+          const owner = /^tw-site-([1-9]\d*)-[a-zA-Z0-9]{6}$/.exec(entry.name)
+          if (!entry.isDirectory() || !owner) continue
+          try {
+            process.kill(Number(owner[1]), 0)
+          } catch (error) {
+            if ((error as NodeJS.ErrnoException).code === 'ESRCH') {
+              try { rmSync(join(stagingRoot, entry.name), { recursive: true, force: true }) } catch { /* retry maintenance next publish */ }
+            }
+          }
+        }
+      }
+      shadow = mkdtempSync(join(stagingRoot, `tw-site-${process.pid}-`))
       const root = shadow
       const placeholders = layOut(root, site)
       const before = stamps(root)
@@ -1148,6 +1200,7 @@ export function createHandoutPublishing(ports: PublishingPorts): HandoutPublishi
         writeFileSync(full, '', 'utf8')
         return true
       }
+      const buildStarted = performance.now()
       let prepared: Awaited<ReturnType<PublishJob<Built>['prepare']>>
       try {
         if (monitor.cancelled()) return CANCELLED
@@ -1186,10 +1239,13 @@ export function createHandoutPublishing(ports: PublishingPorts): HandoutPublishi
         }
         const path = candidatePath(raw) // %, ? or #, or a name Cloudflare could not keep: refused before anything is sent
         if (path === SITE_RECORD_PATH) throw new PreservationRefusal('PUBLISH_CANDIDATE_CHANGED')
-        if (stat.size > PAGES_UPLOAD.maxAssetBytes) { tooLarge.push(raw); continue }
+        if (stat.size > PAGES_UPLOAD.maxAssetBytes) { tooLarge.push(`${raw} (${stat.size} bytes)`); continue }
         written.push({ path: raw, full, size: Number(stat.size), hash: blake3 ? pagesAssetHash(blake3, readFileSync(full), raw) : '' })
       }
-      if (tooLarge.length) return { ok: false, error: PUBLISH_FAILURE_TEXT['too-large'], details: tooLarge.slice(0, 20).join('\n') }
+      if (tooLarge.length) return {
+        ok: false, error: PUBLISH_FAILURE_TEXT['too-large'],
+        details: ['The final size check blocked upload of these files. The live site was left untouched.', ...tooLarge.slice(0, 20)].join('\n'),
+      }
       const kept = new Set([...merged.keys(), ...written.map((file) => file.path)])
       const removed = [...site.manifest.keys()].filter((path) => path !== SITE_RECORD_PATH && !kept.has(path))
       // INVARIANT: nothing outside the folders this job builds or unpublishes changes, apart from top-level files it wrote.
@@ -1211,7 +1267,13 @@ export function createHandoutPublishing(ports: PublishingPorts): HandoutPublishi
       if (hazard) return { ok: false, error: hazard }
       const bytes = written.reduce((sum, file) => sum + file.size, 0)
       observe({ stage: 'built', files: written.length, bytes, removed: removed.length, folders: [...folders].slice(0, 100) })
-      if (job.dryRun) return { ok: true, built: prepared.built, ...nothing, preview: { files: written.length, bytes } }
+      if (job.dryRun) return { ok: true, built: prepared.built, ...nothing, preview: {
+        files: written.length, bytes,
+        largestFileBytes: written.reduce((max, file) => Math.max(max, file.size), 0),
+        pages: written.filter(file => file.path.endsWith('.html')).length,
+        pageParts: written.filter(file => file.path.endsWith('.page.bin')).length,
+        buildMs: Math.round(performance.now() - buildStarted),
+      } }
       const change = { folders: [...folders], written, removed, redirects }
       const updateMirror = (): void => {
         try { mirror(dir, change) } catch (error) { monitor.localWarning(error) }

@@ -66,6 +66,8 @@ export const WARNING_REGISTRY = [
   warning('widget-media-omitted', 'warning', 'Slide {1} left out widget file {2} to fit the media budget.', 'Reduce the size of the widget’s files.', ['strip-badge', 'inspector', 'doctor']),
   warning('missing-widget-dependency', 'warning', 'Slide {1} could not include widget resource {2}.', 'Restore the resource beside the widget and check its relative path.'),
   warning('missing-image', 'error', 'Slide {1} cannot find image {2}.', 'Restore the image or update the source path.'),
+  warning('publish-image-unavailable', 'warning', 'TalkWeaver could not stage image {2} for slide {1}. The image is unavailable in the handout.', 'Check that the image can be opened from disk, then publish again.', ['never-ui']),
+  warning('publish-media-poster', 'warning', 'TalkWeaver could not include video {2} on slide {1} and used its poster or a placeholder.', 'Check that the video can be opened from disk, then publish again.', ['never-ui']),
   warning('missing-source-ref', 'warning', 'Slide {payload} has no source reference.', 'Add a source reference or mark the slide as linking.'),
   warning('numbered-unknown', 'warning', 'Unknown number style: {payload}.', 'Choose a registered number style: mono, plain or styled.'),
   warning('section-colours-unknown', 'warning', 'Unknown section colour in section-colours: {payload}.', 'Use blue, amber, deep-blue, light or light-amber, or off.'),

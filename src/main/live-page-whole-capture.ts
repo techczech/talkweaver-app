@@ -26,7 +26,6 @@ export type CdpDebugger = {
   detach(): void
   sendCommand(method: string, params?: Record<string, unknown>): Promise<unknown>
 }
-
 export type WholePageCapture =
   | { ok: true; jpeg: Uint8Array; width: number; height: number; cssWidth: number; cssHeight: number; pageHeight: number; truncated: boolean }
   | { ok: false; message: string }
@@ -130,4 +129,23 @@ export async function captureWholePage(dbg: CdpDebugger, timeoutMs = WHOLE_PAGE_
     if (attached) { try { dbg.detach() } catch { /* already gone */ } }
     work.catch(() => { /* settled after a timeout: ignored */ })
   }
+}
+
+/** Read inside the pane's page: [scrollX, scrollY, scrollable width, scrollable height]. */
+export const READ_SCROLL = '(() => { const s = document.scrollingElement || document.documentElement; return [scrollX, scrollY, s.scrollWidth - innerWidth, s.scrollHeight - innerHeight] })()'
+
+/** The pane's position as fractions of its scrollable length, or null unless the answer is four finite numbers. */
+export function scrollFraction(value: unknown): { fx: number; fy: number } | null {
+  if (!Array.isArray(value) || value.length !== 4 || !value.every((v) => typeof v === 'number' && Number.isFinite(v))) return null
+  const [x, y, maxX, maxY] = value as number[]
+  const part = (at: number, max: number): number => (max > 0 ? Math.min(1, Math.max(0, at / max)) : 0)
+  return { fx: part(x, maxX), fy: part(y, maxY) }
+}
+
+/** The script that puts a page at the given fractions; the numbers are clamped and formatted here. */
+export function scrollToScript(fx: number, fy: number): string {
+  const clamp = (v: number): number => (Number.isFinite(v) ? Math.min(1, Math.max(0, v)) : 0)
+  const a = clamp(fx).toFixed(5)
+  const b = clamp(fy).toFixed(5)
+  return `(() => { const s = document.scrollingElement || document.documentElement; scrollTo(Math.round(${a} * (s.scrollWidth - innerWidth)), Math.round(${b} * (s.scrollHeight - innerHeight))) })()`
 }

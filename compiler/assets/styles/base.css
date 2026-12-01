@@ -2663,6 +2663,9 @@
 }
 .remote-preview-tools > div { flex: 1 1 100%; min-width: 0; }
 .remote-preview-title { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.preview .remote-preview-tools[data-composed] {
+  height: 32px; padding: 3px 4px; flex-wrap: nowrap; overflow: hidden;
+}
 .preview .remote-preview-tools .embed-open-link,
 .preview .remote-preview-tools .embed-interact-chip {
   position: static; display: inline-flex; transform: none; margin: 0; max-width: 100%;

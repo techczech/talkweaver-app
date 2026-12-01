@@ -175,7 +175,7 @@ try {
     await page.waitForTimeout(400)
     const activeMatches = await page.evaluate((ht) => {
       const c = document.querySelector('.tw-slide-card[data-active="true"]')
-      return c ? (c.textContent || '').toLowerCase().includes(ht.toLowerCase()) : false
+      return c ? (c.getAttribute('title') || '').toLowerCase().includes(ht.toLowerCase()) : false
     }, headingText)
     record('editor→strip sync: clicking a heading highlights its slide', activeMatches, `heading="${headingText}"`)
   } else {

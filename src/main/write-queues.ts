@@ -54,6 +54,10 @@ export const QUEUE_SOURCES: Record<string, ReadonlyArray<WriteQueueName | NotAQu
   'src/main/live-page-capture.ts': ['live-page-capture'],
   'src/main/shared-talk-state.ts': ['shared-talk'],
   'src/main/handout-publishing.ts': ['not a write queue: a publish run; the publishing blocker holds the restart while one runs'],
+  'src/main/handout-media-assets.ts': [
+    'not a write queue: deduplication of asset staging jobs in the publish worker',
+    'not a write queue: serial writes to the private publish candidate in that worker; the publishing blocker holds the restart',
+  ],
   'src/main/scratchpad-html-thumb.ts': ['not a write queue: thumbnail pictures in a cache folder, made again when missing', 'not a write queue: the same thumbnail captures, one at a time'],
   'src/main/prepare-talk-worker.ts': ['not a write queue: compiler modules loaded once'],
   'src/main/search-rows-off-process.ts': ['not a write queue: shared read-only compiles for the rebuildable search index'],

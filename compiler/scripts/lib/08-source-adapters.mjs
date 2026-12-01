@@ -2115,6 +2115,9 @@ export function createMediaInlineBudget(options = {}) {
   const widgetAllowance = (reserve) => Math.max(0, Math.min(deckCap - spent - reserve, widgetCap - widgetSpent));
   return {
     largeMediaMode,
+    publishVideo: options.publishVideo,
+    publishImage: options.publishImage,
+    imageInlineLimitBytes: positive(options.imageInlineLimitBytes) ?? Infinity,
     // Unbounded decks skip the extra stat() the budget would otherwise need per image.
     get bounded() { return deckCap !== Infinity; },
     get deckCapBytes() { return deckCap; },
@@ -2370,6 +2373,15 @@ async function inlineAndCollectAssets(model, sourceDir, budget = createMediaInli
   // name's (`file:` URLs, `\` as `/`, tabs dropped), so a page loaded from the talk's folder would
   // fetch a file the compiler never saw. The warning keeps the reference as written.
   const unresolvedBlock = (block) => ({ ...block, src: "", unresolved: true });
+  async function stageImage(absolute, mime, info, written, slideId) {
+    try {
+      const { src, header } = await budget.publishImage(absolute, mime, info);
+      return { src, ...(imageDimensions(header) ?? {}) };
+    } catch {
+      model.warnings.push(`publish-image-unavailable:${slideId}:${containment.label(written)}`);
+      return { src: "" };
+    }
+  }
   // What an unresolved reference is CALLED where the page names it (the "Missing embed" line): never
   // a folder on this Mac. An absolute path is named as in the warning (from its allowed root, else
   // its file name); anything else by the shown-reference rule (as written inside the talk's folder,
@@ -2465,7 +2477,7 @@ async function inlineAndCollectAssets(model, sourceDir, budget = createMediaInli
       const missing = new Set();
       const text = await inlineWidgetDependencies(source, location, containment, folder, {
         maxBytes: Math.floor(allowance / growthFactor),
-        allowsMedia: (size) => budget.allowsWidgetMedia(size),
+        allowsMedia: (size, mime) => !(budget.publishVideo && mime.startsWith("video/")) && budget.allowsWidgetMedia(size),
         warn: (ref) => missing.add(containment.label(ref)),
         omit: (ref) => skipped.add(containment.label(ref)),
       });
@@ -2490,9 +2502,15 @@ async function inlineAndCollectAssets(model, sourceDir, budget = createMediaInli
   }
   // Every block that has been through the visitor (pass 2 below skips these).
   const finished = new WeakSet();
+  const imageCounts = budget.publishImage ? Object.create(null) : null;
   async function visitBlock(block, slideId) {
     const out = await visitOne(block, slideId);
     if (out && typeof out === "object") finished.add(out);
+    if (imageCounts && block?.type === "image") {
+      const count = imageCounts[slideId] ??= { total: 0, included: 0 };
+      count.total++;
+      if (out?.src) count.included++;
+    }
     return out;
   }
   async function visitOne(block, slideId) {
@@ -2517,6 +2535,14 @@ async function inlineAndCollectAssets(model, sourceDir, budget = createMediaInli
         return { ...block, data: { ...block.data, logo: "" } };
       }
       try {
+        if (budget.publishImage) {
+          const info = await stat(found.real);
+          if (info.size > budget.imageInlineLimitBytes || !budget.allowsImage(info.size)) {
+            const { src } = await stageImage(found.real, mime, info, logo, slideId);
+            return { ...block, data: { ...block.data, logo: src } };
+          }
+          budget.spend(info.size);
+        }
         const { uri } = await inlineDataUri(found.real, mime);
         return { ...block, data: { ...block.data, logo: uri } };
       } catch {
@@ -2543,7 +2569,12 @@ async function inlineAndCollectAssets(model, sourceDir, budget = createMediaInli
       }
       const absolute = found?.real;
       if (mime) {
-        const assetOnly = () => {
+        const info = budget.bounded || budget.publishImage ? await stat(absolute).catch(() => null) : null;
+        const assetOnly = async () => {
+          if (budget.publishImage) {
+            const image = await stageImage(absolute, mime, info, written, slideId);
+            return image.src ? { ...block, ...image } : unresolvedBlock(block);
+          }
           const name = uniqueName(written);
           collected.push({ absolute, name });
           model.warnings.push(`media-budget-exhausted:${slideId}:${basename(written)}`);
@@ -2551,15 +2582,11 @@ async function inlineAndCollectAssets(model, sourceDir, budget = createMediaInli
         };
         // Test before the read to skip work, then check again when claiming the bytes. Other
         // media on the same slide may have claimed some of the budget while this read was pending.
-        if (budget.bounded) {
-          let size = 0;
-          try { size = (await stat(absolute)).size; } catch { /* a miss is reported by inlineDataUri below */ }
-          if (!budget.allowsImage(size)) return assetOnly();
-        }
+        if (info && (info.size > budget.imageInlineLimitBytes || !budget.allowsImage(info.size))) return assetOnly();
         try {
           // The bytes are inlined VERBATIM — base64 of the exact file, never re-encoded. The
           // dimensions are read from the same buffer purely to cap display size at 1x.
-          if (mime === "image/svg+xml" && (await stat(absolute)).size <= WIDGET_MAX_BYTES) {
+          if (mime === "image/svg+xml" && (info ?? await stat(absolute)).size <= WIDGET_MAX_BYTES) {
             const raw = await readFile(absolute);
             const source = raw.toString("utf8");
             const bundled = await bundleWidget(source, found.lexical, slideId, true);
@@ -2567,9 +2594,13 @@ async function inlineAndCollectAssets(model, sourceDir, budget = createMediaInli
             const bytes = bundled.text === source ? raw : Buffer.from(bundled.text);
             return { ...block, src: `data:${mime};base64,${bytes.toString("base64")}`, widgetMediaOmitted: bundled.omitted };
           }
+          // Reserve before awaiting reads so a gallery of large images cannot exceed the deck budget
+          // by the number of images it contains. Non-publication exports keep their existing rules.
+          const reserved = budget.publishImage && info ? info.size : 0;
+          if (reserved) budget.spend(reserved);
           const { uri, dims, size } = await inlineDataUri(absolute, mime);
-          if (!budget.allowsImage(size)) return assetOnly();
-          budget.spend(size);
+          if (!budget.allowsImage(Math.max(0, size - reserved))) return assetOnly();
+          budget.spend(Math.max(0, size - reserved));
           return { ...block, src: uri, ...(dims || {}) };
         } catch {
           model.warnings.push(`missing-image:${slideId}:${containment.label(written)}`);
@@ -2580,7 +2611,11 @@ async function inlineAndCollectAssets(model, sourceDir, budget = createMediaInli
       return unresolvedBlock(block);
     }
     if (block.type === "video") {
-      if (carriesOwnBytes(block.src, "video")) return block;
+      if (carriesOwnBytes(block.src, "video")) {
+        if (!budget.publishVideo) return block;
+        model.warnings.push(`publish-media-poster:${slideId}:Embedded video`);
+        return { ...block, src: "", poster: REFUSED_VIDEO_POSTER, publishedVideo: true };
+      }
       const remote = remoteReferenceUrl(block.src);
       if (remote) {
         model.warnings.push(`remote-video:${slideId}`);
@@ -2611,6 +2646,17 @@ async function inlineAndCollectAssets(model, sourceDir, budget = createMediaInli
         const posterFile = await containment.file(found.lexical.slice(0, -extname(found.lexical).length) + ext);
         if (!posterFile.ok) continue;
         try {
+          if (budget.publishImage) {
+            const info = await stat(posterFile.path);
+            if (info.size > budget.imageInlineLimitBytes || !budget.allowsImage(info.size)) {
+              const { src, ...dims } = await stageImage(posterFile.path, MIME_TYPES.get(ext), info, referenceFileName(posterFile.path), slideId);
+              out.poster = src;
+              Object.assign(out, dims);
+              if (out.poster) break;
+              continue;
+            }
+            budget.spend(info.size);
+          }
           const poster = await inlineDataUri(posterFile.path, MIME_TYPES.get(ext));
           out.poster = poster.uri;
           // Ticket 15: a video container does not expose dimensions at compile time, but its
@@ -2621,6 +2667,16 @@ async function inlineAndCollectAssets(model, sourceDir, budget = createMediaInli
         } catch { /* no poster with this ext */ }
       }
       const mime = VIDEO_MIME_TYPES.get(extname(found.lexical).toLowerCase()) || "video/mp4";
+      if (budget.publishVideo) {
+        try {
+          const src = await budget.publishVideo(absolute, mime, info);
+          // The source reference may be an absolute pooled path. Only the staged URL travels.
+          return { ...out, videoRef: undefined, src, publishedVideo: true };
+        } catch {
+          model.warnings.push(`publish-media-poster:${slideId}:${out.videoName}`);
+          return { ...out, videoRef: undefined, src: "", poster: out.poster || REFUSED_VIDEO_POSTER, publishedVideo: true };
+        }
+      }
       if (budget.allowsVideo(info.size)) {
         const inlined = await inlineDataUri(absolute, mime).catch(() => null);
         if (!inlined) return missing();
@@ -2772,6 +2828,7 @@ async function inlineAndCollectAssets(model, sourceDir, budget = createMediaInli
     return value;
   }
   for (const slide of model.slides) await sweep(slide, slide.id, 0);
+  if (imageCounts) model.imageCounts = imageCounts;
   return collected;
 }
 

@@ -416,6 +416,10 @@ async function checkWorkspacePathways(browser, html) {
 
   const searchPage = await browser.newPage({ viewport: { width: 1000, height: 631 }, reducedMotion: 'reduce' })
   await searchPage.route(/^https?:/, route => route.abort())
+  await searchPage.addInitScript(() => {
+    localStorage.setItem('tw-right-tab', 'talk')
+    localStorage.setItem('tw-scratchpad-layout-v1', JSON.stringify({ mode: 'docked', restore: 'docked' }))
+  })
   await searchPage.goto(pathToFileURL(html).href + '?sidebar-search')
   await checkSidebarSearch(searchPage)
   await searchPage.close()
@@ -728,6 +732,15 @@ async function checkSidebarSearch(page) {
   assert.equal(await previewButton.innerText(), 'Previews')
   assert.equal(await sidebar.getByRole('button', { name: 'Show slides as an outline' }).innerText(), 'Outline')
   if (searchShot) await sidebar.screenshot({ path: searchShot, animations: 'disabled' })
+  const inspector = page.locator('[data-rc-tab="inspector"] [aria-selected="true"]')
+  await inspector.waitFor()
+  const scratchpad = page.locator('[data-rc-tab="scratchpad"] [role="tab"]')
+  await scratchpad.click()
+  assert.equal(await scratchpad.getAttribute('aria-selected'), 'true')
+  await page.evaluate(() => window.openEmptyTalk())
+  await page.getByRole('navigation', { name: 'Talk location' }).getByText('Seed catalogue').waitFor()
+  await inspector.waitFor()
+  console.log('PASS Inspector opens even with Scratchpad docked, and opening another talk selects it again.')
   console.log('PASS Slides Previews search focuses with the shortcut and filters by title, body and picture filename')
 }
 
@@ -820,7 +833,7 @@ async function checkEditorNavigation(page, label) {
   await activeSlide().filter({ hasText: 'Slide 3 of 5' }).waitFor()
   await previews.waitFor()
   if (page.viewportSize().width < 1200) {
-    await previews.locator('.tw-strip-number').filter({ hasText: /^03$/ }).waitFor()
+    await previews.locator('.tw-slide-card[data-slide-index="2"]').waitFor()
   }
   await vaultButton.click()
   await grid.locator('.grid-cell[data-slide-index="2"][data-active="true"]').waitFor()

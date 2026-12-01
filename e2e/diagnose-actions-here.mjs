@@ -128,7 +128,7 @@ try {
   // Drive the preview cards in the left Slides panel.
   await showSlidesSidebar(page)
   await page.getByRole('button', { name: 'Show slides as previews', exact: true }).click()
-  const card = page.locator('[data-slides-mode="previews"] .tw-slide-card').filter({ hasText: 'Second slide' })
+  const card = page.locator('[data-slides-mode="previews"] .tw-slide-card').and(page.getByTitle('Second slide', { exact: true }))
   await card.waitFor({ timeout: 5000 })
   await card.click({ button: 'right' })
   let stripOpened = false

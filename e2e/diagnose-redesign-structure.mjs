@@ -266,7 +266,7 @@ try {
     assert.equal(slides[moved.ancestors.at(-1)].id, 'get1')
   })
   await page.getByRole('button', { name: 'Show slides as previews' }).click()
-  const previewCard = title => panel.locator('.tw-slide-card').filter({ hasText: title }).first()
+  const previewCard = title => panel.locator('.tw-slide-card').and(page.getByTitle(new RegExp(title))).first()
   const targetCard = previewCard('Repair')
   await targetCard.waitFor()
   const cardBox = await targetCard.boundingBox()

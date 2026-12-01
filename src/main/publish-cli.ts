@@ -76,6 +76,7 @@ type Failure = {
   nextStep: string
   diagnostic?: PublishDiagnostic
   candidates?: string[]
+  details?: string
 }
 
 function cleanDiagnostic(value: PublishDiagnostic | undefined): PublishDiagnostic | undefined {
@@ -102,7 +103,11 @@ function failure(result: Extract<TalkPublishResult, { success: false }>, couldHa
       : diagnostic && (diagnostic.kind !== 'local' || diagnostic.uncertain) ? publishDiagnosticMessage(diagnostic)
         : untouched ? 'Address the reported problem and try again. If it repeats, read the publishing history.'
           : 'Check the live site and publishing history before trying again.')
-  return { outcome: setup ? 'setup-required' : 'failed', reason, code: result.code, liveSite, nextStep: redactPublishText(nextStep), diagnostic }
+  return {
+    outcome: setup ? 'setup-required' : 'failed', reason, code: result.code, liveSite,
+    nextStep: redactPublishText(nextStep), diagnostic,
+    ...(result.details ? { details: redactPublishText(result.details) } : {}),
+  }
 }
 
 function printFailure(io: AgentCliIO, json: boolean, result: Failure): number {
@@ -114,6 +119,7 @@ function printFailure(io: AgentCliIO, json: boolean, result: Failure): number {
       io.stderr('Matching outlines\n')
       for (const path of result.candidates) io.stderr(`  ${JSON.stringify(path)}\n`)
     }
+    if (result.details) io.stderr(`${result.details}\n`)
     if (result.diagnostic) io.stderr(`${publishDiagnosticText(result.diagnostic)}\n`)
   }
   if (result.outcome === 'usage') return 2
@@ -242,7 +248,7 @@ export async function runPublishCli(args: readonly string[], deps: PublishCliDep
       .filter((item): item is string => !!item).map(item => redactPublishText(item))
     if ('preview' in result) {
       const { files, bytes } = result.preview
-      if (json) printEvent(io, 'result', { outcome: 'dry-run', liveSite: 'untouched', files, bytes, warnings })
+      if (json) printEvent(io, 'result', { outcome: 'dry-run', liveSite: 'untouched', ...result.preview, warnings })
       else io.stdout(`Dry run complete. Built ${files} files (${bytes} bytes). The live site is untouched.\n`)
     } else {
       const url = publicUrl(result.url)

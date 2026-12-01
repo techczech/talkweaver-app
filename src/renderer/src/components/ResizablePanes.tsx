@@ -105,7 +105,7 @@ export default function ResizablePanes({
       }}
     >
       <div
-        style={rightPxConfig ? { flex: '1 1 0', height: '100%', minWidth: 0, overflow: 'hidden' } : {
+        style={right == null || rightPxConfig ? { flex: '1 1 0', height: '100%', minWidth: 0, overflow: 'hidden' } : {
           width: minRightPx ? `max(0px, min(${leftPct}%, calc(100% - ${DIVIDER_WIDTH}px - ${minRightPx}px)))` : `${leftPct}%`,
           height: '100%',
           minWidth: 0,
@@ -115,43 +115,45 @@ export default function ResizablePanes({
       >
         {left}
       </div>
-      <div
-        role="separator"
-        aria-orientation="vertical"
-        onMouseDown={onMouseDown}
-        style={{
-          flex: `0 0 ${DIVIDER_WIDTH}px`,
-          width: DIVIDER_WIDTH,
-          height: '100%',
-          cursor: 'col-resize',
-          background: dragging ? 'var(--oxford)' : 'var(--line)',
-          userSelect: 'none',
-          transition: dragging ? 'none' : 'background 120ms ease'
-        }}
-        onMouseEnter={(e) => {
-          if (!dragging) e.currentTarget.style.background = 'var(--oxford)'
-        }}
-        onMouseLeave={(e) => {
-          if (!dragging) e.currentTarget.style.background = 'var(--line)'
-        }}
-      />
-      <div
-        style={rightPxConfig ? {
-          flex: '0 0 auto',
-          width: `min(${Math.max(rightWidth, minRightPx ?? 0)}px, 60%)`,
-          height: '100%',
-          minWidth: 0,
-          overflow: 'hidden'
-        } : {
-          width: minRightPx ? undefined : `${100 - leftPct}%`,
-          flex: minRightPx ? '1 1 0' : undefined,
-          height: '100%',
-          minWidth: 0,
-          overflow: 'hidden'
-        }}
-      >
-        {right}
-      </div>
+      {right != null && <>
+        <div
+          role="separator"
+          aria-orientation="vertical"
+          onMouseDown={onMouseDown}
+          style={{
+            flex: `0 0 ${DIVIDER_WIDTH}px`,
+            width: DIVIDER_WIDTH,
+            height: '100%',
+            cursor: 'col-resize',
+            background: dragging ? 'var(--oxford)' : 'var(--line)',
+            userSelect: 'none',
+            transition: dragging ? 'none' : 'background 120ms ease'
+          }}
+          onMouseEnter={(e) => {
+            if (!dragging) e.currentTarget.style.background = 'var(--oxford)'
+          }}
+          onMouseLeave={(e) => {
+            if (!dragging) e.currentTarget.style.background = 'var(--line)'
+          }}
+        />
+        <div
+          style={rightPxConfig ? {
+            flex: '0 0 auto',
+            width: `min(${Math.max(rightWidth, minRightPx ?? 0)}px, 60%)`,
+            height: '100%',
+            minWidth: 0,
+            overflow: 'hidden'
+          } : {
+            width: minRightPx ? undefined : `${100 - leftPct}%`,
+            flex: minRightPx ? '1 1 0' : undefined,
+            height: '100%',
+            minWidth: 0,
+            overflow: 'hidden'
+          }}
+        >
+          {right}
+        </div>
+      </>}
     </div>
   )
 }

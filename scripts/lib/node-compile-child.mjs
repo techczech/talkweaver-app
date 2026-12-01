@@ -15,8 +15,8 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 const self = fileURLToPath(import.meta.url)
 
 /** A CompileChild (prepare-talk-off-thread.ts) running `path` in a Node child process, in `cwd` when given. */
-export function forkNodeCompileChild(path, { cwd } = {}) {
-  const child = fork(self, [path], { serialization: 'advanced', stdio: ['ignore', 'inherit', 'inherit', 'ipc'], ...(cwd ? { cwd } : {}) })
+export function forkNodeCompileChild(path, { cwd, execArgv = process.execArgv } = {}) {
+  const child = fork(self, [path], { serialization: 'advanced', execArgv, stdio: ['ignore', 'inherit', 'inherit', 'ipc'], ...(cwd ? { cwd } : {}) })
   return {
     postMessage: (message) => { child.send(message) },
     on(event, listener) {

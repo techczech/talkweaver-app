@@ -4,11 +4,9 @@
 //     navigation); a video player and a local page keep their markup; the "Open <host> ↗" link is an
 //     ordinary link to the address exactly as written (query and fragment kept), on the slide and on
 //     the published page; an address that is not http(s) is never a remote frame;
-//   - follow: only the pane frame by name, only copies at exactly the pane's address, only direct
-//     http(s) frames; a page's answer is used only when it is four finite numbers, and only numbers
-//     main formats go into the script it sends; a page that does not answer is not asked again until
-//     it does; a copy that appears later is put in place; both windows gone stops it.
+//   - follow: a matching active surface, the audience viewport, and exact pixel offsets.
 import assert from 'node:assert/strict'
+import { runInNewContext } from 'node:vm'
 import { mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -16,7 +14,9 @@ import { prepareSource } from '../compiler/scripts/lib/08-source-adapters.mjs'
 import { extractSlides, extractStyles } from '../compiler/scripts/lib/04-html-extraction.mjs'
 import { buildShareHtml } from '../compiler/scripts/lib/09-output-builders.mjs'
 import { EMBED_SANDBOX_REMOTE } from '../compiler/scripts/lib/embed-frame.mjs'
-import { FOLLOW_INTERVAL_MS, PANE_FRAME_NAME, READ_SCROLL, followRemotePages, scrollFraction, scrollToScript } from '../src/main/remote-page-follow.ts'
+import { FOLLOW_SLOT_SCRIPT, followPairedPageFrames } from '../src/main/remote-page-follow.ts'
+import { pageScrollFollower, READ_PAGE_SCROLL, READ_SAVED_VIEW_SCROLL } from '../src/main/page-scroll-follow.ts'
+import { scrollFraction, scrollToScript } from '../src/main/live-page-whole-capture.ts'
 
 let passed = 0
 const test = async (name, fn) => {
@@ -134,164 +134,294 @@ await test('the script main sends carries only numbers it formatted and clamped'
   assert.ok(!/[`'"]/.test(scrollToScript(0.1, 0.2).replace(/document\.scrollingElement/g, '')), 'no string literal in the script')
 })
 
-// Fake windows: frames record what main asks them to run.
-const frame = (name, url, answer) => {
-  const ran = []
-  return { name, url, ran, answer, executeJavaScript(code) { ran.push(code); if (code === READ_SCROLL) return typeof this.answer === 'function' ? this.answer() : Promise.resolve(this.answer); return Promise.resolve(undefined) } }
+// Fake windows expose the same top-level reports and direct frames as the paired decks.
+const NAME = 'tw-page-copy-1-0'
+const descriptor = (kind, width = 800, height = 600, frame = 0) => ({
+  key: kind === 'saved' ? 'tw-page-copy-1-saved-0' : NAME, kind, width, height, frame
+})
+const frame = (name, url, answer) => ({
+  name, url, answer, scripts: [], processId: 10, routingId: 11,
+  async executeJavaScript(code) {
+    this.scripts.push(code)
+    if (code === READ_PAGE_SCROLL) return typeof this.answer === 'function' ? this.answer() : this.answer
+    return this.run?.(code) ?? this.reached
+  }
+})
+const contents = (info, frames = [], answer) => {
+  const events = new Map()
+  return {
+    info, answer, scripts: [], destroyed: false, mainFrame: { frames },
+    isDestroyed() { return this.destroyed },
+    on(event, callback) { events.set(event, callback) },
+    removeListener(event) { events.delete(event) },
+    navigate() { events.get('did-frame-navigate')?.() },
+    async executeJavaScript(code) {
+      if (code === FOLLOW_SLOT_SCRIPT) return this.info
+      this.scripts.push(code)
+      return code.endsWith(READ_SAVED_VIEW_SCROLL + ' : false') ? this.answer : this.reached
+    }
+  }
 }
-const contents = (frames) => ({ destroyed: false, isDestroyed() { return this.destroyed }, mainFrame: { frames } })
 const clock = () => {
   let fn = null
-  const timers = { setInterval: (f, ms) => { assert.equal(ms, FOLLOW_INTERVAL_MS); fn = f; return 1 }, clearInterval: () => { fn = null }, setTimeout: (f) => { timers.pending = f; return 2 }, pending: null }
-  return { timers, tick: async () => { fn?.(); for (let i = 0; i < 5; i++) await Promise.resolve() }, running: () => fn !== null }
+  const deadlines = new Set()
+  const timers = {
+    setInterval(cb, ms) { assert.equal(ms, 200); fn = cb; return 1 },
+    clearInterval() { fn = null },
+    setTimeout(cb) { deadlines.add(cb); return cb },
+    clearTimeout(cb) { deadlines.delete(cb) }
+  }
+  const settle = () => new Promise(resolve => setImmediate(resolve))
+  const expire = async () => {
+    for (const cb of deadlines) { deadlines.delete(cb); cb() }
+    await settle()
+  }
+  return { timers, settle, expire, tick: async () => { fn?.(); await settle() }, running: () => fn !== null }
 }
-const scrolls = (f) => f.ran.filter((code) => code !== READ_SCROLL)
+const writes = page => page.scripts.filter(code => code.includes("behavior: 'instant'"))
 
-await test('follow: the pane by name, copies at exactly its address, only http(s) frames', async () => {
-  const pane = frame(PANE_FRAME_NAME, LANGUAGE_LOG, [0, 1000, 0, 4000])
-  const decoyPane = frame('', LANGUAGE_LOG, [0, 3000, 0, 4000])
-  const copy = frame('', LANGUAGE_LOG)
-  const other = frame('', 'https://languagelog.ldc.upenn.edu/nll/?p=1')
-  const local = frame('', 'about:srcdoc')
+await test('a growing audience page retries the clamped scroll until within one pixel', async () => {
   const c = clock()
-  followRemotePages(contents([decoyPane, pane]), contents([copy, other, local]), c.timers)
-  await c.tick()
-  assert.deepEqual(scrolls(copy), [scrollToScript(0, 0.25)])
-  assert.deepEqual(decoyPane.ran, [], 'a frame of the same page not named as the pane is never read')
-  assert.deepEqual(other.ran, [], 'another address is never touched')
-  assert.deepEqual(local.ran, [], 'a local page is never touched')
-  await c.tick()
-  assert.equal(scrolls(copy).length, 1, 'an unchanged position is not sent again')
-  pane.answer = [0, 2000, 0, 4000]
-  await c.tick()
-  assert.deepEqual(scrolls(copy).at(-1), scrollToScript(0, 0.5))
+  const follow = pageScrollFollower(c.timers)
+  const tree = { children: [] }
+  let maxScroll = 120
+  let y = 0
+  let writes = 0
+  const context = { document: { documentElement: tree }, scrollX: 0, get scrollY() { return y },
+    window: { scrollTo({ top }) { y = Math.min(top, maxScroll); writes++ } } }
+  const pair = { key: 'page', current: () => true,
+    read: async () => [[[], 0, 500]],
+    write: async code => runInNewContext(code, context) }
+  await follow(pair)
+  assert.equal(y, 120)
+  maxScroll = 499
+  await follow(pair)
+  assert.equal(y, 499)
+  maxScroll = 650
+  await follow(pair)
+  assert.equal(writes, 2, 'the audience is already within one pixel')
 })
 
-await test('follow: a hostile answer moves nothing; a page that does not answer is not asked again until it does', async () => {
-  let release
-  const pane = frame(PANE_FRAME_NAME, LANGUAGE_LOG, ['1; alert(1)', 0, 0, 0])
-  const copy = frame('', LANGUAGE_LOG)
-  const c = clock()
-  followRemotePages(contents([pane]), contents([copy]), c.timers)
-  await c.tick()
-  assert.deepEqual(scrolls(copy), [])
-  pane.answer = () => new Promise((resolve) => { release = resolve })
-  await c.tick()
-  c.timers.pending?.()
-  for (let i = 0; i < 5; i++) await Promise.resolve()
-  const asked = pane.ran.length
-  await c.tick(); await c.tick()
-  assert.equal(pane.ran.length, asked, 'not asked again while a read is outstanding')
-  pane.answer = [0, 100, 0, 400]
-  release([0, 100, 0, 400])
-  for (let i = 0; i < 5; i++) await Promise.resolve()
-  await c.tick()
-  assert.deepEqual(scrolls(copy).at(-1), scrollToScript(0, 0.25), 'it follows again once the page answers')
+await test('a composed capture follows scrolling that happened before the first sample', async () => {
+  class Element {
+    children = []
+    scrollLeft = 0
+    scrollTop = 0
+    constructor(parentElement = null) {
+      this.parentElement = parentElement
+      parentElement?.children.push(this)
+    }
+    scrollTo({ left, top }) { this.scrollLeft = left; this.scrollTop = top }
+    addEventListener() {}
+  }
+  const makeCapture = () => {
+    const strip = new Element()
+    const scroller = new Element(new Element(strip))
+    strip.querySelectorAll = () => [scroller]
+    const context = { window: { __twPageFollowSavedSurface: () => strip }, Element }
+    return { strip, scroller, execute: async code => runInNewContext(code, context) }
+  }
+  const source = makeCapture()
+  const target = makeCapture()
+  source.strip.scrollLeft = 432
+  source.scroller.scrollTop = 410
+  const follow = pageScrollFollower(clock().timers)
+  const pair = { key: 'capture', savedView: true, current: () => true, read: source.execute, write: target.execute }
+  await follow(pair)
+  assert.equal(target.strip.scrollLeft, 432)
+  assert.equal(target.scroller.scrollTop, 410)
+  source.scroller.scrollTop = 0
+  await follow(pair)
+  assert.equal(target.scroller.scrollTop, 0, 'the next sample also follows returning to the top')
 })
 
-await test('follow: a copy that appears later is put in place; a closed window stops it', async () => {
-  const pane = frame(PANE_FRAME_NAME, LANGUAGE_LOG, [0, 300, 0, 1200])
-  const audienceFrames = []
-  const audience = contents(audienceFrames)
+for (const stage of ['slot', 'resize', 'read', 'write', 'navigation']) {
+  await test(`a dropped ${stage} reply leaves following available on the next tick`, async () => {
+    const c = clock()
+    const p = frame('pane', LANGUAGE_LOG, [[[], 0, 500]])
+    const a = frame(NAME, LANGUAGE_LOG)
+    if (stage === 'navigation') { p.url += '#next'; a.run = () => new Promise(() => {}) }
+    a.reached = [[[], 0, 500]]
+    const presenter = contents(stage === 'resize' ? descriptor('remote', 500, 325) : descriptor('remote'), [p])
+    const audience = contents(descriptor('remote'), [a])
+    const original = presenter.executeJavaScript
+    if (stage === 'slot' || stage === 'resize') {
+      presenter.executeJavaScript = code => (code === FOLLOW_SLOT_SCRIPT) === (stage === 'slot')
+        ? new Promise(() => {}) : original.call(presenter, code)
+    }
+    if (stage === 'read') p.answer = () => new Promise(() => {})
+    if (stage === 'write') a.run = () => new Promise(() => {})
+    const stop = followPairedPageFrames(presenter, audience, c.timers)
+    await c.tick()
+    await c.expire()
+    presenter.executeJavaScript = original
+    presenter.info = descriptor('remote')
+    p.answer = [[[], 0, 500]]
+    delete a.run
+    await c.tick()
+    if (stage === 'navigation') {
+      assert.equal(a.scripts.filter(code => code.includes('location.replace')).length, 1,
+        'a lost reply cannot prove the request was never sent')
+    }
+    assert.equal(writes(a).length, stage === 'write' ? 2 : 1)
+    stop()
+  })
+}
+
+for (const [kind, url] of [['remote', LANGUAGE_LOG], ['local', 'about:srcdoc'], ['saved', null]]) {
+  await test(`${kind} follows pixel offsets within the audience viewport`, async () => {
+    const positions = kind === 'saved' ? [[[], 0, 512]] : [[[], 12, 512], [[1, 3], 4, 88]]
+    const p = frame('tw-remote-pane', url, positions)
+    const a = frame(NAME, url)
+    a.reached = positions
+    const decoy = frame('tw-page-copy-1-1', url)
+    const presenter = contents(descriptor(kind, 500, 325), url ? [p] : [], positions)
+    const audience = contents(descriptor(kind, 800, 600, 1), url ? [decoy, a] : [])
+    audience.reached = positions
+    const destination = url ? a : audience
+    const c = clock()
+    const stop = followPairedPageFrames(presenter, audience, c.timers)
+    await c.tick()
+    assert.match(presenter.scripts.at(-1), /800, 600/)
+    assert.equal(writes(destination).length, 0)
+    presenter.info = descriptor(kind)
+    await c.tick()
+    assert.equal(writes(destination).length, 1)
+    assert.ok(writes(destination)[0].includes(JSON.stringify(positions)))
+    assert.equal(decoy.scripts.length, 0, 'another embed at the same URL is untouched')
+    await c.tick()
+    assert.equal(writes(destination).length, 1, 'an unchanged source leaves audience interaction alone')
+    audience.navigate()
+    await c.tick()
+    assert.equal(writes(destination).length, 2, 'a replacement document is brought up to date')
+    stop()
+    assert.equal(c.running(), false)
+  })
+}
+
+await test('only the current paired documents accept valid numeric scroll positions', async () => {
   const c = clock()
-  followRemotePages(contents([pane]), audience, c.timers)
+  const source = frame('tw-remote-pane', LANGUAGE_LOG, [['bad path', 0, 500]])
+  const target = frame(NAME, LANGUAGE_LOG)
+  target.reached = [[[], 0, 500]]
+  const presenter = contents(descriptor('remote'), [source])
+  const audience = contents(descriptor('remote'), [target])
+  followPairedPageFrames(presenter, audience, c.timers)
   await c.tick()
-  const late = frame('', LANGUAGE_LOG)
-  audienceFrames.push(late)
+  assert.equal(writes(target).length, 0)
+
+  let finish
+  source.answer = () => new Promise(resolve => { finish = resolve })
   await c.tick()
-  assert.deepEqual(scrolls(late), [scrollToScript(0, 0.25)])
+  audience.navigate()
+  finish([[[], 0, 500]])
+  await c.settle()
+  assert.equal(writes(target).length, 0, 'a read outstanding during navigation is dropped')
+
+  source.answer = [[[], 0, 500]]
+  target.url = QUERY_FRAGMENT
+  await c.tick()
+  assert.equal(writes(target).length, 0, 'a different page in the right slot is left alone')
+  source.url = QUERY_FRAGMENT
+  await c.tick()
+  assert.equal(writes(target).length, 1)
   audience.destroyed = true
   await c.tick()
-  assert.equal(c.running(), false, 'the interval is cleared')
+  assert.equal(c.running(), false)
 })
 
-// Review finding (2026-10-27): a read that answers after the pane has moved on must not be applied.
-// `navigable` fakes WebContents' did-frame-navigate; a deferred read is released after the change.
-const navigable = (frames) => {
-  const c = contents(frames)
-  const listeners = []
-  c.on = (event, fn) => { assert.equal(event, 'did-frame-navigate'); listeners.push(fn) }
-  c.removeListener = (event, fn) => { const i = listeners.indexOf(fn); if (i >= 0) listeners.splice(i, 1) }
-  c.navigate = (frame, url) => { frame.url = url; for (const fn of [...listeners]) fn({}, url, 200, 'OK', false, frame.processId, frame.routingId) }
-  c.listeners = listeners
-  return c
-}
-const deferred = (pane) => { let release; pane.answer = () => new Promise((resolve) => { release = resolve }); return (value) => release(value) }
-const settle = async () => { for (let i = 0; i < 8; i++) await Promise.resolve() }
-const OTHER = 'https://semanticmachines.fyi/'
-
-await test('follow: a read from a page the pane has left is dropped (another address)', async () => {
-  const pane = Object.assign(frame(PANE_FRAME_NAME, LANGUAGE_LOG), { processId: 1, routingId: 10 })
-  const oldCopy = frame('', LANGUAGE_LOG), newCopy = frame('', OTHER)
-  const presenter = navigable([pane])
-  const c = clock()
-  followRemotePages(presenter, contents([oldCopy, newCopy]), c.timers)
-  const release = deferred(pane)
-  await c.tick()
-  presenter.navigate(pane, OTHER)
-  release([0, 3000, 0, 4000])
-  await settle()
-  assert.deepEqual(scrolls(newCopy), [], 'the old page position is never sent to the new page copies')
-  assert.deepEqual(scrolls(oldCopy), [], 'nor to copies of the page the pane left')
-  pane.answer = [0, 100, 0, 1000]
-  await c.tick()
-  assert.deepEqual(scrolls(newCopy), [scrollToScript(0, 0.1)], 'the next read of the current page is applied')
+await test('only the matched iframe follows a same-origin route and an opaque widget follows its fragment', async () => {
+  for (const [kind, before, after] of [
+    ['remote', LANGUAGE_LOG, new URL('/other?step=2#part', LANGUAGE_LOG).href],
+    ['local', 'about:srcdoc', 'about:srcdoc#part']
+  ]) {
+    const c = clock()
+    const p = frame('pane', after, [[[], 0, 350]])
+    const a = frame(NAME, before)
+    const decoy = frame('decoy', before)
+    a.reached = [[[], 0, 350]]
+    const requests = []
+    const location = {
+      href: before,
+      replace(url) { requests.push(url) },
+      set hash(value) { requests.push('about:srcdoc' + value) }
+    }
+    const window = {}
+    a.run = code => code.includes('behavior:') ? a.reached : runInNewContext(code, { location, window, Symbol })
+    const presenter = contents(descriptor(kind), [p])
+    const audience = contents(descriptor(kind, 800, 600, 1), [decoy, a])
+    const stop = followPairedPageFrames(presenter, audience, c.timers)
+    await c.tick()
+    assert.deepEqual(requests, [after])
+    assert.equal(writes(a).length, 0, 'do not write scroll while issuing navigation')
+    if (kind === 'remote') {
+      await c.tick()
+      assert.deepEqual(requests, [after], 'do not repeatedly restart a slow navigation')
+    }
+    assert.equal(decoy.scripts.length, 0)
+    const beforeArrival = writes(a).length
+    a.url = location.href = after
+    audience.navigate()
+    await c.tick()
+    assert.equal(writes(a).length, beforeArrival + 1, 'the matching address also receives the scroll position')
+    p.url = 'https://other.example/route'
+    await c.tick()
+    assert.deepEqual(requests, [after], 'a different origin receives no mirrored navigation')
+    if (kind === 'remote') {
+      p.url = 'https://user@' + new URL(after).hostname + '/route'
+      await c.tick()
+      assert.deepEqual(requests, [after], 'addresses with user info are refused')
+    }
+    stop()
+  }
 })
 
-await test('follow: a read from the document before a reload at the same address is dropped', async () => {
-  const pane = Object.assign(frame(PANE_FRAME_NAME, LANGUAGE_LOG), { processId: 1, routingId: 10 })
-  const copy = frame('', LANGUAGE_LOG)
-  const presenter = navigable([pane])
-  const c = clock()
-  followRemotePages(presenter, contents([copy]), c.timers)
-  const release = deferred(pane)
-  await c.tick()
-  presenter.navigate(pane, LANGUAGE_LOG)
-  release([0, 3000, 0, 4000])
-  await settle()
-  assert.deepEqual(scrolls(copy), [], 'the old document position is not applied after the reload')
-  pane.answer = [0, 0, 0, 4000]
-  await c.tick()
-  assert.deepEqual(scrolls(copy), [scrollToScript(0, 0)], 'the reloaded document is followed from where it is')
+await test('audience URL rewrites and redirects do not repeat a presenter navigation', async () => {
+  const actual = {}
+  for (const landing of ['replaceState', 'redirect']) {
+    const c = clock()
+    const source = frame('pane', LANGUAGE_LOG, [[[], 0, 350]])
+    const presenter = contents(descriptor('remote'), [source])
+    const audience = contents(descriptor('remote'))
+    const requested = []
+    const scrolled = []
+    function land(url, initial = false) {
+      const target = frame(NAME, !initial && landing === 'redirect' ? new URL('/redirected', url).href : url)
+      audience.mainFrame.frames[0] = target
+      let y = 0
+      const location = {
+        get href() { return target.url },
+        replace(next) { requested.push(next); land(next) }
+      }
+      const window = { scrollTo({ top }) { y = top; scrolled.push(top) } }
+      const context = { window, location, URL,
+        history: { replaceState(_state, _title, url) { target.url = url.href } },
+        document: { documentElement: {} }, scrollX: 0, get scrollY() { return y } }
+      target.run = code => runInNewContext(code, context)
+      if (!initial && landing === 'replaceState') {
+        runInNewContext(`const here = new URL(location.href);
+          here.searchParams.set('copy', String(Math.random()));
+          history.replaceState(null, '', here)`, context)
+      }
+      audience.navigate()
+    }
+    land(LANGUAGE_LOG, true)
+    const stop = followPairedPageFrames(presenter, audience, c.timers)
+    await c.tick()
+    scrolled.length = 0
+    const first = new URL('/route?copy=presenter', LANGUAGE_LOG).href
+    const second = new URL('/another?copy=presenter', LANGUAGE_LOG).href
+    for (const [url, y] of [[first, 560], [second, 710]]) {
+      source.url = url
+      source.answer = [[[], 0, y]]
+      presenter.navigate()
+      for (let tick = 0; tick < 4; tick++) await c.tick()
+    }
+    actual[landing] = { requested: requested.map(url => new URL(url).pathname), scrolled }
+    stop()
+  }
+  const expected = { requested: ['/route', '/another'], scrolled: [560, 710] }
+  assert.deepEqual(actual, { replaceState: expected, redirect: expected })
 })
 
-await test('follow: a read from a pane frame that was replaced at the same address is dropped', async () => {
-  const pane = Object.assign(frame(PANE_FRAME_NAME, LANGUAGE_LOG), { processId: 1, routingId: 10 })
-  const copy = frame('', LANGUAGE_LOG)
-  const presenterFrames = [pane]
-  const c = clock()
-  followRemotePages(contents(presenterFrames), contents([copy]), c.timers)
-  const release = deferred(pane)
-  await c.tick()
-  presenterFrames[0] = Object.assign(frame(PANE_FRAME_NAME, LANGUAGE_LOG, [0, 0, 0, 4000]), { processId: 1, routingId: 11 })
-  release([0, 3000, 0, 4000])
-  await settle()
-  assert.deepEqual(scrolls(copy), [], 'the old frame position is not applied to the new frame copies')
-})
-
-await test('follow: a window closed during a read stops it; copies are those present when the answer comes', async () => {
-  const pane = frame(PANE_FRAME_NAME, LANGUAGE_LOG)
-  const gone = frame('', LANGUAGE_LOG), late = frame('', LANGUAGE_LOG)
-  const audienceFrames = [gone]
-  const audience = contents(audienceFrames)
-  const c = clock()
-  const presenter = navigable([pane])
-  followRemotePages(presenter, audience, c.timers)
-  let release = deferred(pane)
-  await c.tick()
-  audienceFrames.splice(0, 1, late)
-  release([0, 500, 0, 1000])
-  await settle()
-  assert.deepEqual(scrolls(gone), [], 'a copy that left during the read is not scripted')
-  assert.deepEqual(scrolls(late), [scrollToScript(0, 0.5)], 'a copy that arrived during the read is')
-  release = deferred(pane)
-  await c.tick()
-  audience.destroyed = true
-  release([0, 900, 0, 1000])
-  await settle()
-  assert.equal(scrolls(late).length, 1, 'nothing is sent once the audience window is gone')
-  assert.equal(c.running(), false, 'and the interval is cleared')
-  assert.equal(presenter.listeners.length, 0, 'and the navigation listener removed')
-})
-
-console.log(`remote page embed: ${passed} passed`)
+console.log(`PASS ${passed} remote and paired page checks.`)

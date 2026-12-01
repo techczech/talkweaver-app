@@ -1,128 +1,136 @@
-// A web page on a slide, presented from the presenter window: the audience window's copy follows the
-// scrolling the presenter does in the Current pane (Interact / `e`, then the wheel or the trackpad).
-//
-// Why main does it: the page is another site's, so neither deck window can read or set its scroll
-// position (cross-origin), and a page cannot be mirrored the way a local page is (the embed channel
-// needs the page's own agent). Main can reach a frame of any site through WebFrameMain, so it reads
-// the pane's scroll position and sets the same position, as a fraction of the scrollable length, in
-// the audience window's frames that show the same address.
-//
-// What it runs inside the page, and nothing else: one fixed expression that reads four numbers
-// (READ_SCROLL) and one that calls scrollTo with two numbers main formats itself (scrollToScript). No
-// text from the page is ever put into a script; what the page answers is used only when it is four
-// finite numbers. The page gains nothing: no bridge, no message, no access to the deck. A page can
-// lie about its position or ignore scrollTo, which only spoils its own following.
-//
-// Which frames: only direct child frames of each deck page, on http(s). In the presenter window, the
-// frame named `tw-remote-pane` (the deck runtime names the Current pane's frame before it loads); in
-// the audience window, every frame whose address is exactly the pane's. A page can rename its own
-// frame; the address must still match exactly, so at worst one copy of the same page follows another.
-// One read at a time per window pair: a page that does not answer is not asked again until it does.
-// A read answers later than it was asked. Its answer is used only if the pane is still the same frame
-// at the same address and no frame of the presenter has loaded a document since (a reload at the same
-// address included); otherwise it is dropped and the next tick reads the page the pane now shows.
+// Resolve only the active slide's paired surfaces. The live view host uses the same
+// scroll protocol through its isolated-world executor.
 import type { WebContents } from 'electron'
+import { PAGE_FOLLOW_TIMEOUT_MS, pageScrollFollower } from './page-scroll-follow.ts'
+import { withDeadline, type DeadlineTimers } from './live-page-freeze.ts'
+import { parseLivePageUrl } from './live-page-policy.ts'
+import { isSrcdocUrl } from './navigation-guard.ts'
 
-export const PANE_FRAME_NAME = 'tw-remote-pane'
-export const FOLLOW_INTERVAL_MS = 200
-const READ_TIMEOUT_MS = 1000
+export const FOLLOW_SLOT_SCRIPT = 'window.__twPageFollowSlot?.() ?? null'
+const FOLLOW_INTERVAL_MS = 200
 
-/** Read inside the pane's page: [scrollX, scrollY, scrollable width, scrollable height]. */
-export const READ_SCROLL = '(() => { const s = document.scrollingElement || document.documentElement; return [scrollX, scrollY, s.scrollWidth - innerWidth, s.scrollHeight - innerHeight] })()'
+type Slot = { key: string; kind: 'remote' | 'local' | 'saved'; width: number; height: number; frame?: number }
 
-/** The pane's position as fractions of its scrollable length, or null unless the answer is four finite numbers. */
-export function scrollFraction(value: unknown): { fx: number; fy: number } | null {
-  if (!Array.isArray(value) || value.length !== 4 || !value.every((v) => typeof v === 'number' && Number.isFinite(v))) return null
-  const [x, y, maxX, maxY] = value as number[]
-  const part = (at: number, max: number): number => (max > 0 ? Math.min(1, Math.max(0, at / max)) : 0)
-  return { fx: part(x, maxX), fy: part(y, maxY) }
+function slot(value: unknown): Slot | null {
+  if (!value || typeof value !== 'object') return null
+  const { key, kind, width, height, frame } = value as Slot
+  if (typeof key !== 'string' || key.length > 64 || !/^tw-page-copy-\d+-(?:(?:saved|captured)-)?\d+$/.test(key)) return null
+  if (kind !== 'remote' && kind !== 'local' && kind !== 'saved') return null
+  if (![width, height].every(n => Number.isSafeInteger(n) && n > 0 && n <= 16384)) return null
+  if (kind !== 'saved' && (typeof frame !== 'number' || !Number.isSafeInteger(frame) || frame < 0)) return null
+  return { key, kind, width, height, frame }
 }
 
-/** The script that puts a page at the given fractions; the numbers are clamped and formatted here. */
-export function scrollToScript(fx: number, fy: number): string {
-  const clamp = (v: number): number => (Number.isFinite(v) ? Math.min(1, Math.max(0, v)) : 0)
-  const a = clamp(fx).toFixed(5)
-  const b = clamp(fy).toFixed(5)
-  return `(() => { const s = document.scrollingElement || document.documentElement; scrollTo(Math.round(${a} * (s.scrollWidth - innerWidth)), Math.round(${b} * (s.scrollHeight - innerHeight))) })()`
+function frameOf(contents: WebContents, slot: Slot): Electron.WebFrameMain | null {
+  const frame = contents.mainFrame.frames[slot.frame ?? -1]
+  if (!frame || frame.detached) return null
+  return (slot.kind === 'local' ? isSrcdocUrl(frame.url) : /^https?:\/\//i.test(frame.url)) ? frame : null
 }
 
-export function isWebPageUrl(url: unknown): boolean {
-  if (typeof url !== 'string') return false
-  try { const u = new URL(url); return u.protocol === 'https:' || u.protocol === 'http:' } catch { return false }
+function navigationFor(kind: Slot['kind'], from: string, to: string): string | null {
+  if (kind === 'local') {
+    // Both copies are the same opaque srcdoc. Only its fragment can be mirrored.
+    const hash = new URL(to).hash
+    if (new URL(from).hash === hash) return null
+    return `location.hash = ${JSON.stringify(hash)}`
+  }
+  const here = parseLivePageUrl(from)
+  const next = parseLivePageUrl(to)
+  if (!here || !next || here.origin !== next.origin) return null
+  // Use the frame's regular navigation so Electron's sandbox and request guards still apply.
+  return `location.replace(${JSON.stringify(next.href)})`
 }
 
-export type FollowFrame = { readonly name: string; readonly url: string; readonly processId?: number; readonly routingId?: number; executeJavaScript(code: string, userGesture?: boolean): Promise<unknown> }
-type NavigateListener = (...args: unknown[]) => void
-export type FollowContents = {
-  isDestroyed(): boolean
-  readonly mainFrame: { readonly frames: readonly FollowFrame[] }
-  on?(event: 'did-frame-navigate', listener: NavigateListener): unknown
-  removeListener?(event: 'did-frame-navigate', listener: NavigateListener): unknown
+type FollowTimers = DeadlineTimers & { setInterval: (callback: () => void, ms: number) => unknown; clearInterval: (handle: unknown) => void }
+const NAVIGATION_EVENTS = ['did-start-navigation', 'did-frame-navigate', 'did-navigate-in-page'] as const
+type NavigationEvent = typeof NAVIGATION_EVENTS[number]
+type NavigationEvents = {
+  on(event: NavigationEvent, listener: () => void): void
+  removeListener(event: NavigationEvent, listener: () => void): void
 }
 
-/** The same frame: the same object, or (WebFrameMain) the same process and routing id. */
-function sameFrame(a: FollowFrame, b: FollowFrame | undefined): boolean {
-  if (!b) return false
-  if (a === b) return true
-  return typeof a.processId === 'number' && typeof a.routingId === 'number' && a.processId === b.processId && a.routingId === b.routingId
-}
-
-function webFrames(contents: FollowContents, keep: (frame: FollowFrame) => boolean): FollowFrame[] {
-  try {
-    if (contents.isDestroyed()) return []
-    return contents.mainFrame.frames.filter((frame) => isWebPageUrl(frame.url) && keep(frame))
-  } catch { return [] }
-}
-
-export type FollowTimers = { setInterval: (fn: () => void, ms: number) => unknown; clearInterval: (handle: unknown) => void; setTimeout: (fn: () => void, ms: number) => unknown }
-
-/**
- * Makes the audience window's copies of a web page follow the presenter pane's scrolling until either
- * window is gone or the answer is called. Returns the stop function (safe to call more than once).
- */
-export function followRemotePages(presenter: FollowContents | WebContents, audience: FollowContents | WebContents, timers: FollowTimers = globalThis as unknown as FollowTimers): () => void {
-  const source = presenter as FollowContents
-  const target = audience as FollowContents
-  let last = ''
-  let reading = false
+export function followPairedPageFrames(source: WebContents, target: WebContents, timers: FollowTimers = globalThis as unknown as FollowTimers): () => void {
+  const follow = pageScrollFollower(timers)
+  const decks = [source, target] as (WebContents & NavigationEvents)[]
+  let lastPresenterPage: { key: string; kind: Slot['kind']; url: string } | null = null
+  let epoch = 0
+  let pending = false
   let stopped = false
-  // Counts documents loaded by any frame of the presenter window (did-frame-navigate is cross-document only).
-  let loads = 0
-  const loaded: NavigateListener = () => { loads++ }
-  try { source.on?.('did-frame-navigate', loaded) } catch { /* a window without events: frame and address checks only */ }
+  const navigated = (): void => { epoch++ }
+  for (const deck of decks) for (const event of NAVIGATION_EVENTS) deck.on(event, navigated)
+
   const stop = (): void => {
     if (stopped) return
     stopped = true
     timers.clearInterval(handle)
-    try { source.removeListener?.('did-frame-navigate', loaded) } catch { /* already gone */ }
+    for (const contents of decks) {
+      if (contents.isDestroyed()) continue
+      for (const event of NAVIGATION_EVENTS) contents.removeListener(event, navigated)
+    }
   }
-  const paneOf = (): FollowFrame | undefined => webFrames(source, (frame) => frame.name === PANE_FRAME_NAME)[0]
+
   const tick = async (): Promise<void> => {
-    if (stopped || reading) return
+    if (stopped || pending) return
     if (source.isDestroyed() || target.isDestroyed()) { stop(); return }
-    const pane = paneOf()
-    if (!pane) { last = ''; return }
-    const url = pane.url
-    const loadsAtRead = loads
-    // One read outstanding at a time: `reading` clears when this read settles, however late.
-    reading = true
-    const read = pane.executeJavaScript(READ_SCROLL, false).then((value) => ({ value }), () => null)
-    void read.then(() => { reading = false })
-    const result = await Promise.race([read, new Promise<null>((resolve) => { timers.setTimeout(() => resolve(null), READ_TIMEOUT_MS) })])
-    if (!result || stopped) return
-    if (source.isDestroyed() || target.isDestroyed()) { stop(); return }
-    // The answer describes the document that was asked; drop it if the pane has moved on since.
-    const now = paneOf()
-    if (loads !== loadsAtRead || !sameFrame(pane, now) || now?.url !== url) return
-    const at = scrollFraction(result.value)
-    if (!at) return
-    const copies = webFrames(target, (frame) => frame.url === url)
-    // Set again when the pane moves, and when a copy (re)appears in the audience window.
-    const key = `${url}\n${copies.length}\n${at.fx.toFixed(4)},${at.fy.toFixed(4)}`
-    if (key === last) return
-    last = key
-    const script = scrollToScript(at.fx, at.fy)
-    for (const frame of copies) frame.executeJavaScript(script, false).catch(() => { /* the page went away or refused */ })
+    const started = epoch
+    const deadline = Date.now() + PAGE_FOLLOW_TIMEOUT_MS
+    const current = (): boolean => !stopped && started === epoch && !source.isDestroyed() && !target.isDestroyed()
+    pending = true
+    try {
+      const reports = await withDeadline(Promise.all([
+        source.executeJavaScript(FOLLOW_SLOT_SCRIPT, false),
+        target.executeJavaScript(FOLLOW_SLOT_SCRIPT, false),
+      ]), deadline, Date.now, timers)
+      if (!reports.ok) return
+      const [pane, audience] = reports.value.map(slot)
+      if (!current() || !pane || !audience || pane.key !== audience.key || pane.kind !== audience.kind) return
+
+      const { key, kind, width, height } = audience
+      if (pane.width !== width || pane.height !== height) {
+        await withDeadline(source.executeJavaScript(`window.__twPageFollowSize?.(${JSON.stringify(key)}, ${width}, ${height})`, false), deadline, Date.now, timers)
+        return // Wait for the copies to report the same layout before copying pixels.
+      }
+      const identity = `${started}:${key}:${width}:${height}`
+      if (kind === 'saved') {
+        lastPresenterPage = null
+        const guarded = (code: string): string =>
+          `window.__twPageFollowSlot?.()?.key === ${JSON.stringify(key)} ? ${code} : false`
+        await follow({
+          key: identity, savedView: true, current, deadline,
+          read: code => source.executeJavaScript(guarded(code), false),
+          write: code => target.executeJavaScript(guarded(code), false)
+        })
+        return
+      }
+      const readFrame = frameOf(source, pane)
+      const writeFrame = frameOf(target, audience)
+      if (!readFrame || !writeFrame || !current()) return
+      const url = readFrame.url
+      const targetUrl = writeFrame.url
+      const route = url.replace(/#$/, '')
+      const presenterChanged = lastPresenterPage?.key !== key || lastPresenterPage.kind !== kind || lastPresenterPage.url !== route
+      // Audience redirects, reloads and dropped replies leave this presenter URL consumed.
+      if (presenterChanged) lastPresenterPage = { key, kind, url: route }
+      if (route !== targetUrl.replace(/#$/, '')) {
+        const navigate = navigationFor(kind, targetUrl, url)
+        if (!navigate) return
+        if (presenterChanged) {
+          await withDeadline(writeFrame.executeJavaScript(`(() => {
+            if (location.href === ${JSON.stringify(targetUrl)}) { ${navigate} }
+          })()`, false), deadline, Date.now, timers)
+          return
+        }
+      }
+      await follow({
+        key: `${identity}:${url}:${targetUrl}:${readFrame.processId}:${readFrame.routingId}:${writeFrame.processId}:${writeFrame.routingId}`,
+        current: () => current() && !readFrame.detached && !writeFrame.detached && readFrame.url === url && writeFrame.url === targetUrl,
+        deadline,
+        read: code => readFrame.executeJavaScript(code, false),
+        write: code => writeFrame.executeJavaScript(`location.href === ${JSON.stringify(targetUrl)} ? ${code} : false`, false)
+      })
+    } catch {
+      // The deck or a frame may have been replaced while the pair was being read.
+    } finally { pending = false }
   }
   const handle = timers.setInterval(() => { void tick() }, FOLLOW_INTERVAL_MS)
   return stop

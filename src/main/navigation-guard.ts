@@ -338,12 +338,16 @@ export function guardWebContents(contents: GuardedContents, opts: GuardOpts, ope
 
 const localEmbedFrames = new WeakSet<object>()
 
+export function isSrcdocUrl(url: unknown): boolean {
+  return typeof url === 'string' && (url === 'about:srcdoc' || url.startsWith('about:srcdoc#'))
+}
+
 /** Retain srcdoc ancestry across navigation without classifying independent video frames as widgets. */
 export function isLocalEmbedFrame(frame: unknown): boolean {
   let current = frame as { url?: unknown; parent?: unknown } | null
   try {
     for (let depth = 0; current && depth < 32; depth++) {
-      if (current.url === 'about:srcdoc' || localEmbedFrames.has(current)) {
+      if (isSrcdocUrl(current.url) || localEmbedFrames.has(current)) {
         if (frame && typeof frame === 'object') localEmbedFrames.add(frame)
         localEmbedFrames.add(current)
         return true

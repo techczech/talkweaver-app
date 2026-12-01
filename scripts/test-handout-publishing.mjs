@@ -529,6 +529,25 @@ const NOT_AN_ADDRESS = ['', '   ', 'localhost', 'localhost:3000/x', '127.0.0.1:8
     'the pre-work address': (value) => appLine('PREWORK_CONFIG', { preworkId: 'p1', workerBaseUrl: value, form: {} }),
     "the venue screen's join link": (value) => appLine('VENUE_JOIN', { shortUrl: value, qrSvg: '' }),
   }
+  {
+    const { chunkHandoutPage } = await import('../compiler/scripts/lib/handout-page-chunks.mjs')
+    const fixture = await connected()
+    const page = APP_POSITIONS['the live address']('http://127.0.0.1:8787')
+    const chunked = chunkHandoutPage(page, { dir: 'slide-assets', maxBytes: 40 })
+    assert.equal(appWrittenLoopback('split/index.html', chunked.html), null, 'the shell alone is safe')
+    const result = await fixture.publishing.publish({
+      entry: 'talk', prepare: async ({ dir, makeFolder }) => {
+        const folder = makeFolder(join(dir, 'split'))
+        mkdirSync(join(folder, 'slide-assets'))
+        writeFileSync(join(folder, 'index.html'), chunked.html)
+        for (const file of chunked.files) writeFileSync(join(folder, file.path), file.data)
+        return { ok: true, built: {} }
+      },
+    })
+    assert.equal(result.error, PUBLISH_LOOPBACK_REFUSED)
+    assert.match(result.details, /split\/index\.html: the live address/)
+    assert.equal(fixture.uploads.length, 0)
+  }
   for (const entry of ENTRIES) {
     const pageEntry = entry === 'talk' || entry === 'run'
     const folder = entry === 'talk' ? 'talk-a' : 'run-a'

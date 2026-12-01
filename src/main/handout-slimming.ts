@@ -26,7 +26,7 @@ export const SLIM_TARGET_BYTES = 24 * 1024 * 1024
 /** Pictures smaller than this are left alone. */
 export const SLIM_MIN_IMAGE_BYTES = 120 * 1024
 
-export type ImageStep = { nearLossless: boolean; quality: number; maxDimension: number }
+export type ImageStep = { nearLossless: boolean; quality: number; maxDimension: number; effort?: number }
 
 /** The quality steps, best first. The first is what almost every talk stops at. */
 export const IMAGE_STEPS: readonly ImageStep[] = [
@@ -80,35 +80,46 @@ function loadSharp(): Promise<Sharp> {
  */
 export async function slimImage(bytes: Buffer, step: ImageStep): Promise<Buffer | null> {
   try {
-    const sharp = await loadSharp()
-    // `animated`: every frame of a moving picture is kept. `failOn: 'none'`: a slightly damaged file is still read.
-    const image = sharp(bytes, { animated: true, failOn: 'none' })
-    const { width = 0, height = 0, pageHeight } = await image.metadata()
-    const tall = pageHeight ?? height // a moving picture's `height` is all its frames stacked
-    const scaled = Math.max(width, tall) > step.maxDimension
-    const resized = scaled
-      ? image.resize({ ...(width >= tall ? { width: step.maxDimension } : { height: step.maxDimension }), kernel: SCALING_KERNEL })
-      : image
-    const quality = scaled && !step.nearLossless ? step.quality - SCALED_QUALITY_DROP : step.quality
-    const out = await resized
-      .webp(step.nearLossless ? { nearLossless: true, quality, effort: 4 } : { quality, effort: 4 })
-      .toBuffer()
+    const out = await (await webpImage(bytes, step)).toBuffer()
     return out.length < bytes.length ? out : null // never grow a file
   } catch {
     return null
   }
 }
 
+async function webpImage(input: Buffer | string, step: ImageStep) {
+  const sharp = await loadSharp()
+  const image = sharp(input, { animated: true, failOn: 'none' })
+  const { width = 0, height = 0, pageHeight } = await image.metadata()
+  const tall = pageHeight ?? height // animated images report the height of all frames stacked
+  const scaled = Math.max(width, tall) > step.maxDimension
+  if (scaled) image.resize({ ...(width >= tall ? { width: step.maxDimension } : { height: step.maxDimension }), kernel: SCALING_KERNEL })
+  const quality = scaled && !step.nearLossless ? step.quality - SCALED_QUALITY_DROP : step.quality
+  const effort = step.effort ?? 4
+  return image.webp(step.nearLossless ? { nearLossless: true, quality, effort } : { quality, effort })
+}
+
+/** Resize directly between private staging files so a large source never becomes a JS buffer. */
+export async function slimImageFile(input: string, output: string, step: ImageStep): Promise<boolean> {
+  try {
+    const { size } = await (await webpImage(input, step)).toFile(output)
+    return size > 0 && size <= SLIM_TARGET_BYTES
+  } catch {
+    return false
+  }
+}
+
 const INLINE_IMAGE = /data:image\/(png|jpe?g|webp);base64,([A-Za-z0-9+/=]+)/g
 
 /** Re-encode every inlined picture over the minimum size at one step. Pictures are done one at a time: a page can hold hundreds. */
-export async function compressImages(html: string, step: ImageStep): Promise<string> {
+export async function compressImages(
+  html: string, step: ImageStep, minBytes = SLIM_MIN_IMAGE_BYTES, done = new Map<string, string>()
+): Promise<string> {
   const parts: string[] = []
   let from = 0
-  const done = new Map<string, string>() // the same picture inlined twice is encoded once
   for (const match of html.matchAll(INLINE_IMAGE)) {
     const base64 = match[2]
-    if (Buffer.byteLength(base64, 'base64') < SLIM_MIN_IMAGE_BYTES) continue
+    if (Buffer.byteLength(base64, 'base64') < minBytes) continue
     let replacement = done.get(match[0])
     if (replacement === undefined) {
       const slimmed = await slimImage(Buffer.from(base64, 'base64'), step)

@@ -1,6 +1,6 @@
-import { useState, type ComponentProps } from 'react'
-import { Search } from 'lucide-react'
+import { useState, type ComponentProps, type ReactNode } from 'react'
 import { liveShortcutLabel } from '../keymap/store'
+import { surfaceKey } from '../keymap/surfaceKeys'
 import ImageDrawer from './ImageDrawer'
 import type { DrawerTab } from './imageDrawerModel'
 import PlainIconPicker from './PlainIconPicker'
@@ -13,12 +13,12 @@ const MODES = [
 
 export type FindMode = typeof MODES[number]['id']
 
-export default function FindPanel({ mode, onMode, onClose, images, onOpenTalkSearch, onPickIcon }: {
+export default function FindPanel({ mode, onMode, onClose, images, slides, onPickIcon }: {
   mode: FindMode
   onMode: (mode: FindMode) => void
   onClose: () => void
   images: Omit<ComponentProps<typeof ImageDrawer>, 'onClose' | 'search'>
-  onOpenTalkSearch: () => void
+  slides: ReactNode
   onPickIcon: (key: string) => void
 }) {
   const [imageQuery, setImageQuery] = useState('')
@@ -27,8 +27,9 @@ export default function FindPanel({ mode, onMode, onClose, images, onOpenTalkSea
   const shortcut = liveShortcutLabel(MODES.find(item => item.id === mode)!.shortcut)
   return (
     <aside className="find-panel" aria-label="Find" data-find-panel={mode} onKeyDown={event => {
-      if (event.nativeEvent.isComposing) return
-      const close = event.key === 'Escape' && !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey
+      if (event.defaultPrevented || event.nativeEvent.isComposing) return
+      const close = mode === 'slides' ? surfaceKey(event.nativeEvent, 'talk-search-close')
+        : event.key === 'Escape' && !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey
       if (!close) return
       event.stopPropagation()
       event.preventDefault()
@@ -45,9 +46,7 @@ export default function FindPanel({ mode, onMode, onClose, images, onOpenTalkSea
       </div>
       {mode === 'images' && <ImageDrawer {...images} onClose={onClose}
         search={{ query: imageQuery, tab: imageTab, onQueryChange: setImageQuery, onTabChange: setImageTab }} />}
-      {mode === 'slides' && <button type="button" className="toolbar-btn find-panel__open-search" onClick={onOpenTalkSearch}>
-        <Search size={16} aria-hidden /> Find in this talk
-      </button>}
+      {mode === 'slides' && slides}
       {mode === 'icons' && <PlainIconPicker current={null} onPick={onPickIcon} onClose={onClose}
         search={{ query: iconQuery, onQueryChange: setIconQuery }} />}
     </aside>

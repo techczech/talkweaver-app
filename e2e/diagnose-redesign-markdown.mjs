@@ -237,7 +237,7 @@ try {
   assert.equal(await page.locator('.workspace-centre .cm-foldPlaceholder').count(), 0)
   assert.equal(disk(), source)
   await page.getByRole('button', { name: 'Show slides as previews' }).click()
-  await panel.locator('.tw-slide-card').filter({ hasText: 'Repair' }).first().click()
+  await panel.locator('.tw-slide-card').and(page.getByTitle(/Repair/)).first().click()
   await until(async () => (await caretLine()).includes('Repair'), 'preview click did not move the Markdown caret')
   await page.locator('.tw-inspector').getByRole('button', { name: 'Next slide', exact: true }).click()
   await until(async () => (await caretLine()).includes('Volunteers'), 'right panel navigation did not move the Markdown caret')

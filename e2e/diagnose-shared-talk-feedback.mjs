@@ -335,8 +335,7 @@ try {
   await showSlidesSidebar(page)
   await page.getByRole('button', { name: 'Show slides as previews' }).click()
   const previews = page.locator('[data-slides-mode="previews"]')
-  // A card by its caption's exact title (the thumbnail text may quote other slides' words).
-  const card = (title) => previews.locator('.tw-slide-card').filter({ has: page.locator('span', { hasText: new RegExp(`^${title}$`) }) }).first()
+  const card = (title) => previews.locator('.tw-slide-card').and(page.getByTitle(title, { exact: true })).first()
   const badge = (title) => card(title).getByTestId('slide-feedback-badge')
   await until(async () => (await badge('What we tried').count()) === 1 && (await badge('Close').count()) === 1, 'badges on the slide pane', 20_000,
     async () => previews.innerText().catch((e) => e.message))
@@ -349,7 +348,7 @@ try {
   const ghostFollowsRubric = await page.evaluate(() => {
     const g = document.querySelector('[data-testid="slide-ghost"][data-item-id="e2e-insert"]')
     const prevCard = g?.previousElementSibling?.querySelector('.tw-slide-card')
-    return prevCard?.textContent ?? ''
+    return prevCard?.getAttribute('title') ?? ''
   })
   assert.match(ghostFollowsRubric, /The rubric problem/, 'the ghost row sits right after the slide it follows')
   log('markers: a tick on handled slides, a count on the slide with a new note, a ghost row after the named slide')

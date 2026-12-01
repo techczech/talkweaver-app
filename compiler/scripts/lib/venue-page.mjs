@@ -1,10 +1,10 @@
 import { buildShareHtml } from './09-output-builders.mjs'
 
 /** The venue and audience use the same slide markup, layout, live client and poll renderer. */
-export function buildVenuePageHtml({ title, slides, styles, slug, license, workerBaseUrl, liveTalkSlug = slug, qr, handoutUrl }) {
+export function buildVenuePageHtml({ title, slides, styles, slug, license, workerBaseUrl, liveTalkSlug = slug, qr, handoutUrl, lazyAssets = false }) {
   return buildShareHtml({
     title, slides, styles, slug, license, workerBaseUrl, liveTalkSlug,
-    includeNotes: false, venue: true, venueQr: qr, venueUrl: handoutUrl,
+    includeNotes: false, lazyAssets, venue: true, venueQr: qr, venueUrl: handoutUrl,
   })
 }
 

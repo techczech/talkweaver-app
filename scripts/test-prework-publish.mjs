@@ -187,7 +187,7 @@ const common = {
   pickShortId: () => { throw new Error('short ids are off') }, generateShortId: () => 'x', randomBytes: () => Buffer.alloc(8),
   publishSiteDir: () => siteDir,
   slimHandoutHtml: (html) => html,
-  buildHandoutPagesOffThread: (job) => buildHandoutPages(job, (html) => html),
+  buildHandoutPagesOffThread: (job) => buildHandoutPages(job),
   SITE_FOLDER_REFUSED, publishedFolders, removeSiteFolder, writableSiteFolder,
   handoutHomeDetails, handoutHomePrework, handoutHomePostwork,
   preservationMessage, handoutPublishing: () => publishing,
@@ -217,9 +217,9 @@ const runHandlerDeps = {
   resolvePooledRefs: (text) => text,
   runHandoutDistPath: () => join(root, 'run.html'),
   buildHandoutPagesOffThread: (job) => {
-    if (job.kind === 'preflight') return buildHandoutPages(job, html => html)
+    if (job.kind === 'preflight') return buildHandoutPages(job)
     if (job.kind === 'run') built.push({ homePrework: job.homePrework, homePostwork: job.homePostwork })
-    return buildHandoutPages(job, (html) => html)
+    return buildHandoutPages(job)
   },
 }
 const publish = loadHandler('run:publish-handout', runHandlerDeps)

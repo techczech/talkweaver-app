@@ -94,8 +94,8 @@ const CHECKS = [
   'the page keeps its framing refusal (headers as sent) and has no app bridge',
   'the views are isolated: separate sessions, not the app\'s',
   'view bounds equal the slot (× deck zoom) within 1 px',
-  'presenter view laid out at the audience width (zoom) and muted; audience not muted',
-  'presenter scroll → audience scroll within 0.02',
+  'presenter view matches the audience viewport and is muted; audience is audible',
+  'audience follows the presenter to the same pixel offset',
   'a link followed in the presenter view is followed by the audience view',
   'without Interact, keys sent to the view never reach the page; ArrowRight on the deck advances',
   'e: keys reach the page; Esc in the view ends Interact and keys stop reaching the page',
@@ -184,15 +184,19 @@ try {
   const pz = await presenter.evaluate(() => 1) // deck zoom factor: main uses webContents zoom, 1 here
   const close = (b, r) => Math.abs(b.x - r.x * pz) <= 1 && Math.abs(b.y - r.y * pz) <= 1 && Math.abs(b.width - r.w * pz) <= 1 && Math.abs(b.height - r.h * pz) <= 1
   record(CHECKS[4], close(p.bounds, pSlot.rect) && close(a.bounds, aSlot.rect), `presenter ${JSON.stringify(p.bounds)} vs ${JSON.stringify(pSlot.rect)}; audience ${JSON.stringify(a.bounds)} vs ${JSON.stringify(aSlot.rect)}`)
-  const expectZoom = Math.min(1, Math.max(0.25, p.bounds.width / a.bounds.width))
-  record(CHECKS[5], Math.abs(p.zoom - expectZoom) < 0.01 && p.muted && !a.muted, `presenter zoom ${p.zoom.toFixed(3)} (expected ${expectZoom.toFixed(3)}), muted ${p.muted}; audience zoom ${a.zoom}, muted ${a.muted}`)
+  const viewport = id => inView(id, '({ width: innerWidth, height: innerHeight })')
+  const matched = await waitFor(async () => {
+    const [pSize, aSize] = await Promise.all([viewport(p.id), viewport(a.id)])
+    return pSize.width === aSize.width && pSize.height === aSize.height ? aSize : null
+  }, 4000)
+  record(CHECKS[5], matched && p.muted && !a.muted, `shared viewport ${JSON.stringify(matched)}, muted ${p.muted}/${a.muted}`)
 
   // 7: scroll following, with a real wheel on the presenter view (no Interact needed for the wheel).
   await runInMain(app, ({ webContents }, { id, x, y }) => { const wc = webContents.fromId(id); for (let i = 0; i < 6; i++) wc.sendInputEvent({ type: 'mouseWheel', x, y, deltaX: 0, deltaY: -400 }) }, { id: p.id, x: Math.round(p.bounds.width / 2), y: Math.round(p.bounds.height / 2) })
   await wait(400)
   let ps = await scrollOf(p.id)
   if (!(ps.y > 0)) { await inView(p.id, 'scrollTo(0, 0.4 * (document.scrollingElement.scrollHeight - innerHeight))'); ps = await scrollOf(p.id) }
-  const followed = await waitFor(async () => { const as = await scrollOf(a.id); return as.y > 0 && Math.abs(as.y / as.max - ps.y / ps.max) < 0.02 ? as : null }, 4000)
+  const followed = await waitFor(async () => { const as = await scrollOf(a.id); return as.y > 0 && as.y === ps.y ? as : null }, 4000)
   record(CHECKS[6], followed, `presenter ${ps.y}/${ps.max} (${(ps.y / ps.max * 100).toFixed(1)}%), audience ${followed ? `${followed.y}/${followed.max}` : 'did not follow'}`)
 
   // 9/10: keys. A hidden window never takes the OS focus, so focus itself cannot be observed here
@@ -317,7 +321,7 @@ try {
       await wait(1500)
       const s = await scrollOf(got.sp.id)
       if (!(s.y > 0)) { record(`${site.url}: audience follows presenter scroll`, false, `the wheel did not move the presenter view (${s.y}/${s.max})`); continue }
-      const fa = await waitFor(async () => { const x = await scrollOf(got.sa.id); return x.max > 0 && x.y > 0 && Math.abs(x.y / x.max - s.y / s.max) < 0.02 ? x : null }, 5000)
+      const fa = await waitFor(async () => { const x = await scrollOf(got.sa.id); return x.max > 0 && x.y > 0 && x.y === s.y ? x : null }, 5000)
       record(`${site.url}: audience follows presenter scroll`, fa, `presenter ${(s.y / s.max * 100).toFixed(1)}%, audience ${fa ? (fa.y / fa.max * 100).toFixed(1) + '%' : 'did not follow'}`)
     }
   }

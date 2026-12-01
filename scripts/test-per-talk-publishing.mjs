@@ -849,7 +849,7 @@ test('a real compiler preflight records the media review before any upload', asy
   const history=createPublishHistory(join(w.root,'publishing-history.json'))
   w.ports.observe=event=>history.record(event)
   const result=await w.service.publish({entry:'talk',begin:async report=>{
-    const checked=await buildHandoutPages({kind:'preflight',compilerDir:join(repo,'compiler/scripts'),outlinePath:path,text,assetRoots:[w.root]},html=>html)
+    const checked=await buildHandoutPages({kind:'preflight',compilerDir:join(repo,'compiler/scripts'),outlinePath:path,text,assetRoots:[w.root]})
     report?.({checked:checked.publicationFiles.checked,missing:checked.publicationFiles.findings.length})
     const {prompt}=publicationMediaReview(checked.publicationFiles, checked.warnings)
     assert.equal(prompt?.kind,'media-warning')

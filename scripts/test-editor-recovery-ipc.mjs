@@ -46,6 +46,7 @@ try {
     outlineDiskGuard: { owns: owner => owner === '1', track() {}, pendingFor: () => pendingChange },
     editorRevisions: { loaded() {} },
     outlineRefused: () => false,
+    vaultRootFor: () => root,
     maybeOfferOutlineMigration: (_path, text) => text,
     dialog: { showSaveDialog: (_win, opts) => { saveDialog = opts; return choice ?? { filePath: opts.defaultPath } } },
   }
@@ -66,6 +67,8 @@ try {
 
   diskIs(disk)
   await load()
+  assert.equal(editorJournalSources.get(1).loadedFile.root, root)
+  assert.equal(editorJournalSources.get(1).loadedFile.key, outlineIdentity(path).key)
   assert.equal(await handlers.get('talk:journal')({ sender: { id: 2 } }, path, draft), false)
   assert.equal(await handlers.get('talk:journal')({ sender: { id: 1 } }, join(root, 'other.md'), draft), false)
   assert.equal(await writeDraft(disk, false), true)

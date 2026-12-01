@@ -22,6 +22,7 @@ const cases = [
   { name: 'ordinary writer failure', expected: false },
   { name: 'thrown error', throws: true },
   { name: 'successful writer with stuck recovery operations', saved: true },
+  { name: 'loaded editor after a vault change', outside: true, loaded: true, saved: true },
 ]
 const missing = []
 for (const test of cases) {
@@ -43,14 +44,18 @@ for (const test of cases) {
     vaultRegistry: { resolve: () => ({ vault: { open: true, id: 'fixture' } }) },
     vaultAvailability: { isUnavailable: () => !!test.unavailable },
     checkVaultAvailability: async () => false,
-    outlineSaveRefusal: () => test.outside || test.unavailable ? { ok: false, refused: 'outside-vault' } : null,
+    loadedEditorRoot: () => test.loaded ? '/loaded' : undefined,
+    outlineSaveRefusal: root => (test.outside || test.unavailable) && root !== '/loaded' ? { ok: false, refused: 'outside-vault' } : null,
     planCompetingLayoutRepair: () => ({ ok: false, error: 'bad repair' }),
     isStructurallyEmptyOutline: () => !!test.empty,
     readFileSync: () => '# Current outline',
     readFileAsync: async () => '# Current outline',
     emptyOverNonemptyMessage: () => 'empty save refused',
     getCompilerPath: () => null,
-    writeTalkOutline: async () => test.saved ? { ok: true, text } : { ok: false },
+    writeTalkOutline: async (_path, _text, _origin, { authorize }) => {
+      authorize()
+      return test.saved ? { ok: true, text } : { ok: false }
+    },
     outlineDiskGuard: { tracks: () => false, pending: () => null },
     canonicalOutlinePath: p => p,
     lastUnsavedText: new Map(),

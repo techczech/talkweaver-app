@@ -1,5 +1,6 @@
 // test:consistency-batch5 — house rules R5, R6, R16 (consistency review batch 5), the parts that need no window:
 //   - a layout mark shows the name the layout picker shows ("Statement + list", "Section divider"), never the id;
+//     the preview strip shows numbered pictures without layout captions;
 //   - a Run has one title and one date in Studio's recorded Runs and in the Runs view;
 //   - no Run text calls a Run a "session" (Run checklist, planned-Run checks, work strips, Published pages);
 //   - the Slide Scratchpad has one name; the Talk tab has no "Setting names" button and no id / managed-key wording.
@@ -19,9 +20,12 @@ assert.equal(layoutDisplayName('smartart'), 'SmartArt')
 assert.equal(layoutDisplayName('list-visual'), 'List + media')
 assert.equal(layoutDisplayName('made-up-layout'), 'made-up-layout', 'an unknown name is shown as written')
 assert.equal(layoutDisplayName(''), '')
-for (const file of ['SlidesOrganizer', 'SlideStrip', 'slide-browser/SlideCard', 'browser-rail/FilterGroups', 'SearchPalette']) {
+for (const file of ['SlidesOrganizer', 'slide-browser/SlideCard', 'browser-rail/FilterGroups', 'SearchPalette']) {
   assert.match(read(`src/renderer/src/components/${file}.tsx`), /layoutDisplayName/, `${file} shows the layout's name`)
 }
+const strip = read('src/renderer/src/components/SlideStrip.tsx')
+assert.match(strip, /className="tw-strip-number"/, 'preview pictures carry a slide number')
+assert.doesNotMatch(strip, /tw-strip-caption|tw-strip-layout/, 'preview pictures have no title or layout caption')
 
 // R5: one Run, one title and one date, wherever it is listed.
 const run = { talkTitle: 'TalkWeaver **Pre-work Workshop**', eventTitle: 'Digital Education Day', startedAt: '2026-11-06T14:00:00.000Z', timeZone: 'UTC' }

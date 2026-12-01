@@ -2,7 +2,7 @@
 
 ## Select the intended content
 
-- After a talk or workshop has been delivered and recorded, "a handout" (with "more explanation to go along with the slides") means the Run's **Notes**, drafted from the recording into the Run pack, approved in TalkWeaver and exported with the Run handout. It never means a new web page or a page on another site.
+- For a handout that expands on a recorded talk, draft the Run’s **Notes** from the recording in the Run pack, have them approved in TalkWeaver and export them with the Run handout. Use the existing Talk or Run for this deliverable.
 
 - Establish whether the user wants the whole Talk or a named Run, and whether the deliverable is local or public. Reuse the existing Talk; do not scaffold a separate handout website by default.
 - For a Talk, use the intended canonical outline revision and current editor content, resolving unsaved edits before export.

@@ -74,7 +74,7 @@ try {
     assetRootsFor: () => [join(root, 'vault')],
     buildHandoutPagesOffThread: job => {
       if (job.kind === 'talk') lastHandoutBuild = job
-      return buildHandoutPages(job, html => html)
+      return buildHandoutPages(job)
     },
     getCompilerPath: () => compilerDir,
     getConfig: key => key === 'publishUseShortIds' ? true : key === 'publishBaseUrl' ? settings.baseUrl : undefined,
@@ -156,6 +156,9 @@ try {
   assert.equal(preview.code, 0, JSON.stringify(preview.last))
   assert.equal(preview.last.outcome, 'dry-run')
   assert.ok(preview.last.files > 0 && preview.last.bytes > 0)
+  assert.equal(preview.last.pages, 5)
+  assert.ok(preview.last.largestFileBytes > 0 && preview.last.largestFileBytes <= 25 * 1024 * 1024)
+  assert.ok(preview.last.buildMs >= 0)
   assert.equal(preview.last.liveSite, 'untouched')
   assert.equal(posts().length, postCount, 'dry-run sends no upload or deployment request')
   assert.equal(liveCalls, 0, 'dry-run does not provision or update the live service')

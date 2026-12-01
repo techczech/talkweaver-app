@@ -781,8 +781,8 @@ function assetRootsFor(outlinePath: string, extra: string[] = []): string[] {
 /** A talk's text with its pooled ids (`img-…`, `vid-…`) pointed at the pool of the talk's OWN vault:
  *  the registered vault that holds it, open or closed, current or not (the same vault assetRootsFor
  *  allows). A talk in no vault keeps its ids as written. Never the current vault's pool. */
-function resolvePooledRefs(content: string, outlinePath: string): string {
-  const root = talkVaultRoot(vaultRegistry, outlinePath)
+function resolvePooledRefs(content: string, outlinePath: string, loadedRoot?: string): string {
+  const root = loadedRoot ?? talkVaultRoot(vaultRegistry, outlinePath)
   return root ? resolveImageRefs(content, root, outlinePath) : content
 }
 /** vaultRootFor for a write: a path in no open vault falls back to writableVaultRoot(), never to the
@@ -1538,12 +1538,13 @@ function renewEstablishedGalleryClaims() {
     const entry = editorWindows.get(id)
     const vault = vaultRegistry.get(claim.vaultId)
     const pending = galleryReservations.has(id)
+    const registered = vault?.open && vault.root === claim.root
     if (!entry || entry.win.isDestroyed() || (!pending && entry.outlinePath !== claim.path) ||
-        !vault?.open || vault.root !== claim.root) {
+        (!registered && loadedEditorRoot(id, claim.path, true) !== claim.root)) {
       claim.revoked = true
       continue
     }
-    if (vaultAvailability.isUnavailable(claim.vaultId)) {
+    if (registered && vaultAvailability.isUnavailable(claim.vaultId)) {
       claim.unavailable = true
       continue
     }
@@ -4735,9 +4736,11 @@ async function attemptEditorOutlineSave(_event: Electron.IpcMainInvokeEvent, out
   if ((claimEpoch !== undefined && claimEpoch !== galleryEpoch) ||
       (owner?.outlinePath && outlineIdentity(owner.outlinePath).key !== outlineIdentity(outlinePath).key) ||
       otherEditorHolding(outlinePath, owner?.win)) return {ok:false as const, refused:'ownership' as const}
-  // An outline outside the current vault (a window still holding a talk from a previous vault):
-  // nothing is written, and the editor is told in the same shape as the empty-write backstop.
-  const saveRoot = vaultRootFor(outlinePath)
+  // A loaded editor keeps its own file when the list of open vaults changes. The disk writer
+  // rechecks that admission alongside the editor's existing ownership and disk-version checks.
+  const vaultRoot = vaultRootFor(outlinePath)
+  const loadedRoot = outlineSaveRefusal(vaultRoot, outlinePath) ? loadedEditorRoot(_event.sender.id, outlinePath) : undefined
+  const saveRoot = loadedRoot ?? vaultRoot
   if (!saveRoot) {
     const vault = vaultRegistry.resolve(outlinePath)?.vault
     if (vault?.open && vaultAvailability.isUnavailable(vault.id)) {
@@ -4812,7 +4815,13 @@ async function attemptEditorOutlineSave(_event: Electron.IpcMainInvokeEvent, out
   if (layoutRepair && toWrite !== content) return repairRefusal('Saving would add slide IDs. Save the talk, then review the fix again.')
   // The editor's own queued save: written by the guarded writer under the file's lock, never routed.
   const written = await writeTalkOutline(outlinePath, toWrite, 'editor', {
-    authorize: merge ? () => { authorize(); merge.authorize() } : authorize,
+    authorize: () => {
+      authorize()
+      if (loadedRoot && loadedEditorRoot(_event.sender.id, outlinePath) !== loadedRoot) {
+        throw new Error('The file loaded in this editor has changed; nothing was saved.')
+      }
+      merge?.authorize()
+    },
     expectedDiskHash: expectedDiskHash ?? repairDisk?.hash, observedDisk: merge?.disk ?? repairDisk,
   })
   if (!written.ok && authorizationRefusal) return { ok: false as const, refused: authorizationRefusal }
@@ -4887,6 +4896,24 @@ function frontmatterPairs(text: string): Array<{ key: string; value: string }> {
 // invoke (a second window still holding a talk from a previous vault would lose its typing silently).
 function outlineRefused(outlinePath: unknown): string | null {
   return outlineRefusal(vaultRootFor(typeof outlinePath === 'string' ? outlinePath : null), outlinePath)
+}
+
+/** A claim alone grants nothing. Retain access to the file actually loaded into this editor. */
+function loadedEditorRoot(senderId: number, outlinePath: unknown, checkingAvailability = false): string | undefined {
+  const editor = editorWindows.get(senderId)
+  const source = editorJournalSources.get(senderId)
+  const claim = establishedGalleryClaims.get(senderId)
+  if (!editor?.outlinePath || editor.win.isDestroyed() || !source || !source.loadedFile ||
+      typeof outlinePath !== 'string' || outlinePath !== editor.outlinePath || source.outlinePath !== outlinePath ||
+      claim?.revoked || (!checkingAvailability && claim?.unavailable) || retiredMovePaths.get(senderId)?.has(outlinePath) ||
+      galleryReservations.has(senderId)) return undefined
+  const current = outlineIdentity(outlinePath)
+  if (current.realPath !== source.realPath || current.key !== source.loadedFile.key ||
+      outlineRefusal(source.loadedFile.root, outlinePath)) return undefined
+  try {
+    const stat = statSync(current.realPath, { throwIfNoEntry: false })
+    return stat?.isFile() && stat.birthtimeMs === source.loadedFile.birthtimeMs ? source.loadedFile.root : undefined
+  } catch { return undefined }
 }
 
 function insideVault(outlinePath: string): boolean {
@@ -5724,6 +5751,8 @@ function claimTalkForWindow(senderId:number, outlinePath:string|null, { pendingG
     if (entry.outlinePath !== outlinePath) {
       abortSlidePreviews(senderId)
       cancelEditorThumbnails(String(senderId))
+      const source = editorJournalSources.get(senderId)
+      if (source) source.loadedFile = undefined
     }
     if (entry.outlinePath && entry.outlinePath !== outlinePath) outlineDiskGuard.release(String(senderId))
     editorWindows.set(senderId, {...entry, outlinePath})
@@ -7139,12 +7168,14 @@ async function ensureLiveJoinUrl(context: LivePresenterContext): Promise<string>
   return deployed.built
 }
 
-async function verifiedRunSource(outline:string, slug:string):Promise<string | undefined> {
-  const root=writableRootFor(outline)
+async function verifiedRunSource(outline:string, slug:string, retainedEditor?: () => string | undefined):Promise<string | undefined> {
+  const root=retainedEditor ? retainedEditor() : writableRootFor(outline)
   if(!root)return undefined
   const vault=vaultRegistry.list().find(v=>v.root===root && v.open)
-  if(!vault || vaultAvailability.isUnavailable(vault.id))return undefined
-  const current=()=>vaultRegistry.get(vault.id)?.root===root && !!vaultRegistry.get(vault.id)?.open && !vaultAvailability.isUnavailable(vault.id)
+  if(!retainedEditor && (!vault || vaultAvailability.isUnavailable(vault.id)))return undefined
+  const current=()=>retainedEditor ? retainedEditor() === root
+    : !!vault && vaultRegistry.get(vault.id)?.root===root && !!vaultRegistry.get(vault.id)?.open && !vaultAvailability.isUnavailable(vault.id)
+  const refused=()=>retainedEditor ? outlineRefusal(root,outline) : outlineRefused(outline)
   const identity=statSync(root)
   const executable=app.isPackaged ? join(process.resourcesPath,'vault-gallery') : join(app.getAppPath(),'native/vault-gallery')
   if (process.platform === 'darwin') {
@@ -7152,25 +7183,25 @@ async function verifiedRunSource(outline:string, slug:string):Promise<string | u
   } else {
     // Presenter provenance also runs on Windows. Use the existing contained outline reader;
     // descriptor-relative native acquisition remains the macOS Gallery path.
-    if (!current() || outlineRefused(outline) || !statSync(outline).isFile()) throw Error('run-source-unavailable')
+    if (!current() || refused() || !statSync(outline).isFile()) throw Error('run-source-unavailable')
     await readTalkOutline(outline)
     const after = statSync(root)
-    if (!current() || outlineRefused(outline) || !statSync(outline).isFile() || after.dev !== identity.dev || after.ino !== identity.ino) throw Error('run-source-unavailable')
+    if (!current() || refused() || !statSync(outline).isFile() || after.dev !== identity.dev || after.ino !== identity.ino) throw Error('run-source-unavailable')
   }
   if(basename(outline)!==`${slug}-outline.md`)throw Error('run-source-mismatch')
   return relative(root,outline)
 }
-async function qualifiedRunTalk(root:string, run:RunRecord):Promise<TalkInfo | null> {
+async function qualifiedRunTalk(root:string, run:RunRecord, retainedEditor?: () => string | undefined):Promise<TalkInfo | null> {
   if(!run.sourceOutline)return null
   const outline=join(root,run.sourceOutline)
-  if(await verifiedRunSource(outline,run.talkSlug)!==run.sourceOutline)throw Error('run-source-unavailable')
+  if(await verifiedRunSource(outline,run.talkSlug,retainedEditor)!==run.sourceOutline)throw Error('run-source-unavailable')
   return findTalks(root).find(t=>t.outlinePath===outline && t.slug===run.talkSlug) ?? null
 }
 // Bind the requested file even for legacy Runs; source provenance adds independent checks.
 // Rechecked synchronously at the existing writer and after asynchronous preparation.
-function runPublicationAuthority(root: string, run: RunRecord): (() => void) & { replace: import('./runs').RunReplacementGuard } {
+function runPublicationAuthority(root: string, run: RunRecord, retainedEditor?: () => string | undefined): (() => void) & { replace: import('./runs').RunReplacementGuard } {
   const vault = vaultRegistry.list().find(v => v.root === root && v.open)
-  if (!vault) throw Error('run-source-unavailable')
+  if (!vault && !retainedEditor) throw Error('run-source-unavailable')
   const canonical = realpathSync(root)
   const rootIdentity = statSync(root)
   const outline = run.sourceOutline ? join(root, run.sourceOutline) : undefined
@@ -7179,8 +7210,9 @@ function runPublicationAuthority(root: string, run: RunRecord): (() => void) & {
   let runIdentity: { dev: number; ino: number } = lstatSync(runPath)
   const same = (a: {dev:number;ino:number}, b: {dev:number;ino:number}) => a.dev === b.dev && a.ino === b.ino
   const check = () => {
-    const current = vaultRegistry.get(vault.id)
-    if (!current?.open || current.root !== root || vaultAvailability.isUnavailable(vault.id) || writableRootFor(outline ?? runPath) !== root) throw Error('run-source-unavailable')
+    const current = vault && vaultRegistry.get(vault.id)
+    if (retainedEditor ? retainedEditor() !== root : (!current?.open || current.root !== root || vaultAvailability.isUnavailable(current.id) ||
+        writableRootFor(outline ?? runPath) !== root)) throw Error('run-source-unavailable')
     if (realpathSync(root) !== canonical || !same(statSync(root), rootIdentity)) throw Error('run-root-changed')
     // Every descendant must still resolve to the admitted literal path (no linked ancestor).
     if (outline && sourceIdentity && (realpathSync(outline) !== join(canonical, run.sourceOutline!) || !same(lstatSync(outline), sourceIdentity) || !lstatSync(outline).isFile())) throw Error('run-source-changed')
@@ -7224,17 +7256,28 @@ ipcMain.handle('run:build-handout', async (_event, payload: { talkSlug: string; 
 
 ipcMain.handle('run:publish-handout', async (_event, payload: { talkSlug: string; runId: string; vaultId?: string; mediaChoice?: MediaPublishChoice }) => {
   try {
-    // The selected Run's own vault when the caller names it (the Sessions view does), refused when it is not
-    // open; never the first writable vault in its place. Its talk is read from that vault too.
+    const requestedSlug = String(payload.talkSlug), requestedId = String(payload.runId)
     const named = payload.vaultId !== undefined
-    const picked = named ? runVaultFor(payload.vaultId) : { root: writableVaultRoot() }
+    const senderId = _event?.sender?.id
+    const editorOutline = senderId === undefined ? undefined : editorWindows.get(senderId)?.outlinePath
+    const loadedRoot = senderId !== undefined && editorOutline && basename(editorOutline) === `${requestedSlug}-outline.md`
+      ? loadedEditorRoot(senderId, editorOutline) : undefined
+    const retainedRoot = loadedRoot && (!named || vaultRegistry.get(payload.vaultId!)?.root === loadedRoot) ? loadedRoot : undefined
+    const retainedEditor = retainedRoot && senderId !== undefined && editorOutline
+      ? () => loadedEditorRoot(senderId, editorOutline) : undefined
+    const picked = retainedRoot ? { root: retainedRoot } : named ? runVaultFor(payload.vaultId) : { root: writableVaultRoot() }
     if ('error' in picked) return { success: false, error: picked.error }
     const vault = picked.root
     if (!vault) return { success: false, error: 'no-vault' }
-    const requestedSlug = String(payload.talkSlug), requestedId = String(payload.runId)
     const asked = readRunForTalk(vault, requestedSlug, requestedId)
-    const authority = asked ? runPublicationAuthority(vault, asked) : undefined
-    const talk = asked?.sourceOutline ? await qualifiedRunTalk(vault,asked) : named ? talkInVault(vault, String(payload.talkSlug)) : talkBySlug(String(payload.talkSlug))
+    if (retainedEditor && editorOutline && asked?.sourceOutline && join(vault, asked.sourceOutline) !== editorOutline) {
+      return { success: false, error: 'run-source-unavailable' }
+    }
+    const authority = asked ? runPublicationAuthority(vault, asked, retainedEditor) : undefined
+    const talk = asked?.sourceOutline ? await qualifiedRunTalk(vault, asked, retainedEditor)
+      : retainedEditor && editorOutline ? talkInfoFor(dirname(editorOutline))
+        : named ? talkInVault(vault, requestedSlug) : talkBySlug(requestedSlug)
+    if (retainedEditor && talk?.outlinePath !== editorOutline) return { success: false, error: 'run-source-unavailable' }
     // Feedback-boards ticket 09 (ADR-0032 amendment point 3): a planned Run publishes its handout
     // before the day too, so the link participants get for pre-work is the one the talk will use.
     // A Run file that is there but cannot be read (a Git conflict from syncing) is named, never "not found".
@@ -7264,12 +7307,12 @@ ipcMain.handle('run:publish-handout', async (_event, payload: { talkSlug: string
     const outcome = await handoutPublishing().publish({
       entry: 'run',
       // Bind the same in-memory source snapshot consumed by prepare, excluding later pin/stamp writes.
-      revision: () => JSON.stringify([content, run]),
+      revision: () => { authority?.(); return JSON.stringify([content, run]) },
       removalRoots: (built: { url: string; folder: string; artifact: Pick<RunHandoutArtifact, 'path' | 'slideIds' | 'missing'>; preworkWarning?: string; phases: Phase[] }) => (['pre', 'post'] as const).filter(phase => !built.phases.includes(phase)).map(phase => '/' + built.folder + '/' + WORK_PAGE_FOLDER[phase]),
       begin: async (report) => {
         reread()
         // As run:build-handout: the open editor's buffer, flushed through the one writer, is what is published.
-        if(asked.sourceOutline && !(await qualifiedRunTalk(vault,asked)))return {fail:{error:'run-source-unavailable'}}
+        if(asked.sourceOutline && !(await qualifiedRunTalk(vault,asked,retainedEditor)))return {fail:{error:'run-source-unavailable'}}
         const flushed = await flushTalkForPublish(talk.outlinePath)
         if (!flushed.ok) return { fail: { error: flushed.error } }
         content = flushed.text
@@ -7279,7 +7322,7 @@ ipcMain.handle('run:publish-handout', async (_event, payload: { talkSlug: string
         if (!compilerDir) return { fail: { error: 'Compiler not found. Update TalkWeaver and try again.' } }
         if (hasGitConflictMarkers(content)) return { fail: { error: 'The talk has unresolved Git conflict markers. Resolve them before publishing.', reply: { success: false, error: 'The talk has competing edits from syncing', notReady: { kind: 'not-ready', title: 'The talk has competing edits from syncing', detail: 'Keep both versions and resolve the Git conflict before publishing.', fix: { action: 'show-source', label: 'Reveal talk source' } } } } }
         if (payload.mediaChoice !== 'with-placeholders') {
-          const fileCheck = await buildHandoutPagesOffThread({ kind: 'preflight', compilerDir, outlinePath: talk.outlinePath, text: resolvePooledRefs(content, talk.outlinePath), assetRoots: assetRootsFor(talk.outlinePath), run: runCompileOption(runForHandout(talk, reread())) })
+          const fileCheck = await buildHandoutPagesOffThread({ kind: 'preflight', compilerDir, outlinePath: talk.outlinePath, text: resolvePooledRefs(content, talk.outlinePath, retainedRoot), assetRoots: retainedRoot ? [retainedRoot] : assetRootsFor(talk.outlinePath), run: runCompileOption(runForHandout(talk, reread())) })
             .catch(() => ({ warnings: ['The media check could not finish.'], publicationFiles: undefined }))
           if (fileCheck.publicationFiles) {
             const { checked, findings } = fileCheck.publicationFiles
@@ -7299,7 +7342,7 @@ ipcMain.handle('run:publish-handout', async (_event, payload: { talkSlug: string
       },
       prepare: async ({ dir: siteDir, project, handoutBase, live: liveWorkerBaseUrl, link, redirects, makeFolder, writeSiteFile, claimFile, trustedRegistry, ownShortLinksUnreadable }) => {
         reread()
-        if(asked.sourceOutline && !(await qualifiedRunTalk(vault,asked)))return {ok:false,error:'run-source-unavailable'}
+        if(asked.sourceOutline && !(await qualifiedRunTalk(vault,asked,retainedEditor)))return {ok:false,error:'run-source-unavailable'}
         // The Run as it stands now, at this publish's turn: an earlier publish or unpublish may have changed its link.
         const run = reread()
         if(run.sourceOutline!==asked.sourceOutline)throw Error('run-source-conflict')
@@ -7378,8 +7421,8 @@ ipcMain.handle('run:publish-handout', async (_event, payload: { talkSlug: string
         reread()
         const pagesWritten = await buildHandoutPagesOffThread({
           kind: 'run', compilerDir, talkOutDir: outDir, siteDir, slug, live: liveWorkerBaseUrl, url, qr, downloadFile, handoutFile,
-          outlinePath: talk.outlinePath, text: resolvePooledRefs(content, talk.outlinePath), defaults: timerSettings() as Record<string, unknown>,
-          assetRoots: assetRootsFor(talk.outlinePath), talkSlug: talk.slug, run: runSource, distPath: path,
+          outlinePath: talk.outlinePath, text: resolvePooledRefs(content, talk.outlinePath, retainedRoot), defaults: timerSettings() as Record<string, unknown>,
+          assetRoots: retainedRoot ? [retainedRoot] : assetRootsFor(talk.outlinePath), talkSlug: talk.slug, run: runSource, distPath: path,
           // The home page links to the Run's work pages, beside it in its folder; the handout carries no form.
           homeDetails: handoutHomeDetails({ outline: content, run }),
           homePrework: handoutHomePrework(sentWork.find((work) => work.phase === 'pre')?.compiled.form, WORK_PAGE_FOLDER.pre + '/'),
@@ -8335,6 +8378,7 @@ const outlineRecovery = createOutlineRecovery(join(app.getPath('userData'), 'rec
 const editorJournalSources = new Map<number, {
   outlinePath: string; realPath: string; baseDiskHash: string
   acknowledgedSaveHash?: string; talkId?: string
+  loadedFile?: { root: string; key: string; birthtimeMs: number }
 }>()
 
 // Windows whose close the person confirmed (the close sheet), and whether ⌘Q is under way.
@@ -9307,7 +9351,7 @@ function talkIpcHost() {
     latestThumbnailRequest, ledgerSeal, livePageAllowance, livePageHosts, livePresenterContexts,
     localHandoutWorkerBaseUrl, logThumbnails, maybeOfferOutlineMigration, metadataDefaults, mkdirInVault,
     normaliseToWebp, ocrCandidates, ocrIndex, openDeckAudience, outlineDiskGuard, outlineRecovery, outlineSlideMerge,
-    outlineRefused, outlineUrlOnDisk, pendingOrigins, pictureTextForCompile, plannedRunOf, prepareTalk,
+    loadedEditorRoot, outlineRefused, outlineUrlOnDisk, pendingOrigins, pictureTextForCompile, plannedRunOf, prepareTalk,
     preparedTalkCache, presentWindows, presentedVaultDeps, presenterAudienceWindows, presenterGuide,
     presenterPublications, provenanceStore, readHandoutRegistry, refreshDeckFromEditor, resolveOcrBin,
     publishingHistory,

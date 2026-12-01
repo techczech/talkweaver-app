@@ -65,6 +65,37 @@ export function stripAudioElements(html, { keepPlayOnNext = false } = {}) {
   return held.replace(AUDIO_ELEMENT_RE, "").replace(/<!--tw-kept-audio-(\d+)-->/g, (_, i) => kept[Number(i)]);
 }
 
+const stagedAsset = "(slide-assets/[a-f0-9]{20}\\.[a-z0-9.]+)";
+const stagedPicture = new RegExp(`(<img\\b[^>]*?)\\ssrc="${stagedAsset}"`, "g");
+const stagedPoster = new RegExp(`\\sposter="${stagedAsset}"`);
+function publishedPictures(html, online, venue, publicUrl, slug) {
+  return html.replace(stagedPicture, (_, start, path) => {
+    if (online) return `${start} data-lazy-src="${venue ? "../" : ""}${path}"`;
+    // A short link is beside the canonical folder. Downloaded HTML resolves from disk.
+    const dir = publicUrl.endsWith("/") ? publicUrl : new URL(`${encodeURIComponent(slug)}/`, publicUrl);
+    const address = escapeHtml(new URL(path, dir).href);
+    return `${start} ${path.endsWith(".media.json") ? "data-lazy-src" : "src"}="${address}"`;
+  });
+}
+
+// The download keeps a poster and a link back to the online handout for externally stored video.
+function publishedVideos(html, lazy, venue, onlineUrl) {
+  return html.replace(/<video data-published-video\b([^>]*)><\/video>/g, (_, attrs) => {
+    const source = attrs.match(/\ssrc="(slide-assets\/[a-z0-9.]+)"/);
+    const posterAsset = attrs.match(stagedPoster);
+    const prefix = venue ? "../" : "";
+    if (lazy && source) {
+      let rest = attrs.replace(source[0], '').replace(/\spreload="[^"]*"/, '');
+      if (posterAsset) rest = rest.replace(posterAsset[0], ` data-lazy-poster="${prefix}${posterAsset[1]}"`);
+      return `<video${rest} data-lazy-src="${prefix}${source[1]}" preload="none"></video>`;
+    }
+    const poster = attrs.match(/\sposter="([^"]*)"/)?.[1];
+    const image = poster ? `<img src="${poster}" alt="Video poster">` : "";
+    const link = source && onlineUrl ? `<a href="${escapeHtml(onlineUrl)}">Watch the video in the online handout</a>` : "";
+    return `${image}${link || "<span>Video available during the presentation</span>"}`;
+  });
+}
+
 /**
  * The mark on every line where this builder writes an address into a page as configuration
  * (LIVE_CONFIG, VENUE_JOIN, PREWORK_CONFIG). The publisher reads ONLY lines that carry it
@@ -73,11 +104,11 @@ export function stripAudioElements(html, { keepPlayOnNext = false } = {}) {
  */
 export const APP_CONFIG_MARK = "/* talkweaver:app-config */";
 
-export function buildShareHtml({ title, slides, styles, includeNotes, slug, license, workerBaseUrl = "", liveTalkSlug = slug, venue = false, venueQr = "", venueUrl = "", sharedTalk = false, home = null, lazyAssets = false, homeHref = "" }) {
+export function buildShareHtml({ title, slides, styles, includeNotes, slug, license, workerBaseUrl = "", liveTalkSlug = slug, venue = false, venueQr = "", venueUrl = "", sharedTalk = false, home = null, lazyAssets = false, homeHref = "", onlineVideoUrl = "" }) {
   // `lazyAssets` (published index.html and <slug>.html): the page carries the slide-asset loader; the
-  // publisher then moves heavy inline media out (handout-lazy-assets.mjs). The Download handout and
-  // every other export leave it off and stay self-contained.
-  const lazyOn = Boolean(lazyAssets && !venue && !sharedTalk);
+  // publisher then moves heavy inline media out (handout-lazy-assets.mjs). The published download
+  // also uses the loader if it needs to fetch parts of a picture that exceeded the inline budget.
+  const lazyOn = Boolean(lazyAssets && !sharedTalk);
   // `home` (handout home page, locked design 2026-10-07 "Handout 4b"): the page the QR code and short link
   // open is this bundle in home mode (handout-home-page.mjs), so its live layout is this page's own live client.
   const homeOn = Boolean(home && !venue && !sharedTalk);
@@ -109,10 +140,13 @@ export function buildShareHtml({ title, slides, styles, includeNotes, slug, lice
     const notes = includeNotes && slide.notes
       ? `<aside class="notes">${withoutScripts(slide.notes)}</aside>`
       : "";
-    return quoteFormStatic(simulationStatic(stripAudioElements(slide.html, { keepPlayOnNext: venue })), slide.quoteSource).replace(/<template class="sim-transcript-source">[\s\S]*?<\/template>/g, "")
+    const media = publishedVideos(slide.html, lazyOn, venue, onlineVideoUrl);
+    const pictures = lazyOn || onlineVideoUrl ? publishedPictures(media, lazyOn, venue, onlineVideoUrl, slug) : media;
+    return quoteFormStatic(simulationStatic(stripAudioElements(pictures, { keepPlayOnNext: venue })), slide.quoteSource).replace(/<template class="sim-transcript-source">[\s\S]*?<\/template>/g, "")
       .replace(/<section\b([^>]*)>/i, `<section$1 data-share-index="${index}">`)
       .replace(/<\/section>\s*$/i, `${notes}</section>`);
   }).join("\n\n");
+  const loadAssets = lazyOn || slideMarkup.includes('data-lazy-src="https://') || slideMarkup.includes('data-lazy-src="http://');
   // Embedded local pages (ticket 11): the channel is inlined only when a slide carries one.
   const hasLocalEmbed = slideMarkup.includes(` ${EMBED_DOC_ATTRIBUTE}="`);
   // The overview list is rendered at RUNTIME by the shared createOverview factory so it mirrors the
@@ -152,7 +186,7 @@ body:has(> .sim-transcripts) { overflow-y: auto; }
   .sim-transcript h2, .sim-transcript h3, .sim-transcript h4 { break-after: avoid; }
 }
 
-${lazyOn ? lazySlideAssetsStyles : ""}
+${loadAssets ? lazySlideAssetsStyles : ""}
 body { margin: 0; }
 .presenter-root, #presenterBtn { display: none !important; }
 .share-shell { min-height: 100vh; display: grid; grid-template-rows: 1fr auto; }
@@ -556,7 +590,7 @@ ${hasMermaid ? mermaidVendorSource : ""}
   const HOME_MODE = ${homeOn ? 'true' : 'false'};
   var handoutHome = null;
   const slides = Array.from(document.querySelectorAll(".slide"));
-  ${lazyOn ? `${lazySlideAssetsRuntimeSource()}
+  ${loadAssets ? `${lazySlideAssetsRuntimeSource()}
   // Heavy slide media arrive after the page: live → the speaker's slide first; otherwise what is on screen.
   var lazySlideAssets = createLazySlideAssets({ document, window, slides, liveConfigured: ${workerBaseUrl ? "true" : "false"} });` : "var lazySlideAssets = null;"}
   // Shared talk: each slide's markup as served, read before anything below touches it, so a
@@ -1394,6 +1428,7 @@ ${hasMermaid ? mermaidVendorSource : ""}
   function render() {
     document.querySelectorAll('.sim-transcript').forEach((part) => { part.hidden = Number(part.dataset.transcriptIndex) !== index; });
     slides.forEach((slide, slideIndex) => slide.classList.toggle("active", slideIndex === index));
+    if (lazySlideAssets) lazySlideAssets.setCurrentSlide(index);
     fitStage();
     // The script companion must follow the slide from EVERY navigation path — full-screen swipe,
     // the footer's Next/Previous, keyboard, live follow. render() is the one place the current

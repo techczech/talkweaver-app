@@ -5,7 +5,7 @@
 // loaded, never as a pass. Windows are hidden (TW_E2E: show:false, backgroundThrottling:false).
 //   - the Current pane shows the page, in the remote sandbox, and the wheel does nothing before `e`;
 //   - after `e` the wheel scrolls the pane, and the audience window's copy follows (main,
-//     remote-page-follow.ts), to the same fraction of the page;
+//     remote-page-follow.ts), to the same CSS-pixel position;
 //   - Return to slides hands the keys back: the arrow key moves both windows on and back;
 //   - in the audience window itself, `e` and the wheel scroll its copy (the projector side);
 //   - nothing opens a window or moves a deck window off the deck.
@@ -23,7 +23,7 @@ const REPO = join(__dirname, '..')
 const URL_UNDER_TEST = process.env.REMOTE_PAGE_URL || 'https://languagelog.ldc.upenn.edu/nll/?p=60956'
 const ORIGIN = new URL(URL_UNDER_TEST).origin
 const SANDBOX = 'allow-scripts allow-same-origin allow-forms allow-presentation'
-const OUTLINE = `# Remote page\n\n## Before {id=before}\n\n- A slide before the page\n\n## The page {layout=media id=page}\n\n[Embed: ${URL_UNDER_TEST}]\n\n## After {id=after}\n\n- A slide after the page\n`
+const OUTLINE = `# Remote page\n\n## Before {id=before}\n\n- A slide before the page\n\n## The page {layout=copy-visual id=page}\n\n- An embed alongside the slide text.\n\n[Embed: ${URL_UNDER_TEST}]\n\n## After {id=after}\n\n- A slide after the page\n`
 
 const CHECKS = [
   'presenter: the Current pane loads the page',
@@ -106,8 +106,7 @@ try {
   record(CHECKS[3], after?.y > 0, `pane at ${after?.y} of ${after?.max}`)
   await presenter.waitForTimeout(1000)
   const followed = await pageState(audience, SLIDE_FRAME)
-  const paneFraction = after.y / after.max, audienceFraction = followed ? followed.y / followed.max : -1
-  record(CHECKS[4], audienceLoaded && followed?.y > 0 && Math.abs(paneFraction - audienceFraction) < 0.03, `pane ${(paneFraction * 100).toFixed(1)}%, audience ${(audienceFraction * 100).toFixed(1)}% (${followed?.y}px of ${followed?.max})`)
+  record(CHECKS[4], audienceLoaded && followed?.y > 0 && followed.y === after.y, `pane ${after.y}px, audience ${followed?.y}px`)
   const returnBtn = await presenter.$('.embed-return-btn')
   const returnVisible = returnBtn ? await returnBtn.isVisible() : false
   if (returnVisible) await returnBtn.click()

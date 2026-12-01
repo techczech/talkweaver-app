@@ -28,12 +28,12 @@ async function buildFixture(f) {
     kind: 'talk', compilerDir, talkOutDir: join(siteDir, 'example'), siteDir, slug: 'example',
     live: '', url: 'https://example.test/example/', qr: '', downloadFile: 'download.html', handoutFile: 'example.html',
     outlinePath: f.path, text: f.job.text, outline: f.job.text, assetRoots: [f.root], homeDetails: {},
-  }, html => html)
+  })
 }
 
 test('real compiler preflight names an absent widget before publishing starts', async t => {
   const f=fixture(t,source('widgets/missing.html'))
-  const check=await buildHandoutPages(f.job,()=>{throw Error('preflight must never build or slim HTML')})
+  const check=await buildHandoutPages(f.job)
   assert.equal(check.publicationFiles.checked,1)
   assert.equal(check.publicationFiles.findings.length,1)
   assert.equal(check.publicationFiles.findings[0].file,'widgets/missing.html')
@@ -43,16 +43,16 @@ test('real compiler preflight names an absent widget before publishing starts', 
 
 test('once the widget arrives the same real build and fake Cloudflare path publishes it', async t => {
   const f=fixture(t,source('widgets/arrives.html'))
-  const before=await buildHandoutPages(f.job,html=>html)
+  const before=await buildHandoutPages(f.job)
   assert.equal(before.publicationFiles.findings.length,1)
   mkdirSync(join(f.root,'widgets'))
   writeFileSync(join(f.root,'widgets/arrives.html'),'<!doctype html><title>Widget</title><p>Synthetic widget content</p>')
-  const ready=await buildHandoutPages(f.job,html=>html)
+  const ready=await buildHandoutPages(f.job)
   assert.equal(ready.publicationFiles.findings.length,0)
   const publishing=grantedPublishing({siteDir:join(f.root,'site'),live:async()=>({baseUrl:''})})
   const result=await publishing.publish({entry:'talk',prepare:async build=>{
     const talkOutDir=build.makeFolder(join(build.dir,'example'))
-    const made=await buildHandoutPages({kind:'talk',compilerDir,talkOutDir,siteDir:build.dir,slug:'example',live:'',url:build.link('https://example.test/example/'),qr:'',downloadFile:'download.html',handoutFile:'example.html',outlinePath:f.path,text:f.job.text,outline:f.job.text,assetRoots:[f.root],homeDetails:{}},html=>html)
+    const made=await buildHandoutPages({kind:'talk',compilerDir,talkOutDir,siteDir:build.dir,slug:'example',live:'',url:build.link('https://example.test/example/'),qr:'',downloadFile:'download.html',handoutFile:'example.html',outlinePath:f.path,text:f.job.text,outline:f.job.text,assetRoots:[f.root],homeDetails:{}})
     return {ok:true,built:made}
   }})
   assert.equal(result.ok,true,JSON.stringify(result))
@@ -66,7 +66,7 @@ test('a symlink outside the allowed roots is refused without adopting its bytes'
   const outside = join(other.root, 'private.html')
   writeFileSync(outside, '<p>synthetic private widget body</p>')
   symlinkSync(outside,join(f.root,'outside.html'))
-  const check=await buildHandoutPages(f.job,html=>html)
+  const check=await buildHandoutPages(f.job)
   assert.equal(check.publicationFiles.findings[0].reason,'outside')
   assert.equal(publicationFilesWarning(check.publicationFiles).fix.action,'get-library-files')
   assert.match(publicationFilesWarning(check.publicationFiles).detail, /outside the allowed media folders/)
@@ -79,7 +79,7 @@ test('a symlink outside the allowed roots is refused without adopting its bytes'
 
 test('remote widgets are not treated as missing local files or fetched by preflight',async t=>{
   const f=fixture(t,source('https://example.invalid/widget'))
-  const check=await buildHandoutPages(f.job,html=>html)
+  const check=await buildHandoutPages(f.job)
   assert.deepEqual(check.publicationFiles,{checked:0,findings:[]})
 })
 

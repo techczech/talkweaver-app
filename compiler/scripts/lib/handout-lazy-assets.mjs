@@ -6,7 +6,8 @@
 // An image whose size cannot be read stays inline. The Download handout never goes through here.
 import { createHash, randomBytes } from 'node:crypto'
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
+import { chunkHandoutPage } from './handout-page-chunks.mjs'
 
 export const SLIDE_ASSET_DIR = 'slide-assets'
 const EXT = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/jpg': 'jpg', 'image/webp': 'webp', 'image/gif': 'gif', 'image/avif': 'avif', 'image/svg+xml': 'svg', 'video/mp4': 'mp4', 'video/webm': 'webm', 'video/quicktime': 'mov' }
@@ -64,10 +65,10 @@ const DATA_ATTR = (attr) => new RegExp(`\\s${attr}="data:([a-z]+\\/[a-z0-9+.-]+)
 
 /**
  * @param {string} html a built handout page (buildShareHtml with lazyAssets: true)
- * @param {{ minBytes?: number, maxAssetBytes?: number, dir?: string }} [options]
- * @returns {{ html: string, files: Array<{ path: string, data: Buffer, type: string }>, oversize: Array<{ type: string, bytes: number }> }}
+ * @param {{ minBytes?: number, maxAssetBytes?: number, dir?: string, hrefPrefix?: string, splitLarge?: boolean }} [options]
+ * @returns {{ html: string, files: Array<{ path: string, data: Buffer, type?: string }>, oversize: Array<{ type: string, bytes: number }> }}
  */
-export function externaliseSlideAssets(html, { minBytes = 8 * 1024, maxAssetBytes = MAX_ASSET_BYTES, dir = SLIDE_ASSET_DIR } = {}) {
+export function externaliseSlideAssets(html, { minBytes = 8 * 1024, maxAssetBytes = MAX_ASSET_BYTES, dir = SLIDE_ASSET_DIR, hrefPrefix = '', splitLarge = false } = {}) {
   const firstSlide = html.search(/<section\b[^>]*\bdata-share-index="/)
   if (firstSlide < 0) return { html, files: [], oversize: [] }
   const spans = skipSpans(html)
@@ -77,18 +78,34 @@ export function externaliseSlideAssets(html, { minBytes = 8 * 1024, maxAssetByte
   // One data attribute of a tag → [the replacement text, or null to leave it inline].
   const take = (match, kind) => {
     const mime = match[1].toLowerCase()
+    // An inline SVG used as an image has scripts disabled. A standalone same-origin SVG can
+    // execute script when opened directly, so leave SVGs in their image context.
+    if (mime === 'image/svg+xml') return null
     const ext = EXT[mime]
     if (!ext || !mime.startsWith(kind === 'video' ? 'video/' : 'image/')) return null
     const data = Buffer.from(match[2], 'base64')
     if (data.length < minBytes) return null
-    if (data.length > maxAssetBytes) { oversize.push({ type: mime, bytes: data.length }); return null }
+    if (data.length > maxAssetBytes && !splitLarge) { oversize.push({ type: mime, bytes: data.length }); return null }
     const size = kind === 'img' ? imageSize(data, mime) : null
-    if (kind === 'img' && !size) return null
-    const path = hashPath(dir, data, ext)
-    files.set(path, { path, data, type: mime })
-    if (kind === 'img') return ` src="${placeholderSrc(size)}" data-lazy-src="${path}"`
-    if (kind === 'poster') return ` data-lazy-poster="${path}"`
-    return ` data-lazy-src="${path}" preload="none"`
+    if (kind === 'img' && !size && !splitLarge) return null
+    let path = hashPath(dir, data, ext)
+    if (data.length > maxAssetBytes) {
+      const stem = hashPath(dir, data, ext) // include the MIME-derived extension in the manifest identity
+      path = `${stem}.media.json`
+      if (!files.has(path)) {
+        const parts = []
+        for (let from = 0; from < data.length; from += maxAssetBytes) {
+          const part = `${stem}.part-${parts.length}.bin`
+          parts.push(basename(part))
+          files.set(part, { path: part, data: data.subarray(from, from + maxAssetBytes) })
+        }
+        files.set(path, { path, data: Buffer.from(JSON.stringify({ type: mime, parts })) })
+      }
+    } else files.set(path, { path, data, type: mime })
+    const href = hrefPrefix + path
+    if (kind === 'img') return `${size ? ` src="${placeholderSrc(size)}"` : ''} data-lazy-src="${href}"`
+    if (kind === 'poster') return ` data-lazy-poster="${href}"`
+    return ` data-lazy-src="${href}" preload="none"`
   }
   const out = html.replace(/<(img|video)\b[^>]*>/gi, (tag, name, at) => {
     if (skipped(at)) return tag
@@ -107,7 +124,7 @@ export function externaliseSlideAssets(html, { minBytes = 8 * 1024, maxAssetByte
   return { html: out, files: [...files.values()], oversize }
 }
 
-const referencedAssets = (html) => new Set([...String(html).matchAll(/data-lazy-(?:src|poster)="([^"]+)"/g)].map((m) => m[1]))
+const referencedAssets = (html) => new Set([...String(html).matchAll(/(?:data-lazy-(?:src|poster)|data-handout-chunk)="((?:\.\.\/)?slide-assets\/[^"]+)"/g)].map((m) => m[1].replace(/^\.\.\//, '')))
 const defaultIo = { writeFile: (path, data) => writeFileSync(path, data), rename: (from, to) => renameSync(from, to) }
 
 /**
@@ -121,7 +138,7 @@ const defaultIo = { writeFile: (path, data) => writeFileSync(path, data), rename
  *   still open on the previous publish keep loading their images for one generation.
  * @param {string} talkOutDir
  * @param {Array<{ fileName: string, html: string, lazy?: boolean }>} pages
- * @param {{ slim?: (html: string) => string, minBytes?: number, maxAssetBytes?: number, io?: { writeFile: Function, rename: Function } }} [options]
+ * @param {{ slim?: (html: string) => string, minBytes?: number, maxAssetBytes?: number, bounded?: boolean, compress?: (html: string, minBytes?: number) => Promise<string>, validateChunkedPage?: (fileName: string, html: string) => void, io?: { writeFile: Function, rename: Function } }} [options]
  * @returns {{ pages: Array<{ fileName: string, bytes: number, assets: number }>, warnings: string[] }}
  */
 export function publishLazyHandoutPages(talkOutDir, pages, options = {}) {
@@ -140,13 +157,34 @@ export function publishLazyHandoutPages(talkOutDir, pages, options = {}) {
  * the order and the guarantees of publishLazyHandoutPages hold unchanged.
  * @param {string} talkOutDir
  * @param {Array<{ fileName: string, html: string, lazy?: boolean }>} pages
- * @param {{ slim?: (html: string) => string | Promise<string>, minBytes?: number, maxAssetBytes?: number, io?: { writeFile: Function, rename: Function } }} [options]
+ * @param {{ slim?: (html: string) => string | Promise<string>, minBytes?: number, maxAssetBytes?: number, bounded?: boolean, compress?: (html: string, minBytes?: number) => Promise<string>, validateChunkedPage?: (fileName: string, html: string) => void, io?: { writeFile: Function, rename: Function } }} [options]
  * @returns {Promise<{ pages: Array<{ fileName: string, bytes: number, assets: number }>, warnings: string[] }>}
  */
 export async function publishLazyHandoutPagesAsync(talkOutDir, pages, options = {}) {
   const slim = options.slim || ((html) => html)
   const warnings = []
   const built = []
+  if (options.bounded) {
+    const downloads = new Map()
+    for (const page of pages) {
+      if (page.lazy === false) downloads.set(page, options.compress ? await options.compress(page.html) : page.html)
+    }
+    const downloadNeedsLoader = [...downloads.values()].some(html => Buffer.byteLength(html) > MAX_ASSET_BYTES)
+    for (const page of pages) {
+      const download = page.lazy === false
+      const hrefPrefix = dirname(page.fileName) === '.' ? '' : '../'
+      let html = downloadNeedsLoader && page.fileName === 'index.html'
+        ? page.html.replace(/(<a\b[^>]*\bid="hhDownload"[^>]*?) download="[^"]*"/, '$1')
+        : downloads.get(page) ?? page.html
+      // One image pass. Preserve the rest at its original quality, including every video.
+      if (!download && options.compress) html = await options.compress(html, MAX_ASSET_BYTES)
+      const media = download ? { html, files: [] } : externaliseSlideAssets(html, { hrefPrefix, splitLarge: true })
+      if (Buffer.byteLength(media.html) > MAX_ASSET_BYTES) options.validateChunkedPage?.(page.fileName, media.html)
+      const bounded = chunkHandoutPage(media.html, { dir: SLIDE_ASSET_DIR, maxBytes: MAX_ASSET_BYTES, download, hrefPrefix })
+      built.push({ fileName: page.fileName, html: bounded.html, files: [...media.files, ...bounded.files] })
+    }
+    return writeLazyHandoutPages(talkOutDir, pages, built, warnings, options)
+  }
   for (const page of pages) {
     const plan = planLazyPage(page, options, warnings)
     built.push({ fileName: page.fileName, html: plan.slim ? await slim(plan.html) : plan.html, files: plan.files })
@@ -173,6 +211,8 @@ function writeLazyHandoutPages(talkOutDir, pages, built, warnings, options) {
     if (existsSync(path)) for (const ref of referencedAssets(readFileSync(path, 'utf8'))) previous.add(ref)
   }
   const assetDir = join(talkOutDir, SLIDE_ASSET_DIR)
+  // A sharded online page references its media inside its document parts. The page's shell
+  // includes those references as inert metadata so they survive the same one-generation prune.
   const files = new Map(built.flatMap((page) => page.files.map((file) => [file.path, file])))
   if (files.size) mkdirSync(assetDir, { recursive: true })
   for (const file of files.values()) {
@@ -185,7 +225,10 @@ function writeLazyHandoutPages(talkOutDir, pages, built, warnings, options) {
   const temps = []
   try {
     for (const page of built) {
-      const temp = join(talkOutDir, `.${page.fileName}${tempSuffix}`)
+      const target = join(talkOutDir, page.fileName)
+      const folder = dirname(target)
+      mkdirSync(folder, { recursive: true })
+      const temp = join(folder, `.${basename(target)}${tempSuffix}`)
       temps.push(temp)
       io.writeFile(temp, page.html)
     }
@@ -196,7 +239,11 @@ function writeLazyHandoutPages(talkOutDir, pages, built, warnings, options) {
   built.forEach((page, i) => io.rename(temps[i], join(talkOutDir, page.fileName)))
   const keep = new Set([...previous, ...built.flatMap((page) => [...referencedAssets(page.html)])])
   if (existsSync(assetDir)) {
-    for (const name of readdirSync(assetDir)) if (!name.includes('.tmp-') && !keep.has(`${SLIDE_ASSET_DIR}/${name}`)) rmSync(join(assetDir, name), { force: true })
+    for (const name of readdirSync(assetDir)) {
+      const path = `${SLIDE_ASSET_DIR}/${name}`
+      const manifest = path.replace(/\.part-\d+\.bin$/, '.media.json')
+      if (!name.includes('.tmp-') && !keep.has(path) && !keep.has(manifest)) rmSync(join(assetDir, name), { force: true })
+    }
   }
   const result = built.map((page) => ({ fileName: page.fileName, bytes: Buffer.byteLength(page.html, 'utf8'), assets: referencedAssets(page.html).size }))
   for (const page of result) if (page.bytes > PAGE_FILE_LIMIT) warnings.push(`${page.fileName} is ${(page.bytes / 1048576).toFixed(1)} MB, over the 25 MiB per-file limit.`)

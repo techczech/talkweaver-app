@@ -13,8 +13,8 @@
 //     resolves to a local address is refused by the view's session filter, at every request;
 //   - what the deck may report (validateSlotReport): a strict shape, numbers finite and bounded;
 //     anything else is treated as "no live page here";
-//   - where the view goes in the window (slotToViewBounds) and how the presenter's copy is scaled
-//     so it lays out at the audience's width (presenterZoom);
+//   - where the view goes in the window (slotToViewBounds) and the presenter's preview zoom
+//     until the audience viewport is available (presenterZoom);
 //   - the one test-only exception: a loopback fixture server, honoured only when the app is not
 //     packaged AND runs under the e2e flag (testLoopbackAllowance).
 import { classifyHost } from './local-address-filter.ts'

@@ -1,11 +1,6 @@
 ---
 title: TalkWeaver layout and object chooser
 purpose: Pick a native TalkWeaver layout or object for a slide instead of building a custom HTML widget
-sources:
-  - talk-weaver/src/shared/layout-registry/entries.ts (authoritative; 94 registered entries; read 2026-11-10)
-  - talk-weaver/docs/layout-sampler-outline.md, docs/design-showcase-outline.md, docs/layout-sampler-unverified-report.md
-  - talk-weaver/docs/design/2026-09-30-layout-picker/hifi/when-it-fits.md (older copy; registry `whenItFits` wins)
-  - presentation library: 85 *-outline.md files (usage counts, section 3)
 ---
 
 # TalkWeaver layout and object chooser
@@ -84,7 +79,7 @@ In both Ocean palettes, `cobalt` selects Ocean blue. In Forest and Slate, `cobal
 | A hierarchy | `{orgchart}` | Parent bullet, sub-bullets; deeper indentation makes deeper levels. |
 | One idea with branches | `{mindmap}` (object) | |
 | Groups with sub-points as boxes joined by lines | `{smartart}` | |
-| Named relationships between things | `{conceptmap}` | See the contradiction note in section 4. |
+| Named relationships between things | `{conceptmap}` | See the syntax note in section 3. |
 | Two sides against each other (before / after) | `{contrast}` | `contrast=cards`, `ledger`, `rows`, `tint`, `flip`. |
 | Two equal options, title hidden | `{compare}` | Two `####` halves. |
 | Two to four groups, each with its own points | `{columns}` | `####` headings. Long list in two or three columns: `{2col}`, `{3col}`. |
@@ -121,11 +116,11 @@ In both Ocean palettes, `cobalt` selects Ocean blue. In Forest and Slate, `cobal
 
 ## 2. Catalogue
 
-Order follows the picker groups: Everyday, Structure, Diagrams, Specialised, Modes. Each entry gives the registered trigger, option tokens the registry lists, what it renders, when it fits (registry `whenItFits`), the body shape (registry `authoring` text), and one example. Examples are the registry's own `sample` text, which is the same minimal form the layout sampler carries; for `trace` and `trace-dialogue` the sampler's fenced form is used because the registry sample contradicts it (section 4). "Library use" is from section 3.
+Order follows the picker groups: Everyday, Structure, Diagrams, Specialised, Modes. Each entry gives the trigger, options, what it renders, when it fits, the body shape and an example.
 
-Stated size limits exist only as the ranges in "Fits" (for example "three to seven"). Neither the registry nor the sampler states a hard maximum; the sampler tests quotations from about 100 to 900 characters. Treat the ranges as design guidance, and check the rendered slide.
+The ranges in "Fits" (for example "three to seven") are design guidance. Check the rendered slide, especially with longer text.
 
-Global options that apply to many layouts (`titlelook=`, `font-body=`, `font-title=`, `image=left|right`, `section=corner|off`, `claim=plain|bar`, `narrowcols=`, `screenshots=`, `shotlist=`, `reactions`, poll settings, pre-work settings) are registered in `GLOBAL_OPTION_GROUPS` in entries.ts and are not repeated per layout.
+Global options that apply to many layouts (`titlelook=`, `font-body=`, `font-title=`, `image=left|right`, `section=corner|off`, `claim=plain|bar`, `narrowcols=`, `screenshots=`, `shotlist=`, `reactions`, poll settings, pre-work settings) are listed once here.
 
 ## Everyday entries
 
@@ -139,7 +134,6 @@ Global options that apply to many layouts (`titlelook=`, `font-body=`, `font-tit
 - Renders: Single bold claim beside the title.
 - Fits: One sentence you want the room to remember.
 - Body shape (registry): Write one paragraph below the trigger. Keep the heading as the slide title.
-- Library use: 665 uses in 63 talks
 
 ````markdown
 ### One sentence that lands
@@ -156,7 +150,6 @@ The registry is the product contract.
 - Renders: Plain bullet list; the default content layout.
 - Fits: Any set of points; the default when nothing else fits better.
 - Body shape (registry): Write each point as a top-level bullet (- followed by a space). Indent sub-bullets under their parent.
-- Library use: 120 uses in 23 talks
 
 ````markdown
 ### Plain list
@@ -173,7 +166,6 @@ The registry is the product contract.
 - Option `iconlist-variant`: (none = default), `iconlist=boxes`, `iconlist=list`
 - Renders: List styling flag: semantic icon bullets.
 - Fits: Three to seven short points, each with an icon for what it is.
-- Library use: 490 uses in 55 talks
 
 ````markdown
 ### Icon list
@@ -190,7 +182,6 @@ The registry is the product contract.
 - Option `number-style`: (none = default), `numbered=plain`, `numbered=styled`
 - Renders: List styling flag: the icon-list layout with numbers in place of icons.
 - Fits: Points whose order matters, or that you will refer to by number.
-- Library use: 30 uses in 23 talks
 
 ````markdown
 ### Numbered list
@@ -208,7 +199,6 @@ The registry is the product contract.
 - Renders: Full-bleed pull quote; no title by default. A source line that links to a post on X, a YouTube video, a paper or a book can show the quote in the source's own look.
 - Fits: Someone else's words, quoted exactly, with who said them: a plain quote, or one styled as a tweet, a video, a book, a paper or a web page.
 - Body shape (registry): Start each quotation line with >. Put the attribution in a bullet after a blank line.
-- Library use: 84 uses in 30 talks
 
 ````markdown
 ### Quote
@@ -224,7 +214,6 @@ The registry is the product contract.
 - Trigger: `{annotated}`; also accepted: `sublist=aside`
 - Renders: List modifier: nested children become right-hand annotations.
 - Fits: Points that each carry a short note, written as a sub-point.
-- Library use: 32 uses in 20 talks
 
 ````markdown
 ### Annotated list
@@ -241,7 +230,6 @@ The registry is the product contract.
 - Trigger: `{sidebar}`; also accepted: `title=side`, `title=sidebar`
 - Renders: Title placement modifier: title in a plain left rail.
 - Fits: Any text slide whose title should sit in a band on the left.
-- Library use: 577 uses in 47 talks
 
 ````markdown
 ### Sidebar title
@@ -257,7 +245,6 @@ The registry is the product contract.
 - Renders: Full-bleed image, video or embed with title on top.
 - Fits: One image, video or embed that carries the slide on its own.
 - Body shape (registry): Write a Markdown image reference ![description](assets/file.png), a video reference or an embed on its own line.
-- Library use: 454 uses in 41 talks
 
 ````markdown
 ### Image
@@ -273,7 +260,6 @@ The registry is the product contract.
 - Renders: Two-column comparison; opt-in variants: ledger, rows, tint and flip.
 - Fits: Two sides set against each other, such as before and after.
 - Body shape (registry): Write exactly two top-level bullets: the first is the left side and the second is the right side. With no sub-bullets, Manual and Automated are the two sides. Indent sub-bullets under Before and After to supply each column. Do not use headings for the columns. Existing rows in which every bullet contains left / right remain supported; their slash separates the sides.
-- Library use: 91 uses in 27 talks
 
 ````markdown
 ### Manual and automated
@@ -299,7 +285,6 @@ The registry is the product contract.
 - Renders: 50/50 comparison — two halves (tint vs paper), title hidden, second half reveals.
 - Fits: Two options of equal weight side by side, with no title.
 - Body shape (registry): Use two child groups, each with a label and its body, as shown below. Keep both groups under the comparison heading.
-- Library use: 0 uses in 0 talks
 
 ````markdown
 ### What LLMs can and cannot do
@@ -320,7 +305,6 @@ The learning.
 - Renders: Text and a single visual side by side.
 - Fits: A short text beside one picture that illustrates it.
 - Body shape (registry): Write one visual reference and a text paragraph, separated by a blank line. The visual and copy share the slide.
-- Library use: 100 uses in 20 talks
 
 ````markdown
 ### Copy and visual
@@ -339,7 +323,6 @@ Text sits beside a single visual.
 - Renders: Static grid of equal-weight cards; {cards=grid} pins #### groups to the grid, {cards=rows} lays them as full-width label rows (Label: value lines become label groups).
 - Fits: Three to six short points of equal weight.
 - Body shape (registry): Write one top-level bullet per card. Use the Cards options to change how the cards appear.
-- Library use: 40 uses in 5 talks
 
 ````markdown
 ### Cards
@@ -368,7 +351,6 @@ Text sits beside a single visual.
 - Renders: Step through full sub-slides one at a time.
 - Fits: Several full slides stepped through one at a time on one slide.
 - Body shape (registry): Separate each thought with a blank line. Each block is a carousel item.
-- Library use: 135 uses in 31 talks
 
 ````markdown
 ### Carousel
@@ -388,7 +370,6 @@ Second thought.
 - Renders: Opening title slide.
 - Fits: The opening slide: talk title, event and author.
 - Body shape (registry): Write the title in the heading and any subtitle as a paragraph below the trigger.
-- Library use: 7 uses in 5 talks
 
 ````markdown
 ### Understanding agents
@@ -403,7 +384,6 @@ AI Workshop 2026
 - Renders: Divider between major parts of the talk.
 - Fits: The start of a major part of the talk.
 - Body shape (registry): Write a level-two heading (##), followed by its child slides. An empty parent body becomes a section divider.
-- Library use: 0 uses in 0 talks
 
 ````markdown
 ## Section divider
@@ -419,7 +399,6 @@ AI Workshop 2026
 - Renders: Divider under the current section.
 - Fits: The start of a smaller part inside a section.
 - Body shape (registry): Write {sub} under the subsection heading, then its child slides. Leave the divider body empty.
-- Library use: 87 uses in 17 talks
 
 ````markdown
 ## Main section
@@ -438,7 +417,6 @@ AI Workshop 2026
 - Renders: Closing or thanks slide.
 - Fits: The last slide: thanks, and where to find you and the handout.
 - Body shape (registry): Write a closing message below the trigger. Separate a link or contact line with a blank line.
-- Library use: 8 uses in 8 talks
 
 ````markdown
 ### Thank you
@@ -456,7 +434,6 @@ yoursite.example
 - Renders: Dated chronology rail.
 - Fits: Events in order, each starting with a year or a date.
 - Body shape (registry): Write one top-level bullet per stop. Put its date or label on the parent and indent the stop details below it.
-- Library use: 63 uses in 37 talks
 
 ````markdown
 ### Timeline
@@ -474,7 +451,6 @@ yoursite.example
 - Renders: Tiled grid of blocks.
 - Fits: Four to nine short items with no order, laid out as tiles.
 - Body shape (registry): Write one bullet per tile. Set the grid dimensions with a token such as {blocks:2x2}.
-- Library use: 22 uses in 19 talks
 
 ````markdown
 ### Grid
@@ -493,7 +469,6 @@ yoursite.example
 - Renders: Central node with satellites and connector rails.
 - Fits: One central thing with the parts that feed into it.
 - Body shape (registry): Write the system as a parent bullet and indent its parts as sub-bullets.
-- Library use: 0 uses in 0 talks
 
 ````markdown
 ### System map
@@ -514,7 +489,6 @@ yoursite.example
 - Renders: Top-level nodes in equal columns.
 - Fits: Two to four groups, each a #### heading with its own points.
 - Body shape (registry): Use child groups beneath the slide heading, one group per column, as shown in the example.
-- Library use: 0 uses in 0 talks
 
 ````markdown
 ### Columns
@@ -536,7 +510,6 @@ yoursite.example
 - Trigger: `{2col}`
 - Renders: Column arity flag: two equal columns.
 - Fits: A long list split into two equal columns.
-- Library use: 56 uses in 26 talks
 
 ````markdown
 ### 2col
@@ -556,7 +529,6 @@ yoursite.example
 - Trigger: `{3col}`
 - Renders: Column arity flag: three equal columns.
 - Fits: A long list of short items split into three columns.
-- Library use: 0 uses in 0 talks
 
 ````markdown
 ### 3col
@@ -581,7 +553,6 @@ yoursite.example
 - Renders: Stacked tiers: narrow apex, widest base.
 - Fits: Levels that build on each other, with the foundation last.
 - Body shape (registry): Write the tiers as top-level bullets, from apex to base. Indent details under the relevant tier.
-- Library use: 11 uses in 5 talks
 
 ````markdown
 ### Pyramid
@@ -598,7 +569,6 @@ yoursite.example
 - Renders: Top node with a child tree from a nested list.
 - Fits: A hierarchy: one item at the top with sub-points beneath it.
 - Body shape (registry): Write the lead as a parent bullet and indent its reports beneath it. Further indentation creates deeper levels.
-- Library use: 0 uses in 0 talks
 
 ````markdown
 ### Org chart
@@ -616,7 +586,6 @@ yoursite.example
 - Fits: One idea with branches and sub-branches around it.
 - Body shape (registry): Write the central topic as a parent bullet and indent its branches beneath it.
 - Object: stored as `trigger-list`; edited as `outline`.
-- Library use: 2 uses in 2 talks
 
 ````markdown
 ### Mind map
@@ -632,8 +601,7 @@ yoursite.example
 - Trigger: ````mermaid`
 - Renders: Fenced mermaid diagram, rendered client-side (vendored, strict security).
 - Object: stored as `fence`; edited as `source`.
-- UNVERIFIED in `layout-sampler-unverified-report.md`: compiled and rendered non-empty, but held for live verification.
-- Library use: 0 uses in 0 talks; plus 4 fenced blocks in 1 talks
+- Unverified. Check the rendered result in the app.
 
 ````markdown
 ### Mermaid diagram
@@ -649,8 +617,7 @@ flowchart LR
 - Trigger: ````svg`
 - Renders: Fenced inline SVG, sanitised fail-closed at build time.
 - Object: stored as `fence`; edited as `source`.
-- UNVERIFIED in `layout-sampler-unverified-report.md`: compiled and rendered non-empty, but held for live verification.
-- Library use: 0 uses in 0 talks; plus 14 fenced blocks in 10 talks
+- Unverified. Check the rendered result in the app.
 
 ````markdown
 ### SVG illustration
@@ -668,7 +635,6 @@ flowchart LR
 - Renders: Node-edge graph from relation lines.
 - Fits: Things joined by named links, written as A -> B: label.
 - Body shape (registry): Write one relationship per bullet as source -relationship- target.
-- Library use: 0 uses in 0 talks
 
 ````markdown
 ### Concept map
@@ -684,7 +650,6 @@ flowchart LR
 - Renders: Big-number row.
 - Fits: Two to four big numbers, each written as number: what it counts.
 - Body shape (registry): Write one bullet per statistic as value: description.
-- Library use: 0 uses in 0 talks
 
 ````markdown
 ### Stats
@@ -700,7 +665,6 @@ flowchart LR
 - Renders: Numbered-circle agenda strip on a connector line.
 - Fits: Three to six steps in order, shown as a strip of numbered stops.
 - Body shape (registry): Write one top-level bullet per stage, in process order.
-- Library use: 0 uses in 0 talks
 
 ````markdown
 ### Process strip
@@ -717,7 +681,6 @@ flowchart LR
 - Renders: Ascending staircase.
 - Fits: Stages that rise, each one a step up from the last.
 - Body shape (registry): Write one top-level bullet per step, in order.
-- Library use: 1 uses in 1 talks
 
 ````markdown
 ### Steps
@@ -734,7 +697,6 @@ flowchart LR
 - Renders: Horizontal icon, label and description row.
 - Fits: Three to five items in a row, each with an icon and a short note.
 - Body shape (registry): Write one top-level bullet per item. Add {icon=lucide:name} to choose its icon; indent supporting text beneath the item.
-- Library use: 231 uses in 48 talks
 
 ````markdown
 ### Icon row
@@ -752,7 +714,6 @@ flowchart LR
 - Renders: Circular arrow flow.
 - Fits: Stages that repeat, the last leading back to the first.
 - Body shape (registry): Write one top-level bullet per stage, in cycle order.
-- Library use: 19 uses in 18 talks
 
 ````markdown
 ### Cycle
@@ -769,7 +730,6 @@ flowchart LR
 - Renders: Converging relationship: items combine into a result.
 - Fits: Parts that combine into a result, with the result last.
 - Body shape (registry): Write one top-level bullet per term. The trigger chooses the equation treatment.
-- Library use: 24 uses in 13 talks
 
 ````markdown
 ### Equation
@@ -789,7 +749,6 @@ flowchart LR
 - Renders: SmartArt-style node diagram from a nested list.
 - Fits: Groups with sub-points, drawn as boxes joined by lines.
 - Body shape (registry): Write a bullet hierarchy. Indentation defines the branches of the diagram.
-- Library use: 170 uses in 34 talks
 
 ````markdown
 ### SmartArt
@@ -807,7 +766,6 @@ flowchart LR
 - Renders: Timeline in one column, comment beside it. Auto-chosen for a timeline paired with a standalone paragraph or quote.
 - Fits: A short timeline with a comment beside it.
 - Body shape (registry): Write timeline stops as bullets, then a commentary paragraph separated by a blank line.
-- Library use: 0 uses in 0 talks
 
 ````markdown
 ### Timeline beside a comment
@@ -826,7 +784,6 @@ A timeline with a comment lays the two side by side.
 - Renders: Feature list in one column, media in the other. Auto-chosen for media plus a list with no prose.
 - Fits: A list of features beside one image or video.
 - Body shape (registry): Write the feature bullets and a visual reference in separate blocks, with a blank line between them.
-- Library use: 0 uses in 0 talks
 
 ````markdown
 ### Feature list beside media
@@ -846,7 +803,6 @@ A timeline with a comment lays the two side by side.
 - Renders: Left-to-right flow diagram from a list.
 - Fits: Steps that lead from one to the next, left to right with arrows.
 - Body shape (registry): Write one top-level bullet per node in order. Indent details under the node they belong to.
-- Library use: 10 uses in 9 talks
 
 ````markdown
 ### Flow
@@ -863,7 +819,6 @@ A timeline with a comment lays the two side by side.
 - Renders: Image with a callout list of claims beside it.
 - Fits: An image with two or three claims about it beside it.
 - Body shape (registry): Write an image reference on its own line, then the claims as bullets after a blank line.
-- Library use: 38 uses in 14 talks
 
 ````markdown
 ### Image and claim
@@ -881,7 +836,6 @@ A timeline with a comment lays the two side by side.
 - Renders: Screenshot strip beside callouts and action items.
 - Fits: Screenshots beside what to do next and the link to do it.
 - Body shape (registry): Write the screenshot image reference, then the caption and an action token such as [Action: Get started -> https://example.com].
-- Library use: 2 uses in 2 talks
 
 ````markdown
 ### CTA screenshots
@@ -899,7 +853,6 @@ A timeline with a comment lays the two side by side.
 - Renders: Role-tagged transcript of a turn-taking exchange.
 - Fits: A conversation with an AI, turn by turn, as a transcript.
 - Body shape (registry): Write speaker-labelled turns as bullets, using a colon between each speaker and message.
-- Library use: 7 uses in 5 talks; plus 83 fenced blocks in 25 talks
 
 ````markdown
 ### Trace (transcript)
@@ -919,7 +872,6 @@ Agent: Done. 212 duplicates removed, structure written to a manifest you can und
 - Renders: Any speaker-labelled dialogue rendered as a trace.
 - Fits: Any conversation between named speakers, line by line.
 - Body shape (registry): Write one speaker-labelled turn per line, with a colon between the speaker and message.
-- Library use: Same token as `trace`; counted there.
 
 ````markdown
 ### trace-dialogue
@@ -942,7 +894,6 @@ Tutor: You can. It will cost you exactly the learning the essay was for.
 - Renders: A chat window; reasoning, sources and tool calls are rows you click open.
 - Fits: An AI conversation with the hidden work shown as rows between question and answer.
 - Body shape (registry): Enclose the conversation in a fenced chat block: three backticks followed by chat, then the turns, then three closing backticks. Supported labels are user:, bot:, model-reasoning:, context-retrieval:, tool-call: and tool-results:. A reasoning label may include a duration such as (4s).  Message bodies render literal text: Markdown emphasis, links and bullets inside a message are not formatted. AI chat shows hidden work as disclosure rows; choose AI chat with behind the scenes to put that work in a separate panel. In the Inspector, open Layout for History sidebar, Text size, Reveal, Streaming and Disclosures.
-- Library use: 14 uses in 8 talks; plus 41 fenced blocks in 11 talks
 
 ````markdown
 ### Refund policy
@@ -971,7 +922,6 @@ bot: The refund window shrank from 30 to 14 days.
 - Renders: A chat window beside a Behind the scenes panel of reasoning, context and tool cards.
 - Fits: An AI conversation where the audience should see the work beside the answer.
 - Body shape (registry): Use a fenced chat block with user:, bot:, model-reasoning:, context-retrieval:, tool-call: and tool-results: labels. Indent continuation lines under their turn. Close the block with three backticks.  Message bodies render literal text rather than inline Markdown. This layout places hidden work beside the conversation; AI chat shows it as disclosure rows. In the Inspector, open Layout for History sidebar, Text size, Reveal, Streaming and Disclosures.
-- Library use: 27 uses in 7 talks
 
 ````markdown
 ### Refund policy
@@ -995,7 +945,6 @@ bot: The refund window shrank from 30 to 14 days.
 - Renders: A plain shell window with typed commands and their output.
 - Fits: Commands and their output, as they would look in a terminal.
 - Body shape (registry): Enclose shell text in a fenced terminal block and close it with three backticks. Start commands with $; following lines are their output.
-- Library use: 17 uses in 7 talks; plus 25 fenced blocks in 7 talks
 
 ````markdown
 ### A shell session
@@ -1018,7 +967,6 @@ a41c9e2 Cut refund window to 14 days
 - Renders: A coding-agent command line: prompt, thinking, tool calls and an answer.
 - Fits: An AI agent doing work in a terminal, one tool block at a time.
 - Body shape (registry): Enclose labelled turns in a fenced terminal block. Use user:, bot:, model-reasoning:, context-retrieval:, tool-call: and tool-results:. Close the block with three backticks.
-- Library use: 8 uses in 7 talks
 
 ````markdown
 ### An agent at work
@@ -1039,7 +987,6 @@ bot: The refund window shrank from 30 to 14 days.
 
 - Trigger: `{code}`
 - Renders: Build-time syntax-highlighted code panel.
-- Library use: 8 uses in 6 talks
 
 ````markdown
 ### Code
@@ -1062,7 +1009,6 @@ def greet():
 - Fits: Items that share the same attributes, compared in rows and columns.
 - Body shape (registry): Write each column as a parent bullet and its cells as indented sub-bullets, in row order. A Markdown pipe table is also supported.
 - Object: stored as `trigger-list`; edited as `grid`.
-- Library use: 33 uses in 13 talks
 
 ````markdown
 ### Table
@@ -1080,7 +1026,6 @@ def greet():
 
 - Trigger: `[QR: https://example.com | Label]`
 - Renders: Build-time QR code element.
-- Library use: 5 uses in 5 talks
 
 ````markdown
 ### QR code
@@ -1092,7 +1037,6 @@ def greet():
 
 - Trigger: `[Action: Label -> https://example.com]`
 - Renders: Accent action button element.
-- Library use: 0 uses in 0 talks
 
 ````markdown
 ### Action button
@@ -1104,7 +1048,6 @@ def greet():
 
 - Trigger: `[Embed: https://example.com]`
 - Renders: Embedded iframe or live simulation element.
-- Library use: 25 uses in 14 talks
 
 ````markdown
 ### Embed
@@ -1116,7 +1059,6 @@ def greet():
 
 - Trigger: `https://example.com`
 - Renders: A bare URL on its own line auto-embeds.
-- Library use: 16 uses in 10 talks
 
 ````markdown
 ### Auto-embed
@@ -1129,7 +1071,6 @@ https://example.com
 - Trigger: `{logolist}`; also accepted: `logos`, `liststyle=logos`
 - Renders: List styling flag: brand logos only.
 - Fits: Products or companies, shown by their logos.
-- Library use: 54 uses in 35 talks
 
 ````markdown
 ### Logo list
@@ -1146,7 +1087,6 @@ https://example.com
 - Renders: Quote beside an image with an accent attribution bar.
 - Fits: A quotation beside a picture of the person or the source.
 - Body shape (registry): Write an image reference, a quotation starting with >, and an attribution bullet as separate blocks.
-- Library use: 20 uses in 11 talks
 
 ````markdown
 ### Image quote
@@ -1165,7 +1105,6 @@ https://example.com
 - Renders: Figure cells with a caption under each.
 - Fits: Several images, each with a caption beneath it.
 - Body shape (registry): Write each image as a Markdown image reference in its own block, separated by a blank line.
-- Library use: 47 uses in 27 talks
 
 ````markdown
 ### Image grid
@@ -1185,7 +1124,6 @@ https://example.com
 - Fits: Values to compare; a bar chart unless you choose another kind.
 - Body shape (registry): Write one bullet per value as label: number. Choose the chart type in the layout options.
 - Object: stored as `fence` (older `trigger-list` form still read); edited as `outline`.
-- Library use: 2 uses in 1 talks
 
 ````markdown
 ### Chart
@@ -1203,7 +1141,6 @@ https://example.com
 - Fits: A few values compared by size, written as label: number.
 - Body shape (registry): Write one bullet per bar as label: number.
 - Object: stored as `fence` (older `trigger-list` form still read); edited as `outline`.
-- Library use: 5 uses in 5 talks
 
 ````markdown
 ### Bar chart
@@ -1221,7 +1158,6 @@ https://example.com
 - Fits: Shares of a whole that add up to a hundred.
 - Body shape (registry): Write one bullet per slice as label: number.
 - Object: stored as `fence` (older `trigger-list` form still read); edited as `outline`.
-- Library use: 2 uses in 1 talks
 
 ````markdown
 ### Pie chart
@@ -1239,7 +1175,6 @@ https://example.com
 - Fits: Values that change over time.
 - Body shape (registry): Write the points in order as bullets containing label: number.
 - Object: stored as `fence` (older `trigger-list` form still read); edited as `outline`.
-- Library use: 4 uses in 4 talks
 
 ````markdown
 ### Line chart
@@ -1256,7 +1191,6 @@ https://example.com
 - Renders: Conceptual S-curve from staged items.
 - Fits: Growth that starts slowly, speeds up and then levels off.
 - Body shape (registry): Write the stages as bullets containing label: number.
-- Library use: 0 uses in 0 talks
 
 ````markdown
 ### S-curve
@@ -1273,7 +1207,6 @@ https://example.com
 - Renders: Day schedule rows with distinct break styling.
 - Fits: A day's schedule, with times and breaks.
 - Body shape (registry): Write one bullet per entry with its time, a hyphen and its description.
-- Library use: 0 uses in 0 talks
 
 ````markdown
 ### Timetable
@@ -1290,7 +1223,6 @@ https://example.com
 - Renders: Depth-0 list items become column headers.
 - Fits: A table where each top-level point becomes a column.
 - Body shape (registry): Write each column heading as a parent bullet, then indent its cells in row order.
-- Library use: Same token as `table`; counted there.
 
 ````markdown
 ### table-outline
@@ -1309,7 +1241,6 @@ https://example.com
 - Trigger: `{plainlist}`; also accepted: `liststyle=plain`
 - Renders: List styling flag: force a plain list.
 - Fits: A list that should stay plain when the deck adds icons elsewhere.
-- Library use: 0 uses in 0 talks
 
 ````markdown
 ### plainlist
@@ -1325,7 +1256,6 @@ https://example.com
 - Renders: Statement column beside a list column.
 - Fits: One claim beside the points that support it.
 - Body shape (registry): Write the claim as a paragraph, then the points as bullets after a blank line.
-- Library use: 0 uses in 0 talks
 
 ````markdown
 ### stmt-list
@@ -1343,7 +1273,6 @@ The claim sits beside the list.
 - Renders: Manual links index slide.
 - Fits: A slide of links for people to follow up afterwards.
 - Body shape (registry): Write Markdown links as [label](https://example.com), with separate links in separate blocks.
-- Library use: 0 uses in 0 talks
 
 ````markdown
 ### links
@@ -1360,7 +1289,6 @@ The claim sits beside the list.
 - Trigger: `{reveal}`; also accepted: `mode=reveal`
 - Renders: Step mode: reveal content one beat at a time.
 - Fits: Points you want to show one at a time as you speak.
-- Library use: 15 uses in 12 talks
 
 ````markdown
 ### Reveal mode
@@ -1376,7 +1304,6 @@ The claim sits beside the list.
 - Trigger: `{group}`
 - Renders: Reveal a list as one beat instead of one bullet.
 - Fits: A list that should appear all at once on a revealed slide.
-- Library use: 0 uses in 0 talks
 
 ````markdown
 ### Group reveal
@@ -1391,7 +1318,6 @@ The claim sits beside the list.
 - Trigger: `{focus}`; also accepted: `mode=focus`
 - Renders: Step mode: focus each beat, dimming the rest.
 - Fits: Points you talk through in turn, the others dimmed but visible.
-- Library use: 38 uses in 11 talks
 
 ````markdown
 ### Focus mode
@@ -1408,7 +1334,6 @@ The claim sits beside the list.
 - Not a separate layout: it is the bare-trigger-line way of writing `{contrast}`.
 - Renders: Put a trigger on the line under a heading.
 - Fits: Two sides set against each other; gives the same slide as Contrast.
-- Library use: Same token as `contrast`; counted there.
 
 ````markdown
 ### trigger-line
@@ -1423,7 +1348,6 @@ The claim sits beside the list.
 - Trigger: `{countdown-digits-90s}`; also accepted: `countdown-bar-3min`
 - Pattern forms: `^countdown-(digits|bar)-(.+)$`
 - Renders: Per-slide countdown element.
-- Library use: 0 uses in 0 talks
 
 ````markdown
 ### Countdown element
@@ -1437,7 +1361,6 @@ Discuss with your neighbour.
 - Trigger: `{notitle}`; also accepted: `title=off`, `title=none`, `title=hide`
 - Renders: Hide the on-slide title while keeping navigation text.
 - Fits: A slide that speaks for itself; the title stays for navigation only.
-- Library use: 183 uses in 30 talks
 
 ````markdown
 ### notitle
@@ -1451,7 +1374,6 @@ The visible heading is suppressed.
 - Trigger: `{titletop}`; also accepted: `title=top`
 - Renders: Force the top-title treatment.
 - Fits: A slide whose title should run across the top, not in a side band.
-- Library use: 30 uses in 17 talks
 
 ````markdown
 ### titletop
@@ -1467,7 +1389,6 @@ The visible heading is suppressed.
 - Option `accent`: (none = default), `accent=cobalt`, `accent=emerald`, `accent=vermilion`, `accent=forest`
 - Renders: Pin this section to a named colour from the deck palette.
 - Fits: A section that should keep one colour from the deck palette.
-- Library use: 29 uses in 6 talks
 
 ````markdown
 ## accent — pinned section colour
@@ -1499,7 +1420,6 @@ The visible heading is suppressed.
 - Trigger: `{nostep}`
 - Renders: Disable stepping on this slide.
 - Fits: A slide that should show everything at once in a stepped section.
-- Library use: 0 uses in 0 talks
 
 ````markdown
 ### nostep
@@ -1514,7 +1434,6 @@ The visible heading is suppressed.
 - Trigger: `{image-steps}`; bare words: `no-image-steps`
 - Renders: Next shows each image enlarged in turn, then the whole slide again.
 - Fits: A slide of several images you want to talk through one at a time.
-- Library use: 1 uses in 1 talks
 
 ````markdown
 ### Step through images
@@ -1529,7 +1448,6 @@ The visible heading is suppressed.
 - Trigger: `{emphasis-steps}`
 - Renders: Bold, underline, strikethrough and highlight each appear on a press of Next, in reading order.
 - Fits: A slide where you want to draw the eye to one phrase at a time as you speak.
-- Library use: 0 uses in 0 talks
 
 ````markdown
 ### Emphasis appears on Next
@@ -1544,7 +1462,6 @@ The visible heading is suppressed.
 
 - Trigger: `{prework}`
 - Renders: Section: the pre-work form participants answer before the session; its slides are the steps and are not presented.
-- Library use: 0 uses in 0 talks
 
 ````markdown
 ## Before the session
@@ -1561,7 +1478,6 @@ Three short steps before Monday.
 
 - Trigger: `{task}`
 - Renders: Pre-work step: a task participants do before the session and mark as done (its list is the instructions).
-- Library use: 0 uses in 0 talks
 
 ````markdown
 ## Before the session
@@ -1578,7 +1494,6 @@ Three short steps before Monday.
 
 - Trigger: `{readonly}`
 - Renders: Pre-task: participants read it; there is nothing to mark as done.
-- Library use: 0 uses in 0 talks
 
 ````markdown
 ## Before the session
@@ -1594,7 +1509,6 @@ Three short steps before Monday.
 
 - Trigger: `{check}`
 - Renders: Pre-work step: a single-choice quick check; the right option ends with {right}; participants get no marks.
-- Library use: 0 uses in 0 talks
 
 ````markdown
 ## Before the session
@@ -1612,7 +1526,6 @@ Three short steps before Monday.
 
 - Trigger: `{right}`
 - Renders: Quick check list item: marks the right option (only you see it).
-- Library use: 0 uses in 0 talks
 
 ````markdown
 ## Before the session
@@ -1629,7 +1542,6 @@ Three short steps before Monday.
 
 - Trigger: `{noask}`
 - Renders: Pre-work step: participants cannot ask about this step.
-- Library use: 0 uses in 0 talks
 
 ````markdown
 ## Before the session
@@ -1645,7 +1557,6 @@ Three short steps before Monday.
 
 - Trigger: `{local}`
 - Renders: Work-file step: the answer stays on the participant's phone and is never sent.
-- Library use: 0 uses in 0 talks
 
 ````markdown
 ### Try one prompt on a paper of your own
@@ -1658,7 +1569,6 @@ Three short steps before Monday.
 
 - Trigger: `{names}`
 - Renders: Board slides: participants may add an optional name to a card (only the presenter sees it).
-- Library use: 0 uses in 0 talks
 
 ````markdown
 ### What should we keep, change, try?
@@ -1674,7 +1584,6 @@ Three short steps before Monday.
 - Trigger: `{novalues}`; also accepted: `nonumbers`
 - Renders: Hide chart value labels — bars keep only their relative shape.
 - Fits: A chart where the shape matters and the exact numbers do not.
-- Library use: 0 uses in 0 talks
 
 ````markdown
 ### novalues — shape-only comparison
@@ -1691,7 +1600,6 @@ Three short steps before Monday.
 - Pattern forms: `^sidebar-(30|35|40|50)$`
 - Renders: Pin the title-sidebar rail width (30/35/40/50%).
 - Fits: A title band wider or narrower than the layout gives by default.
-- Library use: 4 uses in 4 talks
 
 ````markdown
 ### sidebar-40 — pinned rail width
@@ -1707,7 +1615,6 @@ Three short steps before Monday.
 - Pattern forms: `^page-(60|70|80)$`
 - Renders: Pin the share of the slide width an embedded page takes beside text (60/70/80%).
 - Fits: A slide with a live page and a few words, where the page needs more or less room.
-- Library use: 0 uses in 0 talks
 
 ````markdown
 ### page-80 — wide embedded page
@@ -1723,7 +1630,6 @@ Three short steps before Monday.
 - Trigger: `{font-body=l}`; also accepted: `{font-title=xl}`
 - Renders: Per-slide body/title size: xs s m l xl.
 - Fits: A slide whose text should be a size larger or smaller than the rest.
-- Library use: 89 uses in 28 talks
 
 ````markdown
 ### font-body — per-slide type override
@@ -1739,7 +1645,6 @@ Three short steps before Monday.
 - Renders: Section container mode: grid, stepped in order.
 - Fits: A section shown as a grid of its slides, then each in order.
 - Body shape (registry): Put the container trigger under a level-two section heading. Its child slides supply the grid items.
-- Library use: 3 uses in 3 talks
 
 ````markdown
 ## grid-linear
@@ -1760,7 +1665,6 @@ Three short steps before Monday.
 - Renders: Section container mode: grid, zoom into each child.
 - Fits: A section shown as a grid of its slides, zooming into each one.
 - Body shape (registry): Put the container trigger under a level-two section heading. Its child slides supply the zoomable grid items.
-- Library use: 4 uses in 4 talks
 
 ````markdown
 ## grid-zoom
@@ -1779,10 +1683,9 @@ Three short steps before Monday.
 
 - Trigger: `{contents}`
 - Option `variant`: (none = default), `contents=strip`
-- Renders: Section container mode: agenda rail; {contents=strip} = filmstrip footer variant (ADR-0007).
+- Renders: Section container mode: agenda rail; {contents=strip} = filmstrip footer variant.
 - Fits: A section that opens with a list of what is in it.
 - Body shape (registry): Put {contents} under the section heading. Its child headings supply the contents entries.
-- Library use: 3 uses in 3 talks
 
 ````markdown
 ## contents
@@ -1813,8 +1716,7 @@ Three short steps before Monday.
 - Renders: Show a section timer to the audience.
 - Fits: A timed section where the audience sees the clock too.
 - Body shape (registry): Put {timer=10min}{timer-audience} under the section heading and the timed slides beneath it.
-- UNVERIFIED in `layout-sampler-unverified-report.md`: compiled and rendered non-empty, but held for live verification.
-- Library use: 0 uses in 0 talks
+- Unverified. Check the rendered result in the app.
 
 ````markdown
 ## timer-audience
@@ -1830,7 +1732,6 @@ Three short steps before Monday.
 - Trigger: `{multicolour}`; also accepted: `multicolor`
 - Renders: Opt-in varied palette for supported diagram nodes.
 - Fits: A diagram whose boxes should each have their own colour.
-- Library use: 0 uses in 0 talks
 
 ````markdown
 ### multicolour
@@ -1842,117 +1743,14 @@ Three short steps before Monday.
 - Presenter
 ````
 
-## 3. Usage in the library
+## 3. Syntax and verification notes
 
-Method: every `*-outline.md` under the presentation library except `z-old-powerpoint-imports`, `z-sample-presentations` and `talkweaver-demos` (85 files, 2026-11-10). Brace tokens were read from heading lines and from lines made only of brace tokens, outside code fences and `:::notes` blocks; space-separated tokens in one brace group count separately. "Uses" counts trigger lines (roughly slides) carrying at least one token of the entry, so a slide with `{statement}` and `{statement-bg=rule}` counts once; "Talks" counts distinct outline files. Aliases, bare-word forms and `layout=<name>` are counted under their entry; option variants (`statement-bg=rule`, `timeline=spine`) are counted under their entry. `font-body` includes `font-title=`.
+- For `trace` and `trace-dialogue`, use a fenced `trace` block with `Speaker: words` lines.
+- For `conceptmap`, use relationships in the form `- Source -relationship- Target`, for example `- You -teach- Agent`.
+- `{equation}` is a Diagrams layout. `{equation=pills}` explicitly selects its pill shapes.
+- `table` and `table-outline` share `{table}`. `trace` and `trace-dialogue` share the trace syntax. The trigger line uses `{contrast}`.
+- `mermaid`, `svg` and `timer-audience` are marked unverified. Check the result in the app before relying on them.
 
-What the counts miss: slides whose layout is chosen automatically with no trigger (a plain list, a `>` quote, a Markdown pipe table, a `##` section divider, media plus list, timeline plus paragraph) are not counted. So `section` (zero) is certainly used; `table` and `quote` are under-counted. `{trace}`, `{chat}` and `{terminal}` also appear as fences, shown in the last column. `[Simulation:` appears 91 times in 11 talks; it is counted nowhere above (it is a form of the embed element). Entries that share a token with another entry (`table-outline` with `table`, `trace-dialogue` with `trace`, `trigger-line` with `contrast`) are counted once, under the first.
-
-| Entry | Kind | Uses | Talks | Fenced blocks (talks) |
-|---|---|---:|---:|---|
-| `statement` | layout | 665 | 63 |  |
-| `sidebar` | modifier | 577 | 47 |  |
-| `iconlist` | modifier | 490 | 55 |  |
-| `media` | layout | 454 | 41 |  |
-| `iconrow` | layout | 231 | 48 |  |
-| `notitle` | modifier | 183 | 30 |  |
-| `smartart` | layout | 170 | 34 |  |
-| `carousel` | container | 135 | 31 |  |
-| `list` | layout | 120 | 23 |  |
-| `copy-visual` | layout | 100 | 20 |  |
-| `contrast` | layout | 91 | 27 |  |
-| `font-body` | modifier | 89 | 28 |  |
-| `subsection` | layout | 87 | 17 |  |
-| `quote` | layout | 84 | 30 |  |
-| `timeline` | layout | 63 | 37 |  |
-| `2col` | modifier | 56 | 26 |  |
-| `logolist` | modifier | 54 | 35 |  |
-| `image-grid` | layout | 47 | 27 |  |
-| `cards` | layout | 40 | 5 |  |
-| `focus` | modifier | 38 | 11 |  |
-| `image-claim` | layout | 38 | 14 |  |
-| `table` | layout | 33 | 13 |  |
-| `annotated` | modifier | 32 | 20 |  |
-| `numbered` | modifier | 30 | 23 |  |
-| `titletop` | modifier | 30 | 17 |  |
-| `accent` | modifier | 29 | 6 |  |
-| `chat-lanes` | layout | 27 | 7 |  |
-| `embed` | component | 25 | 14 |  |
-| `equation` | layout | 24 | 13 |  |
-| `grid` | layout | 22 | 19 |  |
-| `image-quote` | layout | 20 | 11 |  |
-| `cycle` | layout | 19 | 18 |  |
-| `terminal` | layout | 17 | 7 | 25 (7) |
-| `auto-embed` | component | 16 | 10 |  |
-| `reveal` | modifier | 15 | 12 |  |
-| `chat` | layout | 14 | 8 | 41 (11) |
-| `pyramid` | layout | 11 | 5 |  |
-| `flow` | layout | 10 | 9 |  |
-| `closing` | layout | 8 | 8 |  |
-| `code` | component | 8 | 6 |  |
-| `terminal-agent` | layout | 8 | 7 |  |
-| `title` | layout | 7 | 5 |  |
-| `trace` | layout | 7 | 5 | 83 (25) |
-| `barchart` | layout | 5 | 5 |  |
-| `qr` | component | 5 | 5 |  |
-| `grid-zoom` | container | 4 | 4 |  |
-| `linechart` | layout | 4 | 4 |  |
-| `sidebar-40` | modifier | 4 | 4 |  |
-| `contents` | container | 3 | 3 |  |
-| `grid-linear` | container | 3 | 3 |  |
-| `chart` | layout | 2 | 1 |  |
-| `cta-screenshots` | layout | 2 | 2 |  |
-| `mindmap` | layout | 2 | 2 |  |
-| `piechart` | layout | 2 | 1 |  |
-| `image-steps` | modifier | 1 | 1 |  |
-| `steps` | layout | 1 | 1 |  |
-| `3col` | modifier | 0 | 0 |  |
-| `action` | component | 0 | 0 |  |
-| `check` | modifier | 0 | 0 |  |
-| `columns` | layout | 0 | 0 |  |
-| `compare` | layout | 0 | 0 |  |
-| `conceptmap` | layout | 0 | 0 |  |
-| `countdown` | component | 0 | 0 |  |
-| `emphasis-steps` | modifier | 0 | 0 |  |
-| `group` | modifier | 0 | 0 |  |
-| `links` | layout | 0 | 0 |  |
-| `list-visual` | layout | 0 | 0 |  |
-| `local` | modifier | 0 | 0 |  |
-| `mermaid` | component | 0 | 0 | 4 (1) |
-| `multicolour` | modifier | 0 | 0 |  |
-| `names` | modifier | 0 | 0 |  |
-| `noask` | modifier | 0 | 0 |  |
-| `nostep` | modifier | 0 | 0 |  |
-| `novalues` | modifier | 0 | 0 |  |
-| `orgchart` | layout | 0 | 0 |  |
-| `page-70` | modifier | 0 | 0 |  |
-| `plainlist` | modifier | 0 | 0 |  |
-| `prework` | modifier | 0 | 0 |  |
-| `process` | layout | 0 | 0 |  |
-| `readonly` | modifier | 0 | 0 |  |
-| `right` | modifier | 0 | 0 |  |
-| `section` | layout | 0 | 0 |  |
-| `sigmoid` | layout | 0 | 0 |  |
-| `stats` | layout | 0 | 0 |  |
-| `stmt-list` | layout | 0 | 0 |  |
-| `svg` | component | 0 | 0 | 14 (10) |
-| `system-map` | layout | 0 | 0 |  |
-| `task` | modifier | 0 | 0 |  |
-| `timeline-visual` | layout | 0 | 0 |  |
-| `timer-audience` | container | 0 | 0 |  |
-| `timetable` | layout | 0 | 0 |  |
-
-## 4. Where the sources disagree, and what was not verified
-
-- `trace`: the registry `authoring` text says "Write speaker-labelled turns as bullets", and the registry sample uses bullets. The layout sampler and 25 library talks write a ```` ```trace ```` fence with `Speaker: words` lines. The fence is what the library actually uses.
-- `conceptmap`: registry `whenItFits` and the older when-it-fits.md say `A -> B: label`; registry `authoring` and the sampler use `- Source -relationship- Target` (sampler: `- You -teach- Agent`). Use the sampler form.
-- `equation`: registered trigger is `{equation=pills}`; the sampler and design showcase write bare `{equation}`. The brief called it an object; the registry declares no `object` for it. It is a Diagrams-group slide layout.
-- `table` and `table-outline` share the trigger `{table}`; `trace` and `trace-dialogue` share `{trace}`; `trigger-line` is `{contrast}`. They are separate registry names but one token.
-- `when-it-fits.md` (dated 2026-09-30) lists 71 entries and lacks the chat, terminal, `image-steps`, `emphasis-steps` and pre-work entries; the registry now has 94. Where both exist, the registry line is used here.
-- Registry entries with no `whenItFits` line: `code`, `qr`, `action`, `embed`, `auto-embed`, `mermaid`, `svg`, `countdown`, `prework`, `task`, `readonly`, `check`, `right`, `noask`, `local`, `names`.
-- The sampler lives at `talk-weaver/docs/layout-sampler-outline.md`; there is no copy at the repo root. The library's `z-sample-presentations/layout-showcase/layout-showcase-outline.md` is a separate, shorter real-talk-style deck (315 lines), not a copy.
-- Unverified per `layout-sampler-unverified-report.md`: `mermaid` and `svg` (compile and render non-empty; held for live verification) and `timer-audience` (compiled deck carries no `data-section-timer` attribute). All other entries are `stable` in the registry. The registry status field is the only evidence of verification used; nothing was rendered for this file.
-- Not done: no layout was compiled or rendered; examples were not re-run through the compiler; usage counts are a text scan, not a compiler read; limits beyond the "Fits" ranges were not searched for in compiler code.
 ## Designs and individual changes from the Slide tab
 
 Change only the named aspect, keep the id line, and keep all slide text, media and notes.

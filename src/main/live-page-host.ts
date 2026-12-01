@@ -22,8 +22,7 @@
 //     openPath): the deck's own Open ↗ link is the one way out, under the deck's rules;
 //   - the app-wide navigation guard leaves the view's main frame to this guard (isLivePageContents),
 //     so a cross-origin link in the page is NOT sent to the default browser.
-// Main reads the page's scroll position and sets the audience copy's, in an isolated world of its
-// own, with fixed scripts and numbers only (remote-page-follow.ts READ_SCROLL / scrollToScript).
+// Main runs the shared pixel-scroll follower (page-scroll-follow.ts) in an isolated world.
 //
 // The deck is the authority on WHERE the view goes: main polls the deck's own page (app-compiled
 // HTML, its main world) every 100 ms for `window.__twLivePageSlot()` (validated, live-page-policy.ts)
@@ -44,8 +43,9 @@ import {
   type LivePageState, type LivePageStateName, type LoopbackAllowance, type SlotReport
 } from './live-page-policy.ts'
 import { localAddressRequestListener } from './local-address-filter.ts'
-import { READ_SCROLL, scrollFraction, scrollToScript } from './remote-page-follow.ts'
-import { captureWholePage, WHOLE_PAGE_TEXT, type CdpDebugger } from './live-page-whole-capture.ts'
+import { pageScrollFollower } from './page-scroll-follow.ts'
+import type { Parameters as DeviceEmulation } from 'electron'
+import { captureWholePage, READ_SCROLL, scrollFraction, scrollToScript, WHOLE_PAGE_TEXT, type CdpDebugger } from './live-page-whole-capture.ts'
 import type { LivePageSavedViews } from './live-page-saved-views.ts'
 import {
   FREEZE_TEXT, LIVE_PAGE_FREEZE_MAX_JPEG, LIVE_PAGE_FREEZE_MS, frozenAck, frozenCallScript, stillIdOf, withDeadline,
@@ -193,6 +193,8 @@ export type ViewContents = {
   setIgnoreMenuShortcuts(ignore: boolean): void
   setZoomFactor(factor: number): void
   getZoomFactor(): number
+  enableDeviceEmulation?(parameters: DeviceEmulation): void
+  disableDeviceEmulation?(): void
   executeJavaScriptInIsolatedWorld(worldId: number, scripts: Array<{ code: string }>, userGesture?: boolean): Promise<unknown>
   /** The view's visible viewport as a picture (Electron NativeImage): used only for a saved view. */
   capturePage(): Promise<unknown>
@@ -282,9 +284,9 @@ export type LivePageHost = {
   closeView(reason: string): void
   dispose(): void
   // used by the partner host
-  _audienceWidth(): number | null
+  _audienceViewport(slideId: string, authored: string): { width: number; height: number } | null
   _followNavigation(url: string): void
-  _applyScroll(fx: number, fy: number, key: string): void
+  _scrollTarget(slideId: string, authored: string, url: string): { contents: ViewContents; key: string } | null
   _presenterUrlFor(authored: string): string | null
   _viewGeneration(): number
   _setPartner(partner: LivePageHost | null): void
@@ -336,6 +338,7 @@ type ViewRecord = {
   visible: boolean
   bounds: { x: number; y: number; width: number; height: number } | null
   navigations: number
+  emulation?: string
 }
 
 export function createLivePageHost(deck: DeckWindow, role: LivePageRole, deps: LivePageHostDeps): LivePageHost {
@@ -361,8 +364,7 @@ export function createLivePageHost(deck: DeckWindow, role: LivePageRole, deps: L
   let viewSerial = 0
   let partner: LivePageHost | null = null
   let followHandle: unknown = null
-  let followReading = false
-  let followLast = ''
+  let followScroll = pageScrollFollower(timers)
   // The capture gallery: the deck's last Capture press handled, one capture at a time, and (presenter)
   // the gallery state last passed to the audience copy.
   let lastCaptureSeq: number | null = null
@@ -420,7 +422,6 @@ export function createLivePageHost(deck: DeckWindow, role: LivePageRole, deps: L
     record = null
     generation++
     viewSerial++
-    followLast = ''
     if (r.slowTimer) timers.clearTimeout(r.slowTimer)
     livePageContentsIds.delete(r.id)
     try { r.view.setVisible(false) } catch { /* gone */ }
@@ -573,8 +574,28 @@ export function createLivePageHost(deck: DeckWindow, role: LivePageRole, deps: L
     }
     if (bounds) r.bounds = bounds
     if (role === 'presenter' && bounds) {
-      const z = presenterZoom(bounds.width, partner?._audienceWidth() ?? null)
-      try { if (Math.abs(r.contents.getZoomFactor() - z) > 0.005) r.contents.setZoomFactor(z) } catch { /* not loaded yet */ }
+      const viewport = partner?._audienceViewport(r.slideId, r.authored)
+      if (viewport && r.contents.enableDeviceEmulation) {
+        const scale = Math.min(bounds.width / viewport.width, bounds.height / viewport.height)
+        const key = `${viewport.width},${viewport.height},${scale},${r.navigations}`
+        if (key !== r.emulation) {
+          try {
+            r.contents.setZoomFactor(1)
+            r.contents.enableDeviceEmulation({
+              screenPosition: 'desktop', screenSize: { width: 0, height: 0 }, viewPosition: { x: 0, y: 0 },
+              deviceScaleFactor: 0, viewSize: viewport, scale,
+            })
+            r.emulation = key
+          } catch { /* retry after the renderer is ready */ }
+        }
+      } else {
+        try {
+          if (r.emulation) r.contents.disableDeviceEmulation?.()
+          r.emulation = undefined
+          const z = presenterZoom(bounds.width, viewport?.width ?? null)
+          if (Math.abs(r.contents.getZoomFactor() - z) > 0.005) r.contents.setZoomFactor(z)
+        } catch { /* not loaded yet */ }
+      }
     }
     if (show !== r.visible) {
       if (r.visible !== show) viewSerial++
@@ -591,7 +612,6 @@ export function createLivePageHost(deck: DeckWindow, role: LivePageRole, deps: L
     if (frozen || frozenFor) {
       frozen = false
       frozenFor = null
-      followLast = ''
       applyVisibility()
       log(`[live-page] audience view shown again (${reason})`)
     }
@@ -916,21 +936,25 @@ export function createLivePageHost(deck: DeckWindow, role: LivePageRole, deps: L
   deck.webContents.on('did-start-navigation', onDeckNavigation)
   deck.webContents.on('render-process-gone', onDeckGone)
 
-  // Presenter → audience following (D10): scroll position as a fraction, read in an isolated world.
+  // Pair only the current slide's matching live documents. Frozen and saved views pause this route.
   const followTick = (): void => {
     const p = partner
     const r = record
-    if (disposed || followReading || frozen || freeze || !p || !r || !r.painted || r.contents.isDestroyed()) return
-    const navigationsAtRead = r.navigations
+    if (disposed || frozen || freeze || !p || !r?.visible || r.contents.isDestroyed()) return
     const url = r.contents.getURL()
-    followReading = true
-    r.contents.executeJavaScriptInIsolatedWorld(LIVE_PAGE_WORLD_ID, [{ code: READ_SCROLL }], false).then((value) => {
-      followReading = false
-      if (record !== r || r.navigations !== navigationsAtRead || r.contents.isDestroyed() || r.contents.getURL() !== url) return
-      const at = scrollFraction(value)
-      if (!at) return
-      p._applyScroll(at.fx, at.fy, `${url}\n${at.fx.toFixed(4)},${at.fy.toFixed(4)}`)
-    }, () => { followReading = false })
+    const target = p._scrollTarget(r.slideId, r.authored, url)
+    if (!target) return
+    const nav = r.navigations
+    const execute = (contents: ViewContents, code: string): Promise<unknown> =>
+      contents.executeJavaScriptInIsolatedWorld(LIVE_PAGE_WORLD_ID, [{ code }], false)
+    void followScroll({
+      key: `${r.id}:${nav}:${target.key}:${r.emulation ?? ''}`,
+      read: code => execute(r.contents, code),
+      write: code => execute(target.contents, code),
+      current: () => !disposed && !freeze && partner === p && record === r && r.visible && r.navigations === nav
+        && !r.contents.isDestroyed() && r.contents.getURL() === url
+        && p._scrollTarget(r.slideId, r.authored, url)?.key === target.key
+    })
   }
 
   const host: LivePageHost = {
@@ -939,12 +963,14 @@ export function createLivePageHost(deck: DeckWindow, role: LivePageRole, deps: L
     pairWith(audience) {
       if (role !== 'presenter') throw new Error('pairWith is called on the presenter host')
       partner = audience
+      followScroll = pageScrollFollower(timers)
       galleryKey = '' // the new audience copy is told the presenter's gallery choice on the next poll
       audience._setPartner(host)
       if (!followHandle) followHandle = timers.setInterval(followTick, LIVE_PAGE_FOLLOW_MS)
       return () => {
-        if (partner === audience) partner = null
         try { audience._setPartner(null) } catch { /* gone */ }
+        if (partner !== audience) return
+        partner = null
         if (followHandle) { timers.clearInterval(followHandle); followHandle = null }
       }
     },
@@ -971,7 +997,11 @@ export function createLivePageHost(deck: DeckWindow, role: LivePageRole, deps: L
       session = null
       if (s) { s.clearStorageData().catch(() => {}); s.clearCache().catch(() => {}) }
     },
-    _audienceWidth() { return record?.bounds?.width ?? (lastReport?.layoutWidth ?? null) },
+    _audienceViewport(slideId, authored) {
+      const r = record
+      if (!r?.bounds || r.slideId !== slideId || r.authored !== authored) return null
+      return { width: r.bounds.width, height: r.bounds.height }
+    },
     _followNavigation(url) {
       const r = record
       if (!r || r.contents.isDestroyed()) return
@@ -979,16 +1009,13 @@ export function createLivePageHost(deck: DeckWindow, role: LivePageRole, deps: L
       let now = ''
       try { now = r.contents.getURL() } catch { return }
       if (now === url) return
-      followLast = ''
       r.contents.loadURL(url).catch(() => { /* did-fail-load reports */ })
     },
-    _applyScroll(fx, fy, key) {
+    _scrollTarget(slideId, authored, url) {
       const r = record
-      if (frozen || !r || !r.painted || r.contents.isDestroyed()) return
-      const full = `${generation}\n${key}`
-      if (full === followLast) return
-      followLast = full
-      r.contents.executeJavaScriptInIsolatedWorld(LIVE_PAGE_WORLD_ID, [{ code: scrollToScript(fx, fy) }], false).catch(() => { /* the page went away */ })
+      if (frozen || !r?.visible || r.slideId !== slideId || r.authored !== authored || r.contents.isDestroyed()) return null
+      if (r.contents.getURL() !== url) return null
+      return { contents: r.contents, key: `${r.id}:${r.navigations}:${viewSerial}:${url}` }
     },
     _presenterUrlFor(authored) {
       const r = record
@@ -1024,7 +1051,6 @@ export function createLivePageHost(deck: DeckWindow, role: LivePageRole, deps: L
       } else frozenFor = null
       if (frozen === on) return true
       frozen = on
-      followLast = ''
       applyVisibility()
       return true
     },

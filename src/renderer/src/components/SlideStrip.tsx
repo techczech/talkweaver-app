@@ -9,7 +9,6 @@ import type { SlideBlockOps } from './Editor'
 import SlideRowMenus, { type SlideMenuRequest, type StructureRowItems } from './SlideRowMenus'
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import type { TalkInfo, ProjectionRow } from '../../../preload/index'
-import { layoutDisplayName } from '../../../shared/layout-registry/options'
 import type { LayoutDoctorFinding } from '../../../shared/layout-doctor'
 import { triggerWarningPayloadsForSlide } from '../../../shared/layout-doctor'
 import { warningBadgesForSurface, type WarningSurface } from '../../../../compiler/scripts/lib/warning-registry.mjs'
@@ -461,6 +460,7 @@ function SlideCard({
 }: SlideCardProps) {
   const layout = slide.layout.toLowerCase() || 'default'
   const title = slide.title || 'Slide'
+  const slideNumber = slide.index + 1
   const generatedClosing = slide.row?.slide_id === 'deck-thanks'
   const excerpt = slide.excerpt || undefined
   // Insertion bar that floats over the card's top or bottom edge. Sits in the
@@ -491,6 +491,8 @@ function SlideCard({
       data-block-index={slide.blockIndex ?? ''}
       data-selected={selected || undefined}
       data-active={isActive ? 'true' : 'false'}
+      role="group"
+      aria-label={`Slide ${slideNumber}`}
       title={title}
       onClick={onClick}
       onDoubleClick={onDoubleClick}
@@ -519,6 +521,7 @@ function SlideCard({
       {dropLabel && <span className="tw-structure-drop" data-drop-side={dropEdge === 'below' ? 'after' : 'before'}>{dropLabel}</span>}
       {/* 16:9 thumbnail */}
       <div className="tw-strip-thumbnail" style={{ position: 'relative' as const, paddingTop: '56.25%', background: 'var(--paper)' }}>
+        <span className="tw-strip-number" aria-hidden="true">{String(slideNumber).padStart(2, '0')}</span>
         {slide.row?.reveal_enabled && <RevealPreviewBadge shortLabel="Steps" />}
         {marker && <FeedbackBadge marker={marker} onClick={onMarker} />}
         {warnings.length > 0 && (
@@ -553,18 +556,6 @@ function SlideCard({
           <div style={{ position: 'absolute' as const, inset: 0, padding: '8px', overflow: 'hidden' }}>
             <ThumbnailContent layout={layout} title={title} excerpt={excerpt} />
           </div>
-        )}
-      </div>
-      {/* Caption below thumbnail */}
-      <div className="tw-strip-caption" style={{ padding: '4px 6px', borderTop: '1px solid var(--line)', display: 'flex', gap: '6px', alignItems: 'center' }}>
-        <span className="tw-strip-number" style={{ fontSize: '9px', color: 'var(--faint)', fontFamily: 'var(--font-mono)', flexShrink: 0 }}>{String(slide.index + 1).padStart(2, '0')}</span>
-        <span className="tw-sidebar-row-title" style={{ fontSize: '10px', color: 'var(--ink)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' as const }}>{title}</span>
-        {layout !== 'default' && (
-          <span
-            className="tw-strip-layout"
-            style={{ fontSize: '8px', color: 'var(--accent-text)', background: 'rgba(11,58,107,0.1)', borderRadius: '2px', padding: '1px 3px', flexShrink: 0, marginLeft: 'auto' }}
-            title={generatedClosing ? 'Generated closing slide' : `Layout: ${layoutDisplayName(layout)} (${layout})`}
-          >{layoutDisplayName(layout)}</span>
         )}
       </div>
       {marker?.deletion && <div className="tw-fb-del-note">Proposed deletion</div>}

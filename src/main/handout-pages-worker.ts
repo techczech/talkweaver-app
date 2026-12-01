@@ -12,11 +12,10 @@
 // process.parentPort, and the plain-Node tests start this file with a stand-in for it
 // (scripts/lib/node-compile-child.mjs).
 import { buildHandoutPages, type HandoutPagesJob } from './handout-pages.ts'
-import { slimHandoutHtml } from './handout-slimming.ts'
 
 const port = process.parentPort
 port.once('message', (event: { data: HandoutPagesJob }) => {
-  buildHandoutPages(event.data, slimHandoutHtml).then(
+  buildHandoutPages(event.data).then(
     (result) => {
       try {
         port.postMessage({ ok: true, result })

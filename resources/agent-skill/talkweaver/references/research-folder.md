@@ -7,4 +7,5 @@
 - A folder named `research` (any case) is reserved: never a talk, category, outline or abstract. Creating, renaming, cloning or moving anything to that name is refused. Never treat its files as talks.
 - The app's Research panel inserts items and makes slides from them. You do not need it to file material: write the files.
 
-- App route: palette "Capture to research…", "Reveal research folder"; the in-process `research.capture` verb needs `scout` on the machine. Use it only when exposed; otherwise use `scout capture` as above in the skill.
+- Use “Capture to research…” and “Reveal research folder” in the command palette when available. Otherwise, file the Markdown and any artefacts in the Talk’s research folder.
+- When the app exposes `research.capture`, it files material in the Talk’s research folder.

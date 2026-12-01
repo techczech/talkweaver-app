@@ -571,6 +571,8 @@ await test('local widget navigation: authoring stays put, presenter/audience per
 await test('remote video frames are distinct from srcdoc frames after navigation', () => {
   const top = {url: renderer}
   assert.equal(isLocalEmbedFrame({url:'https://www.youtube.com/embed/example',parent:top}), false)
+  assert.equal(isLocalEmbedFrame({url:'about:srcdoc?section',parent:top}), false)
+  assert.equal(isLocalEmbedFrame({url:'about:srcdoc#section',parent:top}), true)
   const widget = {url:'about:srcdoc',parent:top}
   assert.equal(isLocalEmbedFrame(widget), true)
   widget.url = 'https://example.org/form'

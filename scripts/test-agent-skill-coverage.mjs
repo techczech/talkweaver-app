@@ -174,8 +174,11 @@ for (const l of USAGE.filter((x) => /^ {2}[a-z]/.test(x))) {
 const skillMd = readFileSync(join(built, 'SKILL.md'), 'utf8')
 const meta = readSkillMetadata(skillMd)
 assert.equal(meta.app, 'talkweaver'); assert.equal(meta.version, pkg.version, 'metadata.app-version equals the app version')
-// Scout is an optional external tool in the reconciled skill, not a private store.
-assert.match(skillMd, /scout search --hybrid/); assert.match(skillMd, /scout capture --project/);
+const researchGuide = readFileSync(join(built, 'references', 'research-folder.md'), 'utf8')
+assert.match(researchGuide, /Capture to research/)
+assert.match(researchGuide, /file the Markdown/)
+assert.doesNotMatch(skillMd, /scout (search|capture)/)
+assert.doesNotMatch(researchGuide, /scout capture/)
 const publishPermission = '- Publish only when the owner asks.'
 assert.equal(skillMd.split('\n').filter(line => line === publishPermission).length, 1)
 const FORBIDDEN = [/\/Users\//, /\/home\/[a-z]/i, /[A-Z]:\\Users/, /dominik/i, /gitrepos/i, /_SKILLS/, /nexus/i, /onedrive/i, /learninglog/i, /slide-versions/i, /abstracts-archive/, /instruction-only/i, /installs no app/i, /\bIPC\b/, /talk:export-handout|run:build-handout|transcript:run|talk:write-outline/]

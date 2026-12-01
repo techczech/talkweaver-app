@@ -43,6 +43,10 @@ export function publicationMediaReview(check: PublicationFileCheck | undefined, 
 export function publicationBuildWarnings(warnings: string[]): string[] {
   return warnings.map(warning => {
     if (warning.startsWith('widget-media-omitted:')) return 'Some widget files were omitted to keep the published pages within the size limit.'
+    const poster = /^publish-media-poster:[^:]+:(.+)$/.exec(warning)
+    if (poster) return `${poster[1]} could not be included in the published slides. TalkWeaver used its poster or a placeholder.`
+    const image = /^publish-image-unavailable:[^:]+:(.+)$/.exec(warning)
+    if (image) return `${image[1]} could not be staged from disk. TalkWeaver left the image unavailable on its slide.`
     const match = /^(missing-asset|missing-image|asset-outside-vault):([^:]+):(.+)$/.exec(warning)
     return match
       ? describe({ slide: match[2], file: match[3], reason: match[1] === 'asset-outside-vault' ? 'outside' : 'missing' })

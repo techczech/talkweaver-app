@@ -53,7 +53,7 @@ try {
       kind: 'talk', compilerDir, outlinePath: path, text: content, outline: content,
       assetRoots: [folder], siteDir, talkOutDir, slug,
       url: 'https://example.test/' + slug, qr: '', live: '', downloadFile: 'download.html', handoutFile: slug + '.html',
-    }, html => html)
+    })
 
     for (const output of [built.outPath, exported.path, ...variants.outPaths, join(talkOutDir, slug + '.html')]) {
       const html = readFileSync(output, 'utf8')

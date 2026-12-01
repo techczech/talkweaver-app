@@ -73,9 +73,11 @@ try {
   await page.waitForFunction(() => document.activeElement?.matches('.cm-content') &&
     document.querySelector('[data-view="slide"] .workspace-slide-crumb strong')?.textContent?.startsWith('Slide 2 of '))
   const generatedClosing = page.locator('[data-slides-mode="previews"] [data-generated-closing]')
-  const closingLabel = generatedClosing.getByText('Closing', { exact: true })
-  await closingLabel.waitFor()
-  assert.equal(await closingLabel.getAttribute('title'), 'Generated closing slide')
+  const closingNumber = generatedClosing.locator('.tw-strip-thumbnail .tw-strip-number')
+  await closingNumber.waitFor()
+  const closingSlideNumber = Number(await generatedClosing.getAttribute('data-slide-index')) + 1
+  assert.equal(Number(await closingNumber.textContent()), closingSlideNumber)
+  assert.equal(await generatedClosing.getAttribute('aria-label'), `Slide ${closingSlideNumber}`)
   await page.locator('.workspace-empty-preview').getByText('Slide title', { exact: true }).waitFor()
   await page.locator('.workspace-empty-text').getByText('First point', { exact: true }).waitFor()
   assert.doesNotMatch(readFileSync(outline, 'utf8'), /Slide title|First point/)
@@ -290,10 +292,10 @@ try {
     .map(bar => Math.round(bar.getBoundingClientRect().height)))
   assert.deepEqual(bars, [46, 46])
   assert.equal(await page.locator('[data-slides-mode="previews"]').evaluate(el => Math.round(el.getBoundingClientRect().width)), 122)
-  await closingLabel.waitFor()
-  const compactCaption = page.locator('[data-slides-mode="previews"] .tw-slide-card:not([data-generated-closing]) .tw-strip-caption').first()
-  await compactCaption.locator('.tw-strip-number').waitFor()
-  await compactCaption.locator('.tw-sidebar-row-title').waitFor({ state: 'hidden' })
+  await closingNumber.waitFor()
+  const compactCard = page.locator('[data-slides-mode="previews"] .tw-slide-card:not([data-generated-closing])').first()
+  await compactCard.locator('.tw-strip-thumbnail .tw-strip-number').waitFor()
+  assert.equal(await compactCard.locator('.tw-strip-caption').count(), 0)
   const lockedButtons = ['format-bold', 'format-italic', 'format-link', 'bulleted-list', 'numbered-list']
   const actions = page.getByRole('toolbar', { name: 'Action bar' })
   const moreActions = actions.getByRole('button', { name: 'More actions', exact: true })
@@ -339,7 +341,8 @@ try {
     existsSync(outlineStarted) && /^### Look after the beds[^\n]*\n(?:\{[^\n]+\}\n)*\s*- Check the watering/m.test(readFileSync(outlineStarted, 'utf8')))
 
   // Edit one slide, select another, then Undo and Redo from the scoped Slide view.
-  const firstEditable = outlinePage.locator('[data-slides-mode="previews"] .tw-slide-card[data-slide-index="1"]', { hasText: 'Look after the beds' })
+  const firstEditable = outlinePage.locator('[data-slides-mode="previews"] .tw-slide-card[data-slide-index="1"]')
+    .and(outlinePage.getByTitle('Look after the beds', { exact: true }))
   await firstEditable.click()
   await firstEditable.and(outlinePage.locator('[data-active="true"]')).waitFor()
   await outlinePage.locator('.workspace-edit-controls > button[data-command="new-slide"]').click()
@@ -352,7 +355,7 @@ try {
     console.error('Focus after New slide:', await outlinePage.evaluate(() => ({
       field: document.activeElement?.className,
       caret: document.getSelection()?.focusNode?.textContent,
-      selected: document.querySelector('.tw-slide-card[data-active="true"]')?.textContent
+      selected: document.querySelector('.tw-slide-card[data-active="true"]')?.getAttribute('title')
     })))
     throw error
   }
@@ -371,7 +374,7 @@ try {
   } catch (error) {
     console.error('Synthetic outline after Undo:', readFileSync(outlineStarted, 'utf8'))
     console.error('Slide selection after Undo:', await outlinePage.evaluate(() => ({
-      selected: document.querySelector('.tw-slide-card[data-active="true"]')?.textContent,
+      selected: document.querySelector('.tw-slide-card[data-active="true"]')?.getAttribute('title'),
       caret: document.getSelection()?.focusNode?.textContent,
       editor: document.querySelector('[data-view="slide"] .cm-content')?.textContent,
       crumb: document.querySelector('[data-view="slide"] .workspace-slide-crumb')?.textContent

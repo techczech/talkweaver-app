@@ -94,7 +94,7 @@ export async function inlineWidgetDependencies(text, entry, containment, stopAt,
           if (!found.ok || !found.path.startsWith(stopAt.real)) { warn(ref.raw); continue; }
           const info = await stat(found.path);
           const audiovisual = /^(?:audio|video)\//.test(mime);
-          if ((audiovisual && !allowsMedia(info.size)) || Math.ceil(info.size / 3) * 4 > remaining) {
+          if ((audiovisual && !allowsMedia(info.size, mime)) || Math.ceil(info.size / 3) * 4 > remaining) {
             leaveOut(ref);
             continue;
           }

@@ -764,10 +764,17 @@ test('this computer\'s copy is never written through a link, and the publish goe
   for (const name of ['talk', '404.html', '_redirects']) assert.ok(lstatSync(join(f.dir, name)).isSymbolicLink(), `${name}: still the link it was`)
 })
 
-test('a folder that is not this attempt\'s in the staging area is never swept', async t => {
+test('pruning abandoned publication staging preserves unrelated directories and live builds', async t => {
   const f = fixture(t)
-  mkdirSync(join(f.root, 'staging', 'tw-site-someone-else'), { recursive: true })
-  writeFileSync(join(f.root, 'staging', 'tw-site-someone-else', 'keep'), 'keep')
+  const root = join(f.root, 'staging')
+  const active = `tw-site-${process.pid}-aaaaaa`
+  const unowned = 'tw-site-someone-else'
+  const abandoned = 'tw-site-2147483647-bbbbbb'
+  for (const name of [active, unowned, abandoned]) {
+    const dir = join(root, name)
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(join(dir, 'media.part.bin'), 'previous file')
+  }
   assert.equal((await f.service.publish(f.job)).ok, true)
-  assert.deepEqual(readdirSync(join(f.root, 'staging')), ['tw-site-someone-else'])
+  assert.deepEqual(readdirSync(root).sort(), [active, unowned].sort())
 })

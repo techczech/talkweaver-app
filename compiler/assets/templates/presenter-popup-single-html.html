@@ -3081,6 +3081,8 @@
   // Keep each preview iframe scaled to its box. The box is a fixed 16:9 (matches the deck),
   // so a single scale factor fits both axes. Re-run on resize via a shared observer.
   function fitPreviewIframe(target) {
+    if (target.classList.contains("preview-live-page")) { fitFollowSavedView(); return; }
+    if (target.querySelector(":scope > iframe[data-follow-key]:not([data-embed-index])")) { fitPaneEmbed(target); return; }
     const iframe = target.querySelector("iframe");
     if (!iframe) return;
     const box = target.getBoundingClientRect();
@@ -3375,6 +3377,8 @@
   // CURRENT slide, and the channel validates the description again before it reaches the page.
   function executeEmbedCommand(message) {
     if (!isAudience || !embedChannel || !message) return;
+    // A paired desktop deck uses the same pixel follower for all its document types.
+    if (livePageMode && message.ev?.k === "scroll") return;
     if (message.nonce) {
       if (seenEmbedNonces.includes(message.nonce)) return;
       seenEmbedNonces.push(message.nonce);
@@ -3473,20 +3477,33 @@
   function fitPaneEmbed(target) {
     if (!target || !target.classList.contains("preview-live-sim")) return;
     const picture = target.querySelector(":scope > iframe:not(.live-sim-frame):not(.preview-incoming)");
-    const frame = target.querySelector(":scope > iframe.live-sim-frame[data-embed-local]");
+    const standalone = target.querySelector(":scope > iframe[data-follow-key]:not([data-embed-index])");
+    if (standalone && pageFollowSize?.key === standalone.dataset.followKey) {
+      const tools = target.querySelector(":scope > .remote-preview-tools");
+      fitFollowSurface(standalone, standalone.dataset.followKey,
+        { left: 0, top: 0, width: target.clientWidth, height: target.clientHeight - (tools?.offsetHeight || 0) });
+      return;
+    }
+    const frame = target.querySelector(":scope > .live-sim-frame[data-embed-index], :scope > .embed-saved-views[data-embed-index]");
     if (!picture || !frame || !fittedPanePictures.has(picture)) return;
     const stage = picture.getBoundingClientRect();
     const pane = target.getBoundingClientRect();
     if (stage.width <= 0 || stage.height <= 0) return;
     const scale = stage.width / PREVIEW_DECK_W;
-    const full = embedFullScreenOn();
+    const full = frame.hasAttribute("data-embed-local") && embedFullScreenOn();
     let place = { left: 0, top: 0, width: PREVIEW_DECK_W, height: PREVIEW_DECK_H };
     let embedScale = scale;
     if (!full) {
       // The page's place on the slide, in the picture's own 1280x720 pixels. Until the picture
       // has loaded there is none: the frame keeps the box it has and the picture's load fits it.
       let slot = null;
-      try { slot = picture.contentDocument?.querySelectorAll("figure.slide-embed iframe")[Number(frame.dataset.embedIndex)] || null; } catch { slot = null; }
+      try {
+        slot = picture.contentDocument?.querySelectorAll("figure.slide-embed > iframe")[Number(frame.dataset.embedIndex)] || null;
+        if (frame.classList.contains("embed-saved-views")) {
+          slot = slot?.parentElement.querySelector(":scope > .embed-saved-views");
+          if (slot) slot.style.visibility = "hidden";
+        }
+      } catch { slot = null; }
       const rect = slot && slot.getBoundingClientRect();
       if (!rect || slot.clientWidth <= 0 || slot.clientHeight <= 0) return;
       // The widget lays out in the iframe's content box. The border is already drawn in the
@@ -3498,8 +3515,14 @@
     }
     const left = stage.left - pane.left + place.left * scale;
     const top = stage.top - pane.top + place.top * scale;
-    Object.assign(frame.style, { inset: "auto", left: `${left}px`, top: `${top}px`,
-      width: `${place.width}px`, height: `${place.height}px`, transformOrigin: "top left", transform: `scale(${embedScale})` });
+    const tools = target.querySelector(":scope > .remote-preview-tools[data-composed]");
+    const box = { left, top, width: place.width * embedScale, height: place.height * embedScale };
+    if (tools) {
+      box.height -= tools.offsetHeight;
+      Object.assign(tools.style, { inset: "auto", left: `${left}px`, top: `${top + box.height}px`, width: `${box.width}px` });
+    }
+    fitFollowSurface(frame, frame.dataset.followKey, box,
+      { width: place.width, height: place.height });
     const cover = target.querySelector(":scope > .live-sim-cover");
     if (cover) Object.assign(cover.style, { inset: "auto", left: `${left}px`, top: `${top}px`,
       width: `${place.width * embedScale}px`, height: `${place.height * embedScale}px` });
@@ -3545,6 +3568,7 @@
     const iframe = embedPaneFrame(slideFrame);
     iframe.title = "Interactive page";
     iframe.dataset.embedLocal = "1";
+    if (livePageMode) iframe.dataset.followKey = pageFollowKey(embedIndex);
     iframe.dataset.embedIndex = String(embedIndex);
     iframe.tabIndex = -1;
     target.classList.remove("embed-engaged");
@@ -3849,6 +3873,7 @@
     if (!caption) { caption = document.createElement("span"); caption.className = "live-page-saved-caption"; box.appendChild(caption); }
     const date = livePageSavedDate(v.capturedAt);
     caption.textContent = `${v.mode === "page" ? "Entire page" : "Saved view"} ${choice.index + 1} of ${choice.views.length}${date ? `, captured ${date}` : ""} — ${livePageHostOf(slot.dataset.url || "")}`;
+    fitFollowSavedView();
   }
   function renderLivePageTools() {
     const pane = isPresenter ? els.currentPreview : null;
@@ -4200,14 +4225,115 @@
     };
   }
 
+  // Match by slide and embed index, so two occurrences of the same URL are independent.
+  function pageFollowKey(index) { return `tw-page-copy-${state.index}-${index}`; }
+  function savedFollowKey(slot) {
+    const choice = livePageGalleryChoice(slot);
+    return choice ? `tw-page-copy-${state.index}-saved-${choice.index}` : "";
+  }
+  function pageFollowEmbed() {
+    const slide = currentSlide();
+    const gallery = galleryIn(slide);
+    const cards = gallery?.querySelectorAll(":scope > .card");
+    const root = cards?.[Math.max(0, Math.min(cards.length - 1, state.reveal))] || slide;
+    return root?.querySelector(EMBED_LOCAL_FRAMES) ||
+      root?.querySelector('figure.slide-embed > iframe[data-embed-url]:not([data-embed-video])');
+  }
+  function followSavedSurface() {
+    const slot = livePageSlotElement();
+    const saved = slot?.querySelector(":scope > .live-page-saved");
+    if (saved && savedFollowKey(slot)) return { node: saved, key: savedFollowKey(slot) };
+    if (isPresenter) {
+      const strip = els.currentPreview?.querySelector(":scope > .embed-saved-views[data-follow-key]");
+      return strip ? { node: strip, key: strip.dataset.followKey } : null;
+    }
+    const frame = pageFollowEmbed();
+    const strip = frame !== livePageFrameOf(currentSlide()) && frame?.parentElement.querySelector(":scope > .embed-saved-views");
+    return strip ? { node: strip, key: pageFollowKey("captured-" + embedIndexIn(currentSlide(), frame)) } : null;
+  }
+  let pageFollowSize = null;
+  function fitFollowSurface(el, key, box, fallback = box) {
+    const size = pageFollowSize && pageFollowSize.key === key ? pageFollowSize : fallback;
+    if (size.width <= 0 || size.height <= 0 || box.width <= 0 || box.height <= 0) return;
+    const scale = Math.min(box.width / size.width, box.height / size.height);
+    Object.assign(el.style, { inset: "auto", left: `${box.left + (box.width - size.width * scale) / 2}px`,
+      top: `${box.top + (box.height - size.height * scale) / 2}px`,
+      width: `${size.width}px`, height: `${size.height}px`, transformOrigin: "top left", transform: `scale(${scale})` });
+  }
+  function fitFollowSavedView() {
+    if (!isPresenter) return;
+    const slot = livePageSlotElement();
+    const box = slot?.querySelector(":scope > .live-page-saved");
+    if (box && pageFollowSize?.key === savedFollowKey(slot)) fitFollowSurface(box, pageFollowSize.key,
+      { left: 0, top: 0, width: slot.clientWidth, height: slot.clientHeight });
+  }
+  function reportFollowFrame(frame, key) {
+    const index = Array.prototype.indexOf.call(window.frames, frame.contentWindow);
+    return { key, kind: frame.hasAttribute("data-embed-local") || frame.hasAttribute("data-embed-doc") ? "local" : "remote",
+      width: frame.clientWidth, height: frame.clientHeight, frame: index };
+  }
+  if (livePageMode) {
+    window.__twPageFollowSavedSurface = () => followSavedSurface()?.node ?? null;
+    window.__twPageFollowSlot = () => {
+      const saved = followSavedSurface();
+      if (saved) return { key: saved.key, kind: "saved", width: saved.node.offsetWidth, height: saved.node.offsetHeight };
+      if (isPresenter) {
+        const frame = els.currentPreview?.querySelector(":scope > iframe[data-follow-key]");
+        if (!frame) return null;
+        return reportFollowFrame(frame, frame.dataset.followKey);
+      }
+      const slide = currentSlide();
+      const frame = pageFollowEmbed();
+      if (!frame || frame === livePageFrameOf(slide) || !frame.clientWidth || !frame.clientHeight) return null;
+      return reportFollowFrame(frame, pageFollowKey(embedIndexIn(slide, frame)));
+    };
+    window.__twPageFollowSize = (key, width, height) => {
+      if (!isPresenter || window.__twPageFollowSlot()?.key !== key) return false;
+      pageFollowSize = { key, width, height };
+      fitPaneEmbed(els.currentPreview);
+      fitFollowSavedView();
+      return true;
+    };
+  }
+
+  function renderSavedViewPreview(target, source, showPicture) {
+    const index = embedIndexIn(source.closest(".slide"), source);
+    const key = pageFollowKey("captured-" + index);
+    if (target.querySelector(":scope > .embed-saved-views")?.dataset.followKey === key) {
+      showPicture();
+      return;
+    }
+    const strip = source.parentElement.querySelector(":scope > .embed-saved-views").cloneNode(true);
+    strip.dataset.followKey = key;
+    strip.dataset.embedIndex = String(index);
+    releasePaneEmbeds(target);
+    target.replaceChildren();
+    target.dataset.previewKey = key;
+    delete target.dataset.paneSlideKey;
+    target.classList.remove("preview-live-page", "preview-end", "embed-stopped");
+    target.classList.add("preview-live-sim");
+    showPicture();
+    target.appendChild(strip);
+    fitPaneEmbed(target);
+  }
+
   // Remote pages keep the site's framing policy. Keep recovery controls in the parent document:
   // a refused cross-origin frame cannot reliably report its failure to the deck.
-  function renderLivePreviewEmbed(target, srcIframe) {
+  function renderLivePreviewEmbed(target, srcIframe, showPicture = null) {
+    const index = embedIndexIn(srcIframe.closest(".slide"), srcIframe);
+    const key = pageFollowKey(index);
+    if (livePageMode && target.querySelector(":scope > iframe[data-follow-key]")?.dataset.followKey === key) {
+      if (showPicture) showPicture();
+      return;
+    }
     releasePaneEmbeds(target);
     target.replaceChildren();
     paneShown(target); // a waiting picture went with the rest: the pane is live
-    target.classList.remove("embed-stopped");
+    target.dataset.previewKey = key;
+    delete target.dataset.paneSlideKey;
+    target.classList.remove("preview-live-page", "preview-end", "embed-stopped");
     target.classList.add("preview-live-sim");
+    if (showPicture) showPicture();
     const iframe = document.createElement("iframe");
     iframe.className = "live-sim-frame";
     iframe.title = "Live embed";
@@ -4222,13 +4348,17 @@
       // and the name main looks for to make the audience window's copy follow this pane's scrolling
       // (src/main/remote-page-follow.ts). Both set before the page loads.
       if (srcIframe.hasAttribute("sandbox")) iframe.setAttribute("sandbox", srcIframe.getAttribute("sandbox"));
-      iframe.name = "tw-remote-pane";
+      if (livePageMode) {
+        iframe.dataset.followKey = key;
+        if (showPicture) iframe.dataset.embedIndex = String(index);
+      }
     }
     iframe.src = srcIframe.dataset.embedUrl || srcIframe.dataset.src || "";
     target.appendChild(iframe);
     if (!srcIframe.hasAttribute("data-embed-video")) {
       const tools = document.createElement("div");
       tools.className = "remote-preview-tools";
+      if (showPicture) tools.dataset.composed = "";
       const title = document.createElement("strong");
       title.className = "remote-preview-title";
       title.textContent = srcIframe.closest(".slide")?.dataset.navTitle || srcIframe.title;
@@ -4236,7 +4366,7 @@
       note.textContent = "If this page stays blank, the site may block embedding. Open it in your browser.";
       const copy = document.createElement("div");
       copy.append(title, note);
-      tools.appendChild(copy);
+      if (!showPicture) tools.appendChild(copy);
       const open = srcIframe.parentElement?.querySelector(".embed-open-link");
       if (open) tools.appendChild(open.cloneNode(true));
       const interact = document.createElement("button");
@@ -4364,7 +4494,7 @@
 <!--PRESENTER_PANES_RUNTIME-->
   const { previewSlide, paneRequested, paneShown, paneInputPicture } = createPresenterPanes({
     isPresenter, els, slides, EMBED_LOCAL_FRAMES, previewFitSources, previewResizeObserver, fittedPanePictures,
-    galleryIn, renderInteractiveSim, livePageFrameOf, renderLivePageSlot, renderLivePreviewEmbed, releasePaneEmbeds,
+    galleryIn, renderInteractiveSim, livePageMode, livePageFrameOf, renderLivePageSlot, renderLivePreviewEmbed, renderSavedViewPreview, releasePaneEmbeds,
     retainCurrentVideos, connectCurrentVideos, flatStepSlide, imageSequenceBegun, containerSignature,
     stampEmphasisPlainWeight, linkPreviewClone, paintEmphasisStates, paintAudioStates, fragments,
     applyExclusiveCards, slideSteps, clampStepTo, paintMediaStepMarks, mediaStepMarkIcon, applyHighlightPayload,

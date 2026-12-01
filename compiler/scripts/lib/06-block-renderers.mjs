@@ -543,7 +543,7 @@ export function renderBlock(block, deckUsed = null, frameIcons = "off") {
     const enlarge = `<button class="video-enlarge" type="button" title="Enlarge video (v)" aria-label="Enlarge video">\u2922</button>`;
     // 0.38 ticket 05: {play-on-next} — the figure is a step of its slide (lib/media-steps.mjs).
     const playOnNext = f.playOnNext ? " data-play-on-next" : "";
-    return `<figure class="slide-figure slide-video"${playOnNext}${mediaAspectAttrs(block)}${assetOnly}><video${attrStr}${poster} src="${escapeHtml(block.src)}"${videoRef}${markers}></video>${enlarge}${caption}</figure>`;
+    return `<figure class="slide-figure slide-video"${playOnNext}${mediaAspectAttrs(block)}${assetOnly}><video${block.publishedVideo ? ' data-published-video' : ''}${attrStr}${poster} src="${escapeHtml(block.src)}"${videoRef}${markers}></video>${enlarge}${caption}</figure>`;
   }
   if (block.type === "audio") return renderAudioChip(block);
   if (block.type === "qr") {
