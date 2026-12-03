@@ -1,3 +1,5 @@
+import { copyLink, linkCopyMessage } from '../lib/copy-link'
+import { handoutLinkFromOutline } from '../../../shared/venue-screen-link'
 import { TABLE_ACTIONS, TABLE_COMMAND_IDS, type TableCommandId } from '../../../shared/objects/table-commands'
 import { setTableSetting } from '../../../shared/objects/table-edits'
 import { sectionKindNote, setSlideTextKind, SLIDE_TEXT_KINDS, type SlideTextKind } from '../../../shared/slide-text-kind.ts'
@@ -109,10 +111,12 @@ import { prepareScratchBatchSlide, runScratchBatch, runScratchInsert, type Scrat
 import { settlePlace, type ScratchPlace, type ScratchVisual } from '../../../shared/scratchpad-insert'
 import { blockAt, copyBlocks, cutBlocks, moveBlocks, refAt, refHolds, stepPlace, type SlideRef as MoveRef } from '../../../shared/slide-handling/blocks'
 import type { SlidePlace } from '../../../shared/slide-handling/place'
-import type { ScratchItem } from '../../../shared/scratchpad'
+import { isFileProposal, type ScratchItem } from '../../../shared/scratchpad'
 import SketchView from './SketchView'
 import SketchReview, { SketchBreakdowns } from './SketchReview'
 import { reviewSlides, type SketchReview as SketchReviewState } from '../../../shared/sketch-review'
+import { fileProposals, isAgentProposalName } from '../../../shared/sketch-proposals'
+import { scratchPictureSource } from './scratchpad/ScratchSlidePicture'
 import { sketchPictureReferences } from '../../../shared/sketch-breakdown'
 import { planSketchApply } from '../../../shared/sketch-apply'
 import { placeForLine, scratchSectionPlace } from '../../../shared/scratchpad-insert'
@@ -567,6 +571,8 @@ export default function WorkspaceLayout({ researchJump, onResearchJump, activeTa
   const [panelApplied, setPanelApplied] = useState<{ text: string; path: string; index: number; label: string } | null>(null)
   // The first render after a talk switch can still hold the previous talk's text.
   const [outlineOwner, setOutlineOwner] = useState<string | null>(null)
+  const publishedHandoutUrl = useMemo(() => outlineOwner && outlineOwner === activeTalk?.outlinePath
+    ? handoutLinkFromOutline(outlineContent) : null, [activeTalk?.outlinePath, outlineContent, outlineOwner])
   const [savedTalkTitle, setSavedTalkTitle] = useState<{ path: string; title: string } | null>(null)
   const recordSavedTalkTitle = useCallback((path: string, text: string) => {
     if (activeTalkRef.current?.outlinePath !== path) return
@@ -690,11 +696,23 @@ export default function WorkspaceLayout({ researchJump, onResearchJump, activeTa
   const sketchStage = sketch.current && sketchReview?.path === sketch.current.path &&
     sketch.current.path === activeTalk?.outlinePath && sketchReview.name === sketch.current.saved?.name && sketchReview.text === sketch.current.text ? sketchReview : null
 
+  const [scratchProposalPath, setScratchProposalPath] = useState<string | null>(null)
   async function beginBreakdown(): Promise<void> {
     if (!await sketch.flush()) return
     const draft = sketch.read()
     if (!draft?.saved || draft.path !== activeTalkRef.current?.outlinePath || !draft.text.trim()) return
     const { path, text, saved } = draft
+    if (isAgentProposalName(saved.name) && fileProposals(text, saved.name).length) {
+      setScratchProposalPath(path)
+      if (!await sketch.close()) {
+        setScratchProposalPath(null)
+        return
+      }
+      if (activeTalkRef.current?.outlinePath !== path) return
+      setSketchReview(null)
+      dockScratchpad()
+      return
+    }
     const refs = sketchPictureReferences(text)
     try {
       const matches = refs.length ? await window.tw.scratchpad.sketchPictures(path, refs) : null
@@ -817,6 +835,7 @@ export default function WorkspaceLayout({ researchJump, onResearchJump, activeTa
   async function openSketch(name?: string, breakdown = false): Promise<void> {
     if (sketchApplyInFlight.current) return
     if (await sketch.open(name)) {
+      setScratchProposalPath(null)
       setSketchReview(null)
       if (focusSlideRef.current != null) exitFocus()
       if (breakdown) await beginBreakdown()
@@ -863,8 +882,13 @@ export default function WorkspaceLayout({ researchJump, onResearchJump, activeTa
   const scratchInsertingRef = useRef(false)
   /** The places a chosen place advanced from (settlePlace), so an Undo of the insert brings the earlier place back. */
   const scratchChosenEarlierRef = useRef<ScratchPlace[]>([])
+  const scratchProposalOverrideRef = useRef(false)
   const [scratchBatchLanding, setScratchBatchLanding] = useState<{ talk: string; text: string; lines: number[]; at: number } | null>(null)
-  useEffect(() => { setScratchChosenPlace(null); scratchChosenEarlierRef.current = [] }, [activeTalk?.outlinePath])
+  useEffect(() => {
+    setScratchChosenPlace(null)
+    scratchChosenEarlierRef.current = []
+    scratchProposalOverrideRef.current = false
+  }, [activeTalk?.outlinePath])
   const [researchHighlight, setResearchHighlight] = useState<string | null>(null)
   const researchCaptureDropRef = useRef<{ body: string; artefact?: string } | null>(null)
   const sharedTalks = useSharedTalks()
@@ -1144,6 +1168,7 @@ export default function WorkspaceLayout({ researchJump, onResearchJump, activeTa
     if (!scratchPanelShown || !scratchChosenPlace || scratchChosenPlace.kind === 'start') return
     const settled = settlePlace(outlineContent, scratchChosenPlace, scratchChosenEarlierRef.current)
     scratchChosenEarlierRef.current = settled.earlier
+    if (!settled.place) scratchProposalOverrideRef.current = false
     if (settled.place !== scratchChosenPlace) setScratchChosenPlace(settled.place)
   }, [outlineContent, scratchChosenPlace, scratchPanelShown])
 
@@ -3523,14 +3548,11 @@ export default function WorkspaceLayout({ researchJump, onResearchJump, activeTa
       if (res?.success && res.url) {
         setBuildStatus('done')
         setBuildPath(res.url)
-        window.tw.shell.openExternal(res.url)
-        // Copy-link is the thing you actually need after publishing (to paste into an email or
-        // a chat) — the URL otherwise lives only in frontmatter. Persistent until acted on.
         const link = res.url
-        notify('Published: ' + handoutAddressLabel(link), 'success', 'publish-done', {
-          label: 'Copy link',
-          onAction: () => { navigator.clipboard.writeText(link).then(() => notify('Link copied.', 'success')).catch(() => notify('Couldn’t copy the link.', 'warning')) }
+        notify(`Published: ${handoutAddressLabel(link)} · ${linkCopyMessage(res.linkCopied === true)}`, 'success', 'publish-done', {
+          label: 'Copy link', onAction: () => { void copyHandoutLink(link) }
         })
+        void window.tw.shell.openExternal(link)
       } else if (res?.notReady) {
         // Publishing could not start (not connected, or one thing missing): the sheet, not a failure toast.
         setBuildStatus('idle')
@@ -3552,6 +3574,12 @@ export default function WorkspaceLayout({ researchJump, onResearchJump, activeTa
     if (!activeTalkRef.current) return
     if (blockedByUnresolved(outlineContentRef.current)) return
     setShareSheetOpen(true)
+  }
+
+  async function copyHandoutLink(link = publishedHandoutUrl) {
+    if (!link) { notify('Publish this talk before copying its handout link.', 'info'); return }
+    const copied = await copyLink(link)
+    notify(linkCopyMessage(copied), copied ? 'success' : 'warning')
   }
 
   async function handleCopyVenueScreenLink() {
@@ -4014,6 +4042,7 @@ export default function WorkspaceLayout({ researchJump, onResearchJump, activeTa
     return { place: found ? { kind: 'after', line: found.line, title: found.text } : { kind: 'start' }, fromCaret }
   }
   async function scratchpadInsert(item: ScratchItem, mode: 'slide' | 'visual', visual: ScratchVisual | null = null): Promise<boolean> {
+    if (mode === 'slide' && isFileProposal(item)) return scratchpadInsertMany([item.id])
     if (scratchInsertingRef.current) return false
     scratchInsertingRef.current = true
     setScratchInserting(true)
@@ -4049,7 +4078,7 @@ export default function WorkspaceLayout({ researchJump, onResearchJump, activeTa
           if (activeTalkRef.current?.outlinePath !== talk) throw new Error('The open talk changed.')
           return prepareScratchBatchSlide(window.tw.talk, markdown, source, talk, text)
         }
-      }, ids, place)
+      }, ids, place, scratchProposalOverrideRef.current)
       if (!outcome.ok) return false
       if (activeTalkRef.current?.outlinePath === talk) {
         scratchChosenEarlierRef.current = [...scratchChosenEarlierRef.current, place]
@@ -4072,20 +4101,48 @@ export default function WorkspaceLayout({ researchJump, onResearchJump, activeTa
       if (activeTalkRef.current?.outlinePath !== talk) return
       const item = reply.ok ? reply.snapshot.items.find(candidate => candidate.id === id) : null
       if (!item || item.missing || item.status !== 'active') { notify('That item is no longer available in this talk’s Slide Scratchpad. Nothing was inserted.', 'info', 'scratchpad-insert'); return }
-      await runScratchInsert(scratchInsertHost, item.kind === 'slide'
+      await runScratchInsert(scratchInsertHost, item.kind !== 'file'
         ? { mode: 'slide', item, place }
         : { mode: 'visual', item, visual: null, place, atCaret: false })
     } finally { scratchInsertingRef.current = false; setScratchInserting(false) }
   }
   const scratchNumberAt = (line: number): number | null => scratchNumbers.get(line) ?? null
   const scratchAuto = scratchPanelShown ? scratchAutoPlace(scratchRows) : { place: { kind: 'start' } as ScratchPlace, fromCaret: false }
+  const scratchPicturesShown = scratchPanelShown && scratchpad.snapshot.items.some(item => item.sketchPreview || item.kind === 'proposed')
+  const scratchPictureFrontmatter = useMemo(() => scratchPicturesShown ? scratchPictureSource(outlineContent, '### Preview') : '',
+    [scratchPicturesShown, outlineContent])
+  const scratchPicturePath = scratchPicturesShown ? activeTalk?.outlinePath : undefined
+  const renderScratchPicture = useMemo(() => {
+    const requests = new Map<string, Promise<string | null>>()
+    let queue = Promise.resolve<unknown>(null)
+    return (markdown: string): Promise<string | null> => {
+      if (!scratchPicturePath) return Promise.resolve(null)
+      const known = requests.get(markdown)
+      if (known) return known
+      const result = queue.then(async () => {
+        if (activeTalkRef.current?.outlinePath !== scratchPicturePath) return null
+        const source = scratchPictureSource(scratchPictureFrontmatter, markdown)
+        const picture = await window.tw.talk.selectedThumbnail(scratchPicturePath, source, 'spv01', true)
+        return picture?.url ?? null
+      })
+      queue = result.catch(() => null)
+      requests.set(markdown, result)
+      if (requests.size > 100) requests.delete(requests.keys().next().value!)
+      return result
+    }
+  }, [scratchPicturePath, scratchPictureFrontmatter])
   const scratchInsertApi: ScratchpadInsertApi = {
     place: scratchChosenPlace ?? scratchAuto.place,
     chosen: scratchChosenPlace !== null,
+    proposalPlaceChosen: scratchProposalOverrideRef.current,
     caretInBody: scratchAuto.fromCaret && scratchCaretInBody,
     rows: (): PlaceChoice[] => scratchRows.map((row) => ({ line: row.line, level: row.level, title: row.text, no: scratchNumberAt(row.line) })),
     numberAt: scratchNumberAt,
-    choose: (place) => { scratchChosenEarlierRef.current = []; setScratchChosenPlace(place) },
+    choose: (place) => {
+      scratchChosenEarlierRef.current = []
+      scratchProposalOverrideRef.current = place !== null
+      setScratchChosenPlace(place)
+    },
     insert: scratchpadInsert,
     insertMany: scratchpadInsertMany,
     busy: scratchInserting,
@@ -4991,6 +5048,7 @@ export default function WorkspaceLayout({ researchJump, onResearchJump, activeTa
     'present-audience': () => handlePresent('audience'),
     handout: () => { void handleExportHandout() },
     build: () => { void handleBuild() },
+    'copy-handout-link': () => { void copyHandoutLink() },
     'publish-handout': () => { if (!publishingRef.current) void requestPublishHandout() },
     'share-for-comments': () => handleShareForComments(),
     'copy-venue-screen-link': () => { void handleCopyVenueScreenLink() },
@@ -6011,6 +6069,7 @@ export default function WorkspaceLayout({ researchJump, onResearchJump, activeTa
     <div className="pane pane--inspector">
       <Inspector
         currentPicture={currentThumbKey ? thumbnails?.[currentThumbKey] : undefined}
+        currentPicturePending={previewsPending && !!currentThumbKey}
         talk={activeTalk}
         compiledSlides={ownsOutline ? compiledSlides : null}
         outlineContent={ownsOutline ? outlineContent : ''}
@@ -6487,6 +6546,7 @@ export default function WorkspaceLayout({ researchJump, onResearchJump, activeTa
               { icon: 'handout', label: COMMAND_REGISTRY.find(command => command.id === 'handout')!.toolbar!.menuLabel!, onClick: ran('handout', handleExportHandout) },
               { icon: 'html', label: 'HTML presentation (reveal in Finder)', onClick: ran('build', handleBuild) },
               { icon: 'publish', label: publishing ? 'Publishing…' : COMMAND_REGISTRY.find(command => command.id === 'publish-handout')!.toolbar!.menuLabel!, onClick: ran('publish-handout', requestPublishHandout), disabled: publishing },
+              ...(publishedHandoutUrl ? [{ icon: 'copy' as const, label: 'Copy link', note: handoutAddressLabel(publishedHandoutUrl), onClick: () => runRegisteredCommand('copy-handout-link') }] : []),
               { icon: 'comment', label: 'Share for comments…', onClick: ran('share-for-comments', handleShareForComments), separatorBefore: true }
             ]}
           />
@@ -6628,7 +6688,7 @@ export default function WorkspaceLayout({ researchJump, onResearchJump, activeTa
       {!sketch.current && <ScratchpadPanel
         key={`scratchpad:${activeTalk.outlinePath}`} data={scratchpad} layoutApi={scratchpadLayout}
         pillHost={pillHost} dockHost={scratchDockHost} onDock={dockScratchpad} onExpand={expandScratchpad} registerActions={registerScratchpadActions} onOpenSlideBrowser={() => setBrowserOpen(true)}
-        insert={scratchInsertApi} outlineText={outlineContent}
+        insert={scratchInsertApi} outlineText={outlineContent} renderSlidePicture={renderScratchPicture} showProposal={scratchProposalPath === activeTalk.outlinePath}
         currentSlide={activeRow ? { title: plainInlineText(activeRow.title), markdown: currentSlideBlock()?.markdown ?? '' } : undefined}
         onCopyItem={item => openScratchHandoff('scratch', item)}
         onOpenSketch={(name, breakdown) => void openSketch(name, breakdown)}

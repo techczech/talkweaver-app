@@ -1,3 +1,4 @@
+import { planProposalInsert } from '../../../shared/proposal-insert.ts'
 import type { SlidePlace } from '../../../shared/slide-handling/place.ts'
 // Slide Scratchpad ticket 2: the two Insert actions, run against the workspace's own outline writers. Nothing here
 // writes the outline by itself: a new slide goes in through the one-writer seam's apply (lib/outlineMutation, one
@@ -199,7 +200,7 @@ export type ScratchBatchHost = Pick<ScratchInsertHost, 'talk' | 'editor' | 'appl
 }
 
 /** Prepare all items before the only outline transaction. A refusal never applies a partial batch. */
-export async function runScratchBatch(host: ScratchBatchHost, ids: string[], place: SlidePlace): Promise<
+export async function runScratchBatch(host: ScratchBatchHost, ids: string[], place: SlidePlace, overrideProposalPlaces = false): Promise<
   { ok: true; newSlide: ScratchPlace; lines: number[]; selectionLines: number[]; sourceText: string } | { ok: false }
 > {
   const talk = host.talk(); const editor = host.editor()
@@ -221,7 +222,11 @@ export async function runScratchBatch(host: ScratchBatchHost, ids: string[], pla
       blocks.push(block)
     }
     if (!unchanged()) throw new Error('The talk changed while preparing the selection. Nothing was inserted.')
-    const planned = planScratchSlides(editor.text, place, blocks, { freshIds: true })
+    const targets = prepared.entries.map(item => 'markdown' in item && item.fileProposal
+      ? overrideProposalPlaces ? {} : item.fileProposal : undefined)
+    const planned = targets.some(Boolean)
+      ? planProposalInsert(editor.text, place, blocks, targets)
+      : planScratchSlides(editor.text, place, blocks, { freshIds: true })
     if (!planned.ok) throw new Error(planned.error)
     const result = await host.apply(talk, current => {
       if (!unchanged() || current !== editor.text) throw new Error('The talk changed. Nothing was inserted.')

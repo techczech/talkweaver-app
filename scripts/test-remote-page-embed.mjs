@@ -6,6 +6,7 @@
 //     the published page; an address that is not http(s) is never a remote frame;
 //   - follow: a matching active surface, the audience viewport, and exact pixel offsets.
 import assert from 'node:assert/strict'
+import { EventEmitter } from 'node:events'
 import { runInNewContext } from 'node:vm'
 import { mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -53,7 +54,7 @@ await test('a video player and a local page keep their own markup', () => {
 })
 
 await test('the Open link is an ordinary link to the address as written, query and fragment kept', () => {
-  const href = (html) => /<a class="embed-open-link" href="([^"]*)" target="_blank" rel="noopener">([^<]*)</.exec(html)
+  const href = (html) => /<a class="embed-open-link" href="([^"]*)" target="_blank" rel="noopener noreferrer">([^<]*)</.exec(html)
   const log = href(figure('log'))
   assert.equal(log[1], LANGUAGE_LOG)
   assert.equal(log[2], 'Open languagelog.ldc.upenn.edu ↗')
@@ -150,13 +151,13 @@ const frame = (name, url, answer) => ({
 const contents = (info, frames = [], answer) => {
   const events = new Map()
   return {
-    info, answer, scripts: [], destroyed: false, mainFrame: { frames },
+    info, answer, scripts: [], slotReads: 0, destroyed: false, mainFrame: { frames }, ipc: new EventEmitter(),
     isDestroyed() { return this.destroyed },
     on(event, callback) { events.set(event, callback) },
     removeListener(event) { events.delete(event) },
     navigate() { events.get('did-frame-navigate')?.() },
     async executeJavaScript(code) {
-      if (code === FOLLOW_SLOT_SCRIPT) return this.info
+      if (code === FOLLOW_SLOT_SCRIPT) { this.slotReads++; return this.info }
       this.scripts.push(code)
       return code.endsWith(READ_SAVED_VIEW_SCROLL + ' : false') ? this.answer : this.reached
     }
@@ -179,6 +180,35 @@ const clock = () => {
   return { timers, settle, expire, tick: async () => { fn?.(); await settle() }, running: () => fn !== null }
 }
 const writes = page => page.scripts.filter(code => code.includes("behavior: 'instant'"))
+
+await test('the paired decks sleep on plain slides and wake only for the top deck frame', async () => {
+  const c = clock()
+  const positions = [[[], 0, 512]]
+  const p = frame('tw-remote-pane', LANGUAGE_LOG, positions)
+  const a = frame(NAME, LANGUAGE_LOG)
+  a.reached = positions
+  const presenter = contents(false, [p])
+  const audience = contents(false, [a])
+  const stop = followPairedPageFrames(presenter, audience, c.timers)
+  await c.tick()
+  await c.tick()
+  assert.equal(presenter.slotReads, 1, 'no periodic IPC after an explicit inactive report')
+  assert.equal(audience.slotReads, 1)
+  assert.equal(c.running(), false)
+
+  presenter.info = audience.info = descriptor('remote')
+  presenter.ipc.emit('present:page-activity', { senderFrame: p })
+  assert.equal(c.running(), false, 'an iframe cannot wake the deck follower')
+  presenter.ipc.emit('present:page-activity', { senderFrame: presenter.mainFrame })
+  await c.tick()
+  assert.equal(writes(a).length, 1, 'the next active page follows')
+  presenter.info = audience.info = false
+  await c.tick()
+  assert.equal(c.running(), false, 'leaving the page stops the interval again')
+  stop()
+  presenter.ipc.emit('present:page-activity', { senderFrame: presenter.mainFrame })
+  assert.equal(c.running(), false, 'stopping the pair removes the wake listener')
+})
 
 await test('a growing audience page retries the clamped scroll until within one pixel', async () => {
   const c = clock()

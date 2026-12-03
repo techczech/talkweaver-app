@@ -67,19 +67,19 @@
   display: flex !important; flex-direction: column; justify-content: center; align-items: flex-start;
   gap: var(--oc-gap);
   min-width: 0; min-height: 0; height: auto !important; align-self: stretch !important;
-  margin: 0 !important; padding: var(--oc-pad) !important;
+  margin: 0 !important; padding: calc(var(--oc-pad) * var(--list-item-scale, 1)) var(--oc-pad) !important;
   background: var(--look-ground) !important;
   border: .125cqw solid var(--look-hairline) !important; border-radius: .5cqw !important; box-shadow: none !important;
   color: var(--look-ink); text-align: left; overflow: hidden;
 }
 .slide[data-look="ocean"] .slide-content > .feature-list.fl-cards > li > .fl-icon {
-  display: block; flex: 0 0 auto; width: var(--oc-icon) !important; height: var(--oc-icon) !important;
+  display: block; flex: 0 0 auto; width: calc(var(--oc-icon) * var(--list-item-scale, 1)) !important; height: calc(var(--oc-icon) * var(--list-item-scale, 1)) !important;
   margin: 0 0 .5cqw !important; padding: 0 !important; background: none !important; border: 0 !important; border-radius: 0 !important;
   color: var(--c) !important;
 }
 .slide[data-look="ocean"] .slide-content > .feature-list.fl-cards > li > .fl-text {
   display: block; align-self: stretch !important; margin: 0 !important; padding: 0 !important; grid-column: auto !important;
-  font: var(--weight-item, var(--weight-reading)) var(--oc-label)/1.08 var(--look-face-display) !important; letter-spacing: -.01em; text-transform: none !important;
+  font: var(--weight-item, var(--weight-reading)) max(var(--type-floor), calc(var(--oc-label) * var(--list-item-scale, 1)))/1.08 var(--look-face-display) !important; letter-spacing: -.01em; text-transform: none !important;
   color: inherit !important; text-align: inherit !important;
   white-space: normal !important; overflow-wrap: break-word !important; hyphens: manual;
 }
@@ -89,7 +89,7 @@
 }
 .slide[data-look="ocean"] .slide-content > .feature-list.fl-cards > li > .fl-sublist > li {
   margin: 0 !important; padding: 0 !important; border: 0 !important; background: none !important;
-  font: 400 var(--oc-detail)/1.25 var(--look-face-text) !important; color: var(--look-muted) !important; text-align: inherit !important;
+  font: 400 max(var(--type-floor), calc(var(--oc-detail) * var(--list-item-scale, 1)))/1.25 var(--look-face-text) !important; color: var(--look-muted) !important; text-align: inherit !important;
   overflow-wrap: break-word;
 }
 .slide[data-look="ocean"] .slide-content > .feature-list.fl-cards > li > .fl-sublist > li::before { content: none !important; }
@@ -115,35 +115,35 @@
 
 /* =====================================================================================
    THREE OR FEWER, AS PANELS (frame l4-4): tall panels filling the stage, the icon large and centred
-   in the upper part, the label and detail centred below. Shared by boxed icon lists and icon rows.
+   in the upper part, the label and detail centred below. Side-title stacks use the smaller row treatment.
    Three: Ocean, Deeper Ocean, light. Two: light and Ocean. One: Ocean.
    ===================================================================================== */
-.slide[data-look="ocean"] .slide-content > .feature-list.fl-cards:not(:has(> li:nth-child(4))) > li,
+.slide[data-look="ocean"]:not([data-title-layout="left"]) .slide-content > .feature-list.fl-cards:not(:has(> li:nth-child(4))) > li,
 .slide[data-look="ocean"] .slide-content > .icon-row:not(.ir-rows) > .ir-item {
   --oc-icon: 13cqw; --oc-label: 3.75cqw; --oc-detail: 2.125cqw;
   display: flex !important; flex-direction: column; justify-content: flex-start; align-items: center;
   gap: .5cqw; padding: 2.4cqw 2cqw 2.6cqw !important; text-align: center !important;
   border: 0 !important; border-radius: .5cqw !important; box-shadow: none !important; min-width: 0; margin: 0 !important;
 }
-.slide[data-look="ocean"] .slide-content > .feature-list.fl-cards:not(:has(> li:nth-child(4))) > li > .fl-icon,
+.slide[data-look="ocean"]:not([data-title-layout="left"]) .slide-content > .feature-list.fl-cards:not(:has(> li:nth-child(4))) > li > .fl-icon,
 .slide[data-look="ocean"] .slide-content > .icon-row:not(.ir-rows) > .ir-item > .ir-icon {
   display: block; width: var(--oc-icon) !important; height: var(--oc-icon) !important; flex: 0 0 auto;
   margin: auto 0 !important; padding: 0 !important; background: none !important; border: 0 !important; border-radius: 0 !important;
   color: var(--c) !important; align-self: center;
 }
-.slide[data-look="ocean"] .slide-content > .feature-list.fl-cards:not(:has(> li:nth-child(4))) > li > .fl-text,
+.slide[data-look="ocean"]:not([data-title-layout="left"]) .slide-content > .feature-list.fl-cards:not(:has(> li:nth-child(4))) > li > .fl-text,
 .slide[data-look="ocean"] .slide-content > .icon-row:not(.ir-rows) > .ir-item > .ir-label {
   display: block; align-self: stretch !important; margin: 0 !important; padding: 0 !important;
   font: var(--weight-item, var(--weight-reading)) var(--oc-label)/1.06 var(--look-face-display) !important; letter-spacing: -.01em !important; text-transform: none !important;
   color: inherit !important; text-align: center !important; white-space: normal !important; overflow-wrap: break-word !important;
 }
-.slide[data-look="ocean"] .slide-content > .feature-list.fl-cards:not(:has(> li:nth-child(4))) > li > .fl-sublist { align-items: center; }
-.slide[data-look="ocean"] .slide-content > .feature-list.fl-cards:not(:has(> li:nth-child(4))) > li > .fl-sublist > li,
+.slide[data-look="ocean"]:not([data-title-layout="left"]) .slide-content > .feature-list.fl-cards:not(:has(> li:nth-child(4))) > li > .fl-sublist { align-items: center; }
+.slide[data-look="ocean"]:not([data-title-layout="left"]) .slide-content > .feature-list.fl-cards:not(:has(> li:nth-child(4))) > li > .fl-sublist > li,
 .slide[data-look="ocean"] .slide-content > .icon-row:not(.ir-rows) > .ir-item .ir-desc > li {
   font: 400 var(--oc-detail)/1.22 var(--look-face-text) !important; color: inherit !important; opacity: 1;
   text-align: center !important; margin: 0 !important; padding: 0 !important; border: 0 !important; background: none !important; box-shadow: none !important;
 }
-.slide[data-look="ocean"] .slide-content > .feature-list.fl-cards[data-oc-fit="long"]:not(:has(> li:nth-child(4))) > li,
+.slide[data-look="ocean"]:not([data-title-layout="left"]) .slide-content > .feature-list.fl-cards[data-oc-fit="long"]:not(:has(> li:nth-child(4))) > li,
 .slide[data-look="ocean"] .slide-content > .icon-row[data-oc-fit="long"]:not(.ir-rows) > .ir-item {
   --oc-icon: 12.5cqw; --oc-label: 3.5cqw; --oc-detail: max(var(--type-floor), 1.9375cqw);
 }
@@ -203,15 +203,25 @@
 
 /* Boxed cards beside a left rail (an authored {title=side} or {split=…}): the column is narrow, so the cards
    stack as rows, the icon beside the text, at the locked minimums. */
-.slide[data-look="ocean"][data-title-layout="left"] .slide-content > .feature-list.fl-cards { grid-template-columns: minmax(0, 1fr) !important; gap: 1.2cqw; }
+/* Keep the absolute title rail anchored to the stage when its box stack
+   needs more than one fitting pass. A tall stack must not extend the rail. */
+.slide[data-look="ocean"][data-title-layout="left"] > .slide-content:has(> .feature-list.fl-cards):not(:has(> :not(.slide-head, .feature-list, .notes))) {
+  height: 100%; max-height: 100%; box-sizing: border-box; grid-template-rows: minmax(0, 1fr);
+}
+.slide[data-look="ocean"][data-title-layout="left"] > .slide-content:has(> .feature-list.fl-cards):not(:has(> :not(.slide-head, .feature-list, .notes))) > .feature-list.fl-cards {
+  grid-row: 1 !important;
+}
+.slide[data-look="ocean"][data-title-layout="left"] .slide-content > .feature-list.fl-cards { grid-template-columns: minmax(0, 1fr) !important; row-gap: calc(1.2cqw * var(--list-gap, 1)) !important; }
 .slide[data-look="ocean"][data-title-layout="left"] .slide-content > .feature-list.fl-cards > li {
   display: grid !important; grid-template-columns: auto minmax(0, 1fr); grid-template-rows: auto auto; align-content: center; align-items: center;
   column-gap: 1.6cqw; row-gap: .3cqw; text-align: left !important;
   --oc-icon: 6cqw; --oc-label: 2.75cqw; --oc-detail: max(var(--type-floor), 1.9375cqw);
-  padding: 1.4cqw 1.8cqw !important;
+  padding: calc(1.4cqw * var(--list-item-scale, 1)) 1.8cqw !important;
 }
 .slide[data-look="ocean"][data-title-layout="left"] .slide-content > .feature-list.fl-cards > li > .fl-icon { grid-row: 1 / span 2; grid-column: 1; margin: 0 !important; }
-.slide[data-look="ocean"][data-title-layout="left"] .slide-content > .feature-list.fl-cards > li > :is(.fl-text, .fl-sublist) { grid-column: 2; margin: 0 !important; text-align: left !important; align-items: flex-start; }
+.slide[data-look="ocean"][data-title-layout="left"] .slide-content > .feature-list.fl-cards > li > :is(.fl-text, .fl-sublist) { grid-column: 2 !important; margin: 0 !important; text-align: left !important; align-items: flex-start; }
+.slide[data-look="ocean"][data-title-layout="left"] .slide-content > .feature-list.fl-cards > li:not(:has(> .fl-sublist)) { grid-template-rows: auto; row-gap: 0; }
+.slide[data-look="ocean"][data-title-layout="left"] .slide-content > .feature-list.fl-cards > li:not(:has(> .fl-sublist)) > .fl-icon { grid-row: 1; }
 .slide[data-look="ocean"][data-title-layout="left"] .slide-content > .feature-list.fl-cards > li > .fl-sublist > li { text-align: left !important; }
 
 /* =====================================================================================

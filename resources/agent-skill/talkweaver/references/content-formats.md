@@ -9,7 +9,8 @@ Retain the existing frontmatter and conventions. A small source example:
 title: A clearer explanation
 outline_version: 2
 auto_title_slide: false
-auto_thanks_slide: false
+thanks: Thank you
+cta: Read the handout
 ---
 
 ## The question

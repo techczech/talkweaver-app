@@ -452,6 +452,7 @@
     "test:saved-transcription-status",
     "test:panel-arrangement",
     "test:address-display",
+    "test:handout-links",
     "test:helper-shutdown",
     "test:quit-attempt",
     "test:quit-sequence",
@@ -461,6 +462,7 @@
     "test:slide-font-coverage"
   ],
   "dom": [
+    "test:handout-links:dom",
     "test:unsaved-editor:dom",
     "test:publish-history:dom",
     "test:command-groups:dom",
@@ -515,6 +517,7 @@
     "test:presenter-notes-placement",
     "test:presenter-preview-styles",
     "test:presenter-pane-swap-dom",
+    "test:presenter-look-ahead-dom",
     "test:presenter-teleprompter",
     "test:presenter-controls",
     "test:presenter-status-bar",

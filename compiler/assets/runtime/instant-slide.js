@@ -1,4 +1,4 @@
-import { displayWebAddress } from '../../scripts/lib/address-display.mjs'
+import { displayQrAddress, displayWebAddress } from '../../scripts/lib/address-display.mjs'
 
 export const instantSlideStyles = `
 .instant-slide-surface{position:fixed;inset:0;z-index:55;display:grid;place-items:center;background:#fffdf2;color:#17202a;font-family:var(--instant-face-text,system-ui),sans-serif;container-type:inline-size;overflow:hidden}
@@ -95,8 +95,7 @@ export function normaliseInstantLink(input) {
     url = parsed.href;
     if (url.length > 2048 || /[<>"`\u0000-\u001f\u007f]/.test(url)) return { error: 'That link has characters that cannot be shown.' };
   } catch { return { error: 'That does not look like a web link.' }; }
-  const shown = writtenInstantLink(url);
-  return { url, written: shown.host + shown.path };
+  return { url, written: displayWebAddress(url) };
 }
 
 // The end-of-break sound of a countdown: 'none', 'chime' or 'alarm'. Slides from before the three-way
@@ -217,19 +216,14 @@ export function createInstantSlideSurface(mount, options = {}) {
       if (decision.play) { try { options.chime.play(decision.sound); } catch {} }
     }
   }
-  // The same web-address display policy as compiled captions; the existing host normaliser
-  // keeps quick-slide IDNs in their canonical form, as before.
   function addWrittenLink(parent, url, className, hasQr = false) {
     const box = add('div', className, null, parent);
     const holder = options.clickable === false || options.thumbnail ? box : add('a', '', null, box);
-    const linked = holder !== box;
-    if (linked) { holder.href = url; holder.target = '_blank'; holder.rel = 'noopener noreferrer'; }
+    if (holder !== box) { holder.href = url; holder.target = '_blank'; holder.rel = 'noopener noreferrer'; }
     else holder.setAttribute('role', 'note');
     holder.title = url;
     holder.setAttribute('aria-label', url);
-    const canonical = writtenInstantLink(url);
-    const displayInput = hasQr || linked ? 'https://' + canonical.host + canonical.path : url;
-    holder.textContent = displayWebAddress(displayInput, { qr: hasQr, linked, maxLength: className === 'instant-slide-corner-link' ? 48 : 80 });
+    holder.textContent = hasQr ? displayQrAddress(url) : displayWebAddress(url, className === 'instant-slide-corner-link' ? 64 : Infinity);
     return box;
   }
   function closeQrZoom() {
@@ -288,9 +282,8 @@ export function createInstantSlideSurface(mount, options = {}) {
     image.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
     return true;
   }
-  // The talk's QR code, and its link when the talk has a published handout, bottom-right of the
-  // clock, break and text slides that carry no link of their own. `options.qr()` supplies { svg, url, link } where the page has one;
-  // phones pass none and never show a QR.
+  // The talk QR and its address sit at the bottom-right of clock, break and text slides
+  // without a link of their own. `options.qr()` supplies { svg, url }.
   function addCornerQr() {
     // A countdown that carries its own link shows that link's QR here instead of the talk's.
     if (slide.kind === 'countdown' && slide.link) {
@@ -303,10 +296,8 @@ export function createInstantSlideSurface(mount, options = {}) {
     try { qr = options.qr ? options.qr() : null; } catch { qr = null; }
     if (!qr || !qr.svg || !options.showQr) return;
     const corner = add('div', 'instant-slide-corner');
-    const hasQr = addQr(corner, 'instant-slide-corner-qr', qr.svg, 'QR code for this talk', qr.url);
-    // The written link is the published handout (qr.linkUrl), which can differ from what the QR encodes (the live join link).
-    const linkUrl = qr.linkUrl || qr.url;
-    if (qr.link && linkUrl) addWrittenLink(corner, linkUrl, 'instant-slide-corner-link', hasQr);
+    addQr(corner, 'instant-slide-corner-qr', qr.svg, 'QR code for this talk', qr.url);
+    if (/^https?:\/\//i.test(qr.url)) addWrittenLink(corner, qr.url, 'instant-slide-corner-link', true);
   }
   function show(next) {
     closeQrZoom();
@@ -361,5 +352,5 @@ export function createInstantSlideSurface(mount, options = {}) {
 }
 
 export function instantSlideRuntimeSource() {
-  return [displayWebAddress, instantSlideFromText, writtenInstantLink, normaliseInstantLink, instantEndSound, nextBreakEnd, createBreakChime, createInstantSlideSurface].map((fn) => fn.toString()).join('\n');
+  return [displayWebAddress, displayQrAddress, instantSlideFromText, writtenInstantLink, normaliseInstantLink, instantEndSound, nextBreakEnd, createBreakChime, createInstantSlideSurface].map((fn) => fn.toString()).join('\n');
 }

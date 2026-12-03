@@ -1776,13 +1776,13 @@
   },
   {
    "id": "presenter-palette.join-link",
-   "label": "Show join link and venue screen",
+   "label": "Show audience links",
    "chord": "—",
    "scope": "presenter",
    "currentGroup": "presenter palette: Live",
    "paletteToday": false,
    "presenterPalette": [
-    "Live: Show join link and venue screen"
+    "Live: Show audience links"
    ],
    "task": "Present",
    "taskNo": 6,

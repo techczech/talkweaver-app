@@ -176,8 +176,9 @@
   margin-bottom: 0;
 }
 .slide .slide-content.layout-cards .card-gallery.card-grid:not(.cards-rows):has(> .card.card-points) { min-height: 0; margin-top: 0; }
+.slide .slide-content > .feature-list.fl-cards:not(.fl-annotated):not(.fl-plain) { row-gap: calc(2.0833cqw * var(--list-gap, 1)); }
 /* Beside the title column the list has about 55cqw: three cards still sit in a row. */
-.slide[data-title-layout="left"] .slide-content > .feature-list.fl-cards:not(.fl-annotated):not(.fl-plain) { grid-template-columns: repeat(auto-fit, minmax(min(100%, 15cqw), 1fr)); gap: 1.4cqw; }
+.slide[data-title-layout="left"] .slide-content > .feature-list.fl-cards:not(.fl-annotated):not(.fl-plain) { grid-template-columns: repeat(auto-fit, minmax(min(100%, 15cqw), 1fr)); gap: calc(1.4cqw * var(--list-gap, 1)) 1.4cqw; }
 
 /* ---------- reveal: a card arrives with its first point; the newest point is tinted deeper ---------- */
 .slide.mode-active .card-gallery.card-grid > .card.card-points,

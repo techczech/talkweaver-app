@@ -11,7 +11,7 @@ import { mainSourceFileAt, readMainSource } from './lib/read-source.mjs'
 import { createQuitSequence } from '../src/main/quit-sequence.ts'
 import { createDirectoryWatchService } from '../src/main/directory-watch.ts'
 import { createEditorJournal } from '../src/main/editor-journal.ts'
-import { writeQueuesBusy } from '../src/main/write-queues.ts'
+import { trackWrite, waitForWrites, writeQueuesBusy } from '../src/main/write-queues.ts'
 
 function deferred() {
   let resolve
@@ -234,6 +234,50 @@ test('will-quit waits at most three seconds for a stuck editor journal write', a
     await saving
     await rm(dir, { recursive: true, force: true })
   }
+})
+
+test('quit flushes the recovery journal before waiting up to ten seconds for stalled outline history', async t => {
+  const registrations = [...readMainSource().matchAll(/^quitSequence\.add\(\{\n  name: '(?:Flush editor recovery journal|Flush outline history)'.*?^\}\)/gms)]
+  assert.equal(registrations.length, 2)
+  const h = harness(), journalDone = deferred(), historyDone = deferred()
+  const pending = [
+    trackWrite('editor-journal', journalDone.promise),
+    trackWrite('outline-history', historyDone.promise),
+  ]
+  const editorJournal = { flush: () => {
+    h.trace.push('journal')
+    return waitForWrites('editor-journal')
+  } }
+  const outlineHistory = { flush: () => {
+    h.trace.push('history')
+    return waitForWrites('outline-history')
+  } }
+  Function('quitSequence', 'writeQueuesBusy', 'editorJournal', 'outlineHistory', registrations.map(([entry]) => entry).join('\n'))(
+    h.sequence, writeQueuesBusy, editorJournal, outlineHistory
+  )
+  h.add('will-quit', 'dispose')
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  try {
+    h.app.quit()
+    assert.deepEqual(h.trace, ['windows', 'journal'])
+    journalDone.resolve()
+    await settleQuit()
+    assert.deepEqual(h.trace, ['windows', 'journal', 'history'])
+    t.mock.timers.tick(9999)
+    assert.equal(h.exits(), 0)
+    t.mock.timers.tick(1)
+    await settleQuit()
+    assert.equal(h.exits(), 1)
+    assert.deepEqual(h.trace, ['windows', 'journal', 'history', 'dispose', 'windows'])
+    assert.deepEqual(h.errors.map(([name, error]) => [name, error.message]),
+      [['Flush outline history', 'Timed out after 10000 ms']])
+  } finally {
+    journalDone.resolve()
+    historyDone.resolve()
+    await Promise.all(pending)
+  }
+  await settleQuit()
+  assert.equal(h.quits(), 2, 'late history completion cannot reissue quit')
 })
 
 test('settlement from a cancelled hold cannot continue work or reissue quit', async () => {

@@ -33,6 +33,7 @@ export interface PanelSurface {
   text: string
   slide: SlideRef
   layout: string
+  currentPicturePending?: boolean
   onTry: (preview: PanelTry | null) => void
   onKeep: (choice: Design) => void
   onCopy?: (aspect: string) => void
@@ -178,7 +179,10 @@ export function DesignsBlock({ surface, designs, checkedPictures, retainedPictur
 }) {
   const fit = designs.filter(design => !design.structure && !design.unavailable &&
     (design.current || !isGreyMark(checkedPictures[design.label])))
-  const shown = designPictureOrder(fit).slice(0, count)
+  const shown = [
+    ...designPictureOrder(fit.filter(design => !design.titlePlacement)).slice(0, count),
+    ...fit.filter(design => design.titlePlacement)
+  ]
   return <div className="tw-right-designs">
     <PageHead label={section ? 'Slides in this section' : fit.length ? 'Designs for this slide' : 'Designs'} aspect="design" onCopy={fit.length ? surface.onCopy : undefined} />
     {!fit.length ? <p className="tw-right-origin">{hasSubslides
@@ -275,7 +279,7 @@ function IntroPicture({ surface }: { surface: PanelSurface }) {
   </div><p>Every slide in this section follows the section slide without a title of its own. A slide before the section keeps a plain title.</p></>
 }
 
-export function TitlePage({ surface, where: compiledWhere, trigger, inheritedLook, inheritedTone, onTalk, children, section = false, icon, pictureAbove, tokens, pointCount, titleFillsSlide }: {
+export function TitlePage({ surface, where: compiledWhere, trigger, inheritedLook, inheritedTone, onTalk, children, section = false, icon, pictureAbove, titleFillsSlide }: {
   surface: PanelSurface
   trigger: string
   where: string
@@ -286,8 +290,6 @@ export function TitlePage({ surface, where: compiledWhere, trigger, inheritedLoo
   section?: boolean
   icon?: ReactNode
   pictureAbove: boolean
-  tokens: Readonly<Record<string, string>>
-  pointCount: number
   titleFillsSlide: boolean
 }) {
   const look = GLOBAL_OPTION_GROUPS.find(group => group.key === 'title-look')!
@@ -312,13 +314,10 @@ export function TitlePage({ surface, where: compiledWhere, trigger, inheritedLoo
     ? statementSelections(trigger, { deckClaimStyle: deckClaimStyleForOutline(surface.text) })['statement-sidebar'] : ''
   const where = statementSidebar === 'statement-sidebar=on' && statementTitleHidden(surface.text, headingLine)
     ? 'hidden' : compiledWhere
-  const listStyle = tokens['list-style']
-  const boxedPoints = surface.layout === 'list' && (listStyle === 'iconlist' || listStyle === 'logolist') &&
-    (tokens['iconlist-variant'] || (pointCount > 3 ? 'iconlist=list' : 'iconlist=boxes')) === 'iconlist=boxes'
   const sideReason = pictureAbove ? 'The picture needs the full width above the points'
     : statementSidebar === 'statement-sidebar=off' ? 'This statement’s design has no sidebar'
       : surface.layout === 'cycle' ? 'The title would take room from the cycle and its labels'
-        : surface.layout === 'iconrow' || boxedPoints ? 'The points need the full width to keep their arrangement' : ''
+        : surface.layout === 'iconrow' ? 'The points need the full width to keep their arrangement' : ''
   const placement = [['top', 'On top'], ['left', 'At the side'], ['hidden', 'Not shown']] as const
   if (titleFillsSlide) {
     const reason = 'On this design the title is the slide. Choose another design to place it.'

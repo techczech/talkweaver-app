@@ -178,7 +178,8 @@ export function createPresenterPanes(deck) {
     for (const target of [els.currentPreview, els.nextPreview, els.followingPreview]) if (target) settlePane(target);
   });
 
-  function previewSlide(target, slide, revealValue = 999, modeState = null, beat = null, beatIndex = -1, staticCurrent = false) {
+  function previewSlide(target, slide, revealValue = 999, modeState = null, beat = null, beatIndex = -1, staticCurrent = false, look = null) {
+    const roomPicture = look === "room" || target === els.currentPreview;
     // B1/B2: the presenter's CURRENT slide, when it carries an embed, renders it LIVE in the
     // current pane instead of the static thumbnail clone (which strips embed src → blank). A local
     // page is loaded in its sandbox, interactive, and mirrored to the audience through the embed
@@ -231,7 +232,7 @@ export function createPresenterPanes(deck) {
       target.replaceChildren();
       paneShown(target);
       target.classList.add("preview-end");
-      target.textContent = "End";
+      target.textContent = look === "private" ? "End of talk" : "End";
       return;
     }
     target.classList.remove("preview-end");
@@ -256,7 +257,8 @@ export function createPresenterPanes(deck) {
     // Simulation disclosures (state.sim) change the slide they belong to: the clone carries the
     // live open/closed classes, so the open set is part of the key or a mirrored click is skipped.
     const simKey = deck.state.sim && deck.state.sim.slideId === slide.dataset.id ? `s${deck.state.sim.open.join(".")}` : "s-";
-    const previewKey = `${slide.dataset.id || ""}:${revealValue}:${deck.state.fontSize}:${modeKey}:${hlKey}:${ctKey}:${simKey}:${deck.pollProjection.previewKey(slide, target === els.currentPreview)}`;
+    const pollKey = look === "private" ? "" : deck.pollProjection.previewKey(slide, roomPicture);
+    const previewKey = `${slide.dataset.id || ""}:${revealValue}:${deck.state.fontSize}:${modeKey}:${hlKey}:${ctKey}:${simKey}:${pollKey}`;
     if (staticCurrent) {
       if (target.dataset.paneSlideKey === previewKey) return;
       target.dataset.paneSlideKey = previewKey;
@@ -324,7 +326,12 @@ export function createPresenterPanes(deck) {
     // A preview shows all emphasis unless this pane mirrors the step (below).
     paintEmphasisStates(clone, [], []);
     clone.classList.remove("emph-anim");
-    deck.pollProjection.decoratePreview(clone, target === els.currentPreview);
+    if (look === "private") {
+      clone.classList.remove("mode-active", "mode-reveal", "mode-focus", "has-poll-display");
+      clone.querySelectorAll("[data-mode-state]").forEach(node => node.removeAttribute("data-mode-state"));
+      clone.querySelectorAll('[data-poll-frame="live"], .poll-frame-host, .poll-frame-popup').forEach(node => node.remove());
+      clone.querySelectorAll('[data-poll-frame="compiled"]').forEach(node => { node.hidden = false; });
+    } else deck.pollProjection.decoratePreview(clone, roomPicture);
     clone.classList.add("active");
     // A picture of the slide is the slide as laid out: never the full-screen page (ticket 13).
     clone.classList.remove("embed-full-screen");
@@ -399,6 +406,14 @@ export function createPresenterPanes(deck) {
       frame.classList.remove("embed-live");
     });
     clone.querySelectorAll("figure.slide-embed[data-embed-state]").forEach((figure) => figure.setAttribute("data-embed-state", "idle"));
+    if (look === "private") {
+      for (const node of clone.querySelectorAll("iframe, object, embed, script, source")) node.remove();
+      for (const node of clone.querySelectorAll("img, video")) {
+        for (const attr of ["src", "srcset", "poster", "data-src", "data-lazy-src"]) {
+          if (attr === "srcset" || /^(?:https?:)?\/\//i.test(node.getAttribute(attr)?.trim() || "")) node.removeAttribute(attr);
+        }
+      }
+    }
     // Container-mode renderings (ADR-0007): paint the Card Table / rail / strip onto the CLONE for
     // this beat, so the presenter's Current/Next/Then panes preview a grid beat AS the exact state
     // it will show. decorateContainer is the same pure(slideEl, beat)→DOM used on the live slide.

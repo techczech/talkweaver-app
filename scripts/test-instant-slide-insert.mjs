@@ -607,7 +607,7 @@ for (const fence of [['~~~', '## Fake inside tilde {id=ff66}', '~~~'], ['````md'
     assert.ok(rendered.includes(`[${label}]`), `“${label}” is shown in its brackets`)
   }
   for (const url of ['https://example.org/report', 'https://example.org/chart.png', 'https://example.org/pixel']) {
-    assert.ok(rendered.includes(`>${url}</a>`) || rendered.includes(`(${url})`), `${url} is visible`)
+    assert.ok(rendered.includes(`>${url.replace(/^https:\/\//, '')}</a>`) || rendered.includes(`(${url})`), `${url} is visible`)
   }
   assert.ok(rendered.includes('!!! Break time'), 'a line starting with ! is kept')
   assert.ok(rendered.includes('not hidden'), 'a comment opener hides nothing')

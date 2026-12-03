@@ -10,6 +10,8 @@ import sharp from 'sharp'
 import { ensureFreshBuild } from './lib/ensure-fresh-build.mjs'
 import { evaluateMain, runInMain } from './lib/main-process-evaluate.mjs'
 import { testProfileEnv } from './lib/test-profile.mjs'
+import { openTalkByTitle } from './lib/talklist.mjs'
+import { deckSession, waitForDeckWindow } from './lib/deck-windows.mjs'
 import { writeCaptureInWorkingFolder } from '../src/main/live-page-capture-core.ts'
 
 const repo = resolve('.')
@@ -122,22 +124,19 @@ auto_thanks_slide: false
   delete env.ELECTRON_RUN_AS_NODE
   app = await electron.launch({ cwd: repo, args: ['.', `--user-data-dir=${userData}`], env })
   const main = await app.firstWindow()
+  await openTalkByTitle(main, 'Scroll fixture', { timeout: 45_000 })
   // Serve both hops of the 302 from a reserved fixture hostname with the app's request guards installed.
   await runInMain(app, ({ session }, port) =>
     session.defaultSession.setProxy({ mode: 'fixed_servers', proxyRules: `http=127.0.0.1:${port}` }),
   fixture.address().port)
 
-  const presenterOpened = app.waitForEvent('window')
   const reply = await main.evaluate(({ outline, source }) => window.tw.talk.present(outline, source, 'presenter'), { outline, source })
   assert.equal(reply.success, true, JSON.stringify(reply))
-  const presenter = await presenterOpened
+  const presenter = await waitForDeckWindow(app, 'presenter')
   presenter.setDefaultTimeout(15_000)
-  await presenter.waitForLoadState('domcontentloaded')
-  const audienceOpened = app.waitForEvent('window')
-  await presenter.evaluate(() => document.getElementById('presenterAudienceApp').click())
-  const audience = await audienceOpened
+  await presenter.locator('#presenterAudienceApp').evaluate(button => button.click())
+  let audience = await waitForDeckWindow(app, 'audience', { session: deckSession(presenter) })
   audience.setDefaultTimeout(15_000)
-  await audience.waitForLoadState('domcontentloaded')
 
   const hiddenBounds = await runInMain(app, ({ BrowserWindow }) => {
     const windows = BrowserWindow.getAllWindows()
@@ -185,14 +184,116 @@ auto_thanks_slide: false
     console.log(`PASS ${label}`, JSON.stringify(p))
   }
 
+  const confirmDormant = async () => {
+    await select('start')
+    await presenter.waitForFunction(() => document.documentElement.dataset.twPageActivity === 'plain' &&
+      document.documentElement.dataset.twPageActivityBridge === '1')
+    await presenter.evaluate(() => {
+      if (typeof window.__twTestActivityPolls === 'number') return
+      window.__twTestActivityPolls = 0
+      for (const name of ['__twPageFollowSlot', '__twLivePageSlot']) {
+        const read = window[name]
+        window[name] = (...args) => { window.__twTestActivityPolls++; return read(...args) }
+      }
+    })
+    const read = () => presenter.evaluate(() => window.__twTestActivityPolls)
+    // Observe a window longer than either interval after their pending idle probes settle.
+    await waitFor('plain slide suspends both presenter slot polls', async () => {
+      const before = await read()
+      await new Promise(resolve => setTimeout(resolve, 650))
+      return (await read()) - before
+    }, calls => calls === 0)
+  }
+
+  const inFrame = (presenting, page, selector) => async code => {
+    const index = await page.locator(selector).evaluate(frame => Array.prototype.indexOf.call(window.frames, frame.contentWindow))
+    return evaluateMain(app, ({ BrowserWindow }, { presenting, index, code }) => {
+      const role = presenting ? /[?&]presenter=1/ : /[?&]audience=1/
+      const win = BrowserWindow.getAllWindows().find(w => role.test(w.webContents.getURL()))
+      const frame = win?.webContents.mainFrame.frames[index]
+      if (!frame || frame.detached) return undefined
+      return frame.executeJavaScript(code, false).catch(() => undefined)
+    }, { presenting, index, code })
+  }
+  const checkFrame = async (id, label) => {
+    await select(id)
+    await presenter.locator('#currentPreview iframe[data-follow-key]').waitFor({ state: 'attached' })
+    const presenterFrame = inFrame(true, presenter, '#currentPreview iframe[data-follow-key]')
+    const audienceFrame = inFrame(false, audience, '.slide.active figure.slide-embed > iframe')
+    await check(label, presenterFrame, audienceFrame)
+    const route = id === 'framed' ? remoteNext : 'about:srcdoc#detail'
+    const action = id === 'framed' ? 'remote-route' : 'widget-route'
+    await presenterFrame(`document.getElementById('${action}').click()`).catch(() => undefined)
+    await waitFor(`${label} navigation`, () => Promise.all([presenterFrame('location.href'), audienceFrame('location.href')]),
+      ([p, a]) => p === route && a === route)
+    await presenterFrame("window.scrollTo({ top: 560, behavior: 'instant' })")
+    await waitFor(`${label} follows after navigation`, () => audienceFrame('scrollY'), value => value === 560)
+    console.log(`PASS ${label} follows navigation and subsequent scrolling`)
+    return { presenterFrame, audienceFrame }
+  }
+
+  await confirmDormant()
+  await checkFrame('widget', 'sandboxed embed wakes from a plain slide')
+  await confirmDormant()
   await select('live')
   const view = (isPresenter, code) => evaluateMain(app, async ({ BrowserWindow }, { isPresenter, code, live }) => {
     const role = isPresenter ? /[?&]presenter=1/ : /[?&]audience=1/
     const win = BrowserWindow.getAllWindows().find(w => role.test(w.webContents.getURL()))
-    const view = win?.contentView.children.find(v => v.webContents?.getURL() === live && v.getVisible())
+    const view = win?.contentView.children.find(v => v.webContents?.getURL().split('#')[0] === live && v.getVisible())
     return view?.webContents.executeJavaScript(code)
   }, { isPresenter, code, live })
   await check('top-level live page', code => view(true, code), code => view(false, code))
+  const checkLiveNavigation = async (label, hash) => {
+    await view(true, `location.hash = ${JSON.stringify(hash)}`)
+    await waitFor(`${label} in-page route`, () => Promise.all([view(true, 'location.hash'), view(false, 'location.hash')]),
+      values => values.every(value => value === '#' + hash))
+    await view(true, "window.scrollTo({ top: 650, behavior: 'instant' })")
+    await waitFor(`${label} scroll after navigation`, () => view(false, 'scrollY'), value => value === 650)
+    console.log(`PASS ${label} in-page navigation and scroll`)
+  }
+  await checkLiveNavigation('native page wakes from a plain slide', 'native-wake')
+
+  const pressDeckKey = (keyCode, modifiers = []) => runInMain(app, ({ BrowserWindow }, { url, keyCode, modifiers }) => {
+    const contents = BrowserWindow.getAllWindows().find(w => w.webContents.getURL() === url)?.webContents
+    if (!contents) throw new Error('The fixture presenter is missing')
+    contents.focus()
+    contents.sendInputEvent({ type: 'keyDown', keyCode, modifiers })
+    contents.sendInputEvent({ type: 'keyUp', keyCode, modifiers })
+  }, { url: presenter.url(), keyCode, modifiers })
+
+  // F5 opens the existing session's audience when it is already paired. Observe
+  // the real command's button action, then verify that the pair still follows.
+  await confirmDormant()
+  await presenter.locator('#presenterAudienceApp').evaluate(button => {
+    button.addEventListener('click', () => { window.__twTestF5OpenedAudience = true }, { once: true })
+  })
+  await pressDeckKey('F5')
+  await presenter.waitForFunction(() => window.__twTestF5OpenedAudience === true)
+  audience = await waitForDeckWindow(app, 'audience', { session: deckSession(presenter) })
+  await audience.locator('.slide.active[data-id="start"]').waitFor()
+  await confirmDormant()
+  await select('live')
+  await check('native page after F5', code => view(true, code), code => view(false, code))
+  await checkLiveNavigation('after F5', 'f5-wake')
+  await confirmDormant()
+  const preRefreshAudience = audience
+  const preRefreshSession = deckSession(presenter)
+  await pressDeckKey('R', [process.platform === 'darwin' ? 'meta' : 'control'])
+  await presenter.waitForURL(url => url.searchParams.has('session') &&
+    url.searchParams.get('session') !== preRefreshSession, { timeout: 45_000 })
+  audience = await waitForDeckWindow(app, 'audience', { session: deckSession(presenter) })
+  await audience.locator('.slide.active[data-id="start"]').waitFor()
+  await waitFor('refresh replaces the old audience', () => preRefreshAudience.isClosed(), Boolean)
+  assert.notEqual(deckSession(presenter), preRefreshSession)
+  assert.equal(deckSession(audience), deckSession(presenter))
+  await confirmDormant()
+  await select('live')
+  await check('native page after Refresh', code => view(true, code), code => view(false, code))
+  await checkLiveNavigation('after Refresh', 'refresh-wake')
+  await confirmDormant()
+  await checkFrame('widget', 'sandboxed embed wakes after F5 and Refresh')
+  await select('live')
+  await check('native page before Interact', code => view(true, code), code => view(false, code))
 
   await presenter.locator('#currentPreview .live-page-interact').click()
   await presenter.waitForFunction(() => window.__twLivePageSlot()?.interact === true)
@@ -230,29 +331,7 @@ auto_thanks_slide: false
 
   for (const [id, label] of [['framed', 'remote iframe in a composed slide'], ['widget', 'sandboxed local HTML widget']]) {
     console.log(`Checking ${label}`)
-    await select(id)
-    await presenter.locator('#currentPreview iframe[data-follow-key]').waitFor({ state: 'attached' })
-    const inFrame = (presenting, page, selector) => async code => {
-      const index = await page.locator(selector).evaluate(frame => Array.prototype.indexOf.call(window.frames, frame.contentWindow))
-      return evaluateMain(app, ({ BrowserWindow }, { presenting, index, code }) => {
-        const role = presenting ? /[?&]presenter=1/ : /[?&]audience=1/
-        const win = BrowserWindow.getAllWindows().find(w => role.test(w.webContents.getURL()))
-        const frame = win?.webContents.mainFrame.frames[index]
-        if (!frame || frame.detached) return undefined
-        return frame.executeJavaScript(code, false).catch(() => undefined)
-      }, { presenting, index, code })
-    }
-    const presenterFrame = inFrame(true, presenter, '#currentPreview iframe[data-follow-key]')
-    const audienceFrame = inFrame(false, audience, '.slide.active figure.slide-embed > iframe')
-    await check(label, presenterFrame, audienceFrame)
-    const route = id === 'framed' ? remoteNext : 'about:srcdoc#detail'
-    const action = id === 'framed' ? 'remote-route' : 'widget-route'
-    await presenterFrame(`document.getElementById('${action}').click()`).catch(() => undefined)
-    await waitFor(`${label} navigation`, () => Promise.all([presenterFrame('location.href'), audienceFrame('location.href')]),
-      ([p, a]) => p === route && a === route)
-    await presenterFrame("window.scrollTo({ top: 560, behavior: 'instant' })")
-    await waitFor(`${label} follows after navigation`, () => audienceFrame('scrollY'), value => value === 560)
-    console.log(`PASS ${label} follows navigation and subsequent scrolling`)
+    const { presenterFrame, audienceFrame } = await checkFrame(id, label)
     if (id === 'framed') {
       const rewritten = remoteRewrite + '?copy=presenter'
       for (const [description, requested, hasLanded] of [
@@ -287,6 +366,17 @@ auto_thanks_slide: false
   const [ps, as] = await waitFor('captured page scroll', readCapture, ([, a]) => a.y === 410)
   assert.deepEqual(ps, as)
   console.log('PASS entire-page capture on a composed slide', ps)
+
+  const sandboxedReply = await main.evaluate(({ outline, source }) => window.tw.talk.present(outline, source, 'window'), { outline, source })
+  assert.equal(sandboxedReply.success, true, JSON.stringify(sandboxedReply))
+  const sandboxedPresentation = await waitForDeckWindow(app, 'standalone')
+  await sandboxedPresentation.waitForFunction(() => document.documentElement.dataset.twPageActivityBridge === '1')
+  const prefs = await evaluateMain(app, ({ BrowserWindow }, url) =>
+    BrowserWindow.getAllWindows().find(w => w.webContents.getURL() === url)?.webContents.getLastWebPreferences()?.sandbox,
+  sandboxedPresentation.url())
+  assert.equal(prefs, true, 'the presentEdit preload ran in a sandboxed renderer')
+  assert.ok(await evaluateMain(app, ({ BrowserWindow }) => BrowserWindow.getAllWindows().every(w => !w.isVisible())))
+  console.log('PASS the sandboxed presentation preload mounts the top-frame activity signal')
 } catch (error) {
   console.error('Paired page scroll failed:', error)
   process.exitCode = 1

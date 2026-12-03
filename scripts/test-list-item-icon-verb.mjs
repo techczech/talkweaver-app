@@ -500,8 +500,13 @@ function assertModelShowsWrite(beforeText, afterText, text, key, where) {
   // Removing a token that stands after braces the compiler would then read as an icon: refused.
   const stacked = '### A\n\n- one {star} {icon=lucide:zap}\n'
   ok(['icon-set-elsewhere', 'cannot-place-here'].includes(refused(stacked, ref('### A'), 0, null)), 'a remove that would leave another icon is refused')
-  // A row that is only its token cannot lose it (the row would stop being a row).
+  // An icon-only point can replace its visible icon, and removal still refuses a content-changing edit.
   eq(refused('### A\n\n- {icon=lucide:zap}\n- two\n', ref('### A'), 0, null), 'cannot-place-here', 'a row made of its token only')
+  const iconOnly = '### A\n\n- {icon=lucide:zap}\n- two\n'
+  eq(set(iconOnly, ref('### A'), 0, K), iconOnly.replace('lucide:zap', 'lucide:star'), 'an icon-only point can replace its visible icon')
+  const draft = '### A\n\n- ** **\n- two\n'
+  eq(refused(draft, ref('### A'), 0, K), 'cannot-place-here', 'an index for a hidden row never retargets the next row')
+  eq(set(draft, ref('### A'), 1, K), draft.replace('- two', '- two {icon=lucide:star}'), 'the next row keeps its index')
   // A row that carries an HTML comment: no new token beside it; an existing one is still edited.
   eq(refused('### A\n\n- one <!-- note -->\n', ref('### A'), 0, K), 'cannot-place-here', 'no new token on a line with a comment')
   eq(set('### A\n\n- one <!-- n --> {icon=lucide:zap}\n', ref('### A'), 0, K), '### A\n\n- one <!-- n --> {icon=lucide:star}\n', 'a token after a comment is replaced in place')

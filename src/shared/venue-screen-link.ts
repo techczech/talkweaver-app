@@ -1,9 +1,17 @@
-/** Read the canonical published handout URL and append the stable venue path. */
-export function venueScreenLinkFromOutline(outline: string): string | null {
+/** Read the canonical published handout URL from the outline frontmatter. */
+export function handoutLinkFromOutline(outline: string): string | null {
   const frontmatter = outline.match(/^---\r?\n([\s\S]*?)\r?\n---/)
   const raw = frontmatter?.[1].match(/^\s*handout_url\s*:\s*(.+?)\s*$/m)?.[1]?.replace(/^['"]|['"]$/g, '')
-  if (!raw) return null
-  return venueScreenLinkFromUrl(raw)
+  if (!raw || !/^https?:\/\//i.test(raw)) return null
+  try {
+    const url = new URL(raw)
+    return url.hostname && !url.username && !url.password ? raw : null
+  } catch { return null }
+}
+
+export function venueScreenLinkFromOutline(outline: string): string | null {
+  const url = handoutLinkFromOutline(outline)
+  return url ? venueScreenLinkFromUrl(url) : null
 }
 
 export function venueScreenLinkFromUrl(raw: string): string | null {

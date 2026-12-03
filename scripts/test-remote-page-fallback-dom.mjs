@@ -35,7 +35,7 @@ try {
   const link=pane.locator('.embed-open-link')
   assert.equal(await link.getAttribute('href'),`${origin}/blocked`)
   assert.equal(await link.getAttribute('target'),'_blank')
-  assert.equal(await link.getAttribute('rel'),'noopener')
+  assert.equal(await link.getAttribute('rel'),'noopener noreferrer')
   assert.ok(await link.isVisible())
   assert.match(await pane.textContent(),/If this page stays blank/)
   assert.ok(await pane.locator('.embed-interact-chip').isVisible())

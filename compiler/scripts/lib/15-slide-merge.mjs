@@ -118,7 +118,9 @@ function blockIdOf(lines, block) {
 // `io` (fileOutlineIO by default) is where outline text is read and written: every outline is read
 // once through it, and each stamped outline is written back only if its current text is still what
 // was read (else that outline lands in `failed`, unchanged).
-export async function mergeDuplicateSlides(vaultRoot, targets, { now = Date.now(), _setSlideId = setSlideId, io = fileOutlineIO } = {}) {
+export async function mergeDuplicateSlides(vaultRoot, targets, {
+  now = Date.now(), _setSlideId = setSlideId, io = fileOutlineIO, versions = listVersions, recordHistory = recordOutlineSave,
+} = {}) {
   if (!Array.isArray(targets) || targets.length === 0) {
     return { ok: false, reason: "no-targets", offending: [] };
   }
@@ -168,8 +170,8 @@ export async function mergeDuplicateSlides(vaultRoot, targets, { now = Date.now(
   if (existingIds.length > 0) {
     // The id with the most recorded ledger versions wins (it carries the richest history);
     // ties break to the lexicographically first id, purely for determinism.
-    canonicalId = existingIds
-      .map((id) => ({ id, n: listVersions(vaultRoot, id).length }))
+    const counts = await Promise.all(existingIds.map(async (id) => ({ id, n: (await versions(vaultRoot, id)).length })));
+    canonicalId = counts
       .sort((a, b) => (b.n - a.n) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))[0].id;
   } else {
     // No copy carries an id — mint a fresh one, guarded against EVERY id already present anywhere
@@ -223,10 +225,10 @@ export async function mergeDuplicateSlides(vaultRoot, targets, { now = Date.now(
       // The lineage record must be the FIRST ledger record of the stamped text: on the app's editor
       // route it is made just before the buffer applies it (before the editor's own save ledgers it).
       let recorded = false;
-      const record = () => {
+      const record = async () => {
         if (recorded) return;
         recorded = true;
-        recordOutlineSave(vaultRoot, absOutline, text, { now, lineageHints });
+        await recordHistory(vaultRoot, absOutline, text, { now, lineageHints });
       };
       if (text !== original) {
         const written = await io.write(absOutline, (current) => {
@@ -235,7 +237,7 @@ export async function mergeDuplicateSlides(vaultRoot, targets, { now = Date.now(
         }, { beforeEditorApply: record });
         if (!written.ok) throw new Error(written.error);
       }
-      record();
+      await record();
       contentByOutline.set(outline, text);
       for (const l of group) {
         if (verified.get(l)) merged.push({ outline, oldId: l.id });

@@ -2054,11 +2054,14 @@ export function collectIconlistNoIcons(slides) {
           (b.type === "feature-list" || b.type === "list") && b.liststyle === "icons" && Array.isArray(b.items);
         const isIconRow = b.type === "iconrow" && Array.isArray(b.nodes);
         if (isForcedIconList || isIconRow) {
-          const items = isIconRow
-            ? b.nodes.filter((n) => n && n.text).map((n) => n.text)
-            : b.items;
-          const overrides = resolveIconOverrides(items, b.iconOverrides, null);
-          if (items.length && !iconlistResolves(items, overrides)) {
+          const headings = isIconRow ? b.nodes.flatMap((node, i) => {
+            const icon = b.iconOverrides?.[i];
+            return node && (node.text || icon) ? [{ text: node.text, icon }] : [];
+          }) : null;
+          const items = headings ? headings.map((node) => node.text) : b.items;
+          const overrides = resolveIconOverrides(items, headings ? headings.map((node) => node.icon) : b.iconOverrides, null);
+          const hasIconOnlyHeading = headings?.some((node) => !node.text && node.icon);
+          if (items.length && !hasIconOnlyHeading && !iconlistResolves(items, overrides)) {
             if (!seen.has(slideId)) {
               seen.add(slideId);
               out.push(`iconlist-no-icons:${slideId}`);

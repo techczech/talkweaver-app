@@ -103,6 +103,8 @@ export type IconVerbResult =
  * (spec docs/plans/cloudflare-setup-in-app, D7 and the "not ready" table). Fixed sentences only.
  */
 export type PublishReplyExtras = {
+  /** A desktop publish copied its confirmed public URL to the system clipboard. */
+  linkCopied?: boolean
   /** Publishing could not start: what is missing and the one button that fixes it (the sheet). */
   notReady?: PublishNotReady
   /** Main's qualified source for the failed Run, retained only for its recovery action. */
@@ -1118,9 +1120,10 @@ const api = {
     selectedThumbnail: (
       outlinePath: string,
       content: string,
-      slideId: string
+      slideId: string,
+      scratchpad?: true
     ): Promise<{ slideId: string; url: string } | null> =>
-      ipcRenderer.invoke('talk:selected-thumbnail', outlinePath, content, slideId),
+      ipcRenderer.invoke('talk:selected-thumbnail', outlinePath, content, slideId, scratchpad),
     // ADR-0032 §6: the CURRENT slide (by {id}) rendered from `outline` with `layout` (and option
     // choices) applied — a picture for the picker / Inspector. Writes nothing; cached by content.
     // The answer says what happened: a picture, the layout cannot take the slide (grey), a bad

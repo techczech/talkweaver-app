@@ -5,12 +5,15 @@
 // area (Insert whole slide, Insert visual only with its chooser, the placement note, Change place), the Inserted note,
 // Compare side by side, and that nothing but the two Insert buttons asks the workspace to insert.
 import assert from 'node:assert/strict'
-import { mkdtempSync, writeFileSync, rmSync } from 'node:fs'
+import { mkdtempSync, writeFileSync, rmSync, statSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { tmpdir } from 'node:os'
 import { build } from 'esbuild'
 import { chromium } from 'playwright'
+import { markSlidePreviewHtml } from '../src/shared/slide-preview.ts'
+import { fileProposals } from '../src/shared/sketch-proposals.ts'
+import { prepareSource } from '../compiler/scripts/lib/08-source-adapters.mjs'
 
 const root = resolve(import.meta.dirname, '..')
 const scratch = mkdtempSync(join(tmpdir(), 'tw-scratchpad-dom-'))
@@ -72,6 +75,25 @@ window.proposedFixture = () => {
   ] }
   emit()
 }
+window.agentProposalFixture = (draft, proposals, pictures) => {
+  const batch = { source: 'sketch', at: at(50) }
+  window.slidePictures = pictures
+  snap = { groups: [], notices: [], items: [
+    file('garden', 'agent-proposal-garden.md', 'sketch', 50,
+      { title: 'Garden plans', contentText: draft, hasFileProposals: true, sketchPreview: proposals[0].markdown }),
+    ...proposals.map((proposal, i) => {
+      const candidate = slide('garden-' + i, proposal.title, 'Garden plans', 50, { kind: 'proposed', batch, sourceSketchTitle: 'Garden plans' })
+      return { ...candidate, slide: { ...candidate.slide, markdown: proposal.markdown, fileProposal: { after: proposal.after }, sketchFile: 'agent-proposal-garden.md' } }
+    })
+  ] }
+  emit()
+}
+const renderSlidePicture = async markdown => window.slidePictures?.[markdown] ?? null
+window.reviewedSketchFixture = () => {
+  snap = { groups: [], notices: [], items: [file('garden', 'garden.md', 'sketch', 50,
+    { title: 'Reviewed garden', sketchUses: [{ key: 'aside', at: at(50), ids: [] }] })] }
+  emit()
+}
 window.selectionFixture = () => {
   snap = { groups: [{ id: 'g1', name: 'Opening' }], notices: [], items: [
     slide('old', 'Run oldest', 'Talk', 10), slide('hidden', 'Outside search', 'Talk', 45),
@@ -97,7 +119,7 @@ const ROWS = [{ line: 5, level: 2, title: 'Reading', no: 3 }, { line: 8, level: 
 function useFakeInsert() {
   const [chosen, setChosen] = React.useState(null)
   return {
-    place: chosen ?? { kind: 'after', line: 8, title: ROWS[1].title }, chosen: chosen !== null, caretInBody: true,
+    place: chosen ?? { kind: 'after', line: 8, title: ROWS[1].title }, chosen: chosen !== null, proposalPlaceChosen: chosen !== null, caretInBody: true,
     rows: () => ROWS, numberAt: (line) => ROWS.find((r) => r.line === line)?.no ?? null,
     choose: (place) => setChosen(place), busy: false,
     hasSlideTitled: (title) => ROWS.some((r) => r.title === title) && !window.undone,
@@ -123,7 +145,7 @@ function App() {
       <RightColumnTabs guideUp={false} hasTalk scratchpad active="scratchpad" onSelect={() => {}} onCloseGuide={() => {}} />
       <div ref={setDockHost} className="sp-dock-host" />
     </aside>}
-    <ScratchpadPanel dockHost={dockHost} data={data} layoutApi={layoutApi} registerActions={(a) => { actions.current = a }} onOpenSlideBrowser={() => window.calls.push('browser')} insert={insert} /></div>
+    <ScratchpadPanel dockHost={dockHost} data={data} layoutApi={layoutApi} registerActions={(a) => { actions.current = a }} onOpenSlideBrowser={() => window.calls.push('browser')} insert={insert} renderSlidePicture={window.slidePictures ? renderSlidePicture : undefined} /></div>
 }
 createRoot(document.getElementById('root')).render(<App />)`,
       sourcefile: 'scratchpad-dom.tsx', loader: 'tsx', resolveDir: root
@@ -606,6 +628,76 @@ createRoot(document.getElementById('root')).render(<App />)`,
     assert.match(compared, /Visible point/)
     assert.doesNotMatch(compared, /:::|Notes only/)
     await page.getByRole('button', { name: /Back to the list/ }).click()
+  })
+  await step('file proposals are grouped with pictures and offer single, selected and whole-file adds', async () => {
+    const draft = '# Garden plans\n\n### Repair the beds\n{iconlist}\n\n- Ask for volunteers\n\n### Share the tools\n\n- Keep a sign-out sheet'
+    const proposals = fileProposals(draft, 'agent-proposal-garden.md')
+    const picture = 'data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 width=%2216%22 height=%229%22/%3E'
+    const pictures = Object.fromEntries(proposals.map(slide => [slide.markdown, picture]))
+    if (shots) {
+      // Use the real compiler to supply the pictures for the visual record, with a synthetic talk design.
+      const deck = await browser.newPage({ viewport: { width: 1280, height: 720 } })
+      try {
+        for (const [i, slide] of proposals.entries()) {
+          const source = '---\ntitle: Garden plans\noutline_version: 2\npalette: bold\nauto_title_slide: false\nauto_thanks_slide: false\n---\n\n' +
+            slide.markdown.replace('\n', ' {id=spv01}\n')
+          const outline = join(scratch, 'garden-outline.md')
+          writeFileSync(outline, source)
+          const model = await prepareSource(outline, source, 'garden', statSync(outline))
+          const html = join(scratch, `garden-${i}.html`)
+          writeFileSync(html, markSlidePreviewHtml(model.fullHtml))
+          await deck.goto(pathToFileURL(html).href + '#spv01')
+          await deck.locator('#stage > .slide.active[data-id="spv01"]').waitFor()
+          await deck.evaluate(() => document.fonts.ready)
+          pictures[slide.markdown] = 'data:image/png;base64,' + (await deck.locator('#stage').screenshot()).toString('base64')
+        }
+      } finally { await deck.close() }
+    }
+    const rect = page.viewportSize()
+    await page.evaluate(([draft, proposals, pictures]) => window.agentProposalFixture(draft, proposals, pictures), [draft, proposals, pictures])
+    await page.getByRole('tab', { name: 'Proposed slides 2' }).click()
+    await page.waitForFunction(() => [...document.querySelectorAll('.sp-card img')].filter(img => img.naturalWidth > 0).length === 2)
+    const group = page.locator('.sp-section', { hasText: 'Garden plans' })
+    assert.equal(await group.locator('.sp-card').count(), 2)
+    await group.getByRole('button', { name: 'Repair the beds', exact: true }).click()
+    await page.getByRole('button', { name: 'Change place', exact: true }).click()
+    await page.getByRole('dialog', { name: 'Change place', exact: true }).getByRole('button', { name: /Where it does not help/ }).click()
+    assert.match(await page.locator('.sp-place-rule').innerText(), /Uses this place for the proposed slides/)
+    await page.getByRole('button', { name: 'Follow the cursor' }).click()
+    await group.getByRole('button', { name: 'Add Repair the beds to the talk', exact: true }).click()
+    assert.deepEqual(await page.evaluate(() => window.inserts.at(-1)), ['batch', 'garden-0'])
+    await page.getByLabel('Select Repair the beds').check()
+    await page.getByLabel('Select Share the tools').check()
+    await page.getByRole('button', { name: 'Change place', exact: true }).waitFor()
+    await page.getByRole('button', { name: 'Add 2 to the talk', exact: true }).click()
+    assert.deepEqual(await page.evaluate(() => window.inserts.at(-1)), ['batch', 'garden-0', 'garden-1'])
+    await group.getByRole('button', { name: 'Add all slides from Garden plans' }).click()
+    assert.deepEqual(await page.evaluate(() => window.inserts.at(-1)), ['batch', 'garden-0', 'garden-1'])
+    if (shots) {
+      await page.setViewportSize({ width: 1200, height: 780 })
+      await page.getByRole('button', { name: 'Dock to the right' }).click()
+      await page.waitForFunction(() => [...document.querySelectorAll('.sp-panel--docked .sp-card img')].filter(img => img.naturalWidth > 0).length === 2)
+      await page.locator('.sp-panel--docked').screenshot({ path: join(shots, 'after.png') })
+    }
+    await page.getByRole('tab', { name: 'Sketches 1' }).click()
+    await page.waitForFunction(() => document.querySelector('.sp-card[data-sketch-file] img')?.naturalWidth > 0)
+    assert.equal(await page.locator('.sp-sketch-excerpt').count(), 0)
+    if (shots) await page.locator('.sp-panel--docked').screenshot({ path: join(shots, 'sketch-after.png') })
+    await page.getByRole('button', { name: 'Garden plans', exact: true }).click()
+    await page.getByRole('button', { name: 'View proposed slides' }).click()
+    assert.equal(await page.getByRole('tab', { name: 'Proposed slides 2' }).getAttribute('aria-selected'), 'true')
+    if (shots) {
+      await page.getByRole('button', { name: 'Float', exact: true }).click()
+      await page.setViewportSize(rect)
+    }
+    await page.locator('.sp-tabs button').first().click()
+  })
+  await step('a review with no inserted IDs has a reviewed sketch label', async () => {
+    await page.evaluate(() => window.reviewedSketchFixture())
+    await page.getByRole('tab', { name: 'Sketches 1' }).click()
+    const reviewed = page.getByRole('button', { name: 'Reviewed garden', exact: true })
+    assert.match(await reviewed.innerText(), /Reviewed for slides/)
+    await page.getByRole('tab', { name: 'All 1' }).click()
   })
   await step('the docked panel keeps selection and placement visible while arranging a batch', async () => {
     await page.getByRole('button', { name: 'Dock to the right' }).click()

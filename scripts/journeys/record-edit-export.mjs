@@ -13,6 +13,7 @@ import { standInTranscript, joinChange, JOIN_SLIDE } from './stand-in.mjs'
 import { keptOnFrames, parseSrt, parseVtt, expectedChaptersOf, captionWordsMatch } from './video-checks.mjs'
 import { savedNoteMeasured, savedNoteKnownFault, sentenceNotReached } from './could-not-allowed.mjs'
 import { SECTION_OF } from './talk.mjs'
+import { putBackRecordingSlideStarts } from './recording-slide-starts.mjs'
 const { slideRows, editorWords, slideVisits } = await import('../../src/shared/recording-editor.ts')
 const { emptyEdits } = await import('../../src/shared/recording-edits.ts')
 import { openTalkByTitle } from '../../e2e/lib/talklist.mjs'
@@ -799,16 +800,8 @@ try {
     const k = slideVisits(marks).findIndex((v) => v.slideId === JOIN_SLIDE && v.change === change)
     if (k < 1) throw new Error(`precondition: no slide visit for ${JOIN_SLIDE} at change ${change} (visits ${JSON.stringify(slideVisits(marks).map((v) => [v.slideId, v.change]))})`)
     const tools = await openStudio(id)
-    await tools.locator('[data-edit-video]').click(); await tools.waitForSelector('[data-recording-editor] [data-row]', { timeout: 30000 })
-    // Put back every moved slide start, one at a time, each waited for on disk (savedEdits) and on screen.
-    const putBack = tools.getByRole('button', { name: 'Put back', exact: true })
-    for (let i = 0, n = (sidecar(id).boundaries || []).length + 2; i < n && await putBack.count(); i++) {
-      const left = await putBack.count()
-      await putBack.first().click(); await savedEdits(tools, id)
-      await tools.waitForFunction((left) => [...document.querySelectorAll('button')].filter((b) => b.textContent.trim() === 'Put back').length < left, left, { timeout: 10000 })
-    }
-    const still = { boundaries: sidecar(id).boundaries || [], putBack: await putBack.count(), moved: await tools.locator('.tre-moved').count() }
-    if (still.boundaries.length || still.putBack || still.moved) throw new Error(`precondition: moved slide starts not put back: ${JSON.stringify(still)}`)
+    await tools.locator('[data-edit-video]').click()
+    await putBackRecordingSlideStarts(tools, () => sidecar(id), () => savedEdits(tools, id))
     const row = tools.locator(`[data-recording-editor] .tre-row[data-row="${k}"]`)
     const shownSlide = await row.getAttribute('data-slide', { timeout: 10000 }).catch(() => null)
     if (shownSlide !== JOIN_SLIDE) throw new Error(`precondition: row ${k} shows slide ${shownSlide}, not ${JOIN_SLIDE}`)

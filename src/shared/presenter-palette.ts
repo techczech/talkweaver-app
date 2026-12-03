@@ -81,6 +81,7 @@ export const PRESENTER_PALETTE: Group[] = [
     { id: 'first', name: 'First slide', icon: 'chevron-first', shortcut: 'presenter.first', controls: ['#presenterFirst'] },
     { id: 'last', name: 'Last slide', icon: 'chevron-last', shortcut: 'presenter.last', controls: ['#presenterLast'] },
     { id: 'outline', name: 'Outline', icon: 'list-tree', shortcut: 'presenter.overview', controls: ['#outlineBtn', '#viewOutline'] },
+    { id: 'look-ahead', name: 'Look ahead', icon: 'binoculars', shortcut: 'presenter.look-ahead', controls: ['#presenterLookAhead', '#viewLookAhead'], words: ['private', 'browse', 'rehearse'] },
     { id: 'grid-card', name: 'Go to card on a grid slide', icon: 'layout-grid', shortcut: 'presenter.grid-child', controls: ['#moreGridCard'] },
     { id: 'embed', name: 'Interact with embedded page', icon: 'mouse-pointer-click', shortcut: 'presenter.embed', controls: ['#moreEmbed'] }
   ]],
@@ -101,7 +102,7 @@ export const PRESENTER_PALETTE: Group[] = [
   ['Live', [
     { id: 'live', name: 'Go live or end live session', icon: 'radio', shortcut: 'presenter.live', controls: ['#liveGoButton', '#presenterEndLive', '#presenterGoLive'], needs: LIVE_BRIDGE },
     { id: 'audience', name: 'Open audience window', icon: 'monitor-up', shortcut: 'presenter.audience', controls: ['#presenterAudienceApp'] },
-    { id: 'join-link', name: 'Show join link and venue screen', icon: 'scan-qr-code', controls: ['#liveShowJoin'] },
+    { id: 'join-link', name: 'Show audience links', icon: 'scan-qr-code', controls: ['#liveShowJoin'] },
     { id: 'copy-venue-link', name: 'Copy venue-screen link', icon: 'link', controls: ['#liveCopyVenueLink'] },
     { id: 'allow-questions', name: 'Allow slide questions', icon: 'message-circle-question-mark', controls: ['#liveAllowQuestions'], needs: LIVE_BRIDGE, words: ['pause', 'phones', 'audience'] },
     { id: 'allow-reactions', name: 'Allow slide reactions', icon: 'smile-plus', controls: ['#liveAllowReactions'], needs: LIVE_BRIDGE, words: ['pause', 'phones', 'audience'] },

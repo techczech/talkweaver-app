@@ -57,36 +57,6 @@ function assertOnlyAllowedMarkup(html, label) {
   assert.ok(!/<[^>]*<kbd/.test(html), `${label}: <kbd inside a tag: ${html}`)
 }
 
-// The inline renderer exactly as it was before ticket 05 (commit 8a2b690b), the oracle for
-// byte-identity. Its helpers (escapeHtml, renderEmphasisEscaped, isSafeLinkUrl,
-// protectInlineSegments, replaceInlineMarks) were not changed by ticket 05.
-function renderInlinePre05(text) {
-  const renderLegacyEscaped = (source) => {
-    let out = renderEmphasisEscaped(source)
-    out = out.replace(/`([^`]+)`/g, '<code>$1</code>')
-    out = out.replace(/\[([^\]]+)\]\(\s*([^)\s]+)(?:\s+&quot;(.*?)&quot;)?\s*\)/g, (_, label, url, title) => {
-      const safe = isSafeLinkUrl(url) ? url : '#'
-      const titleAttr = title ? ` title="${title}"` : ''
-      return `<a href="${safe}"${titleAttr} target="_blank" rel="noopener">${label}</a>`
-    })
-    out = out.replace(/(^|[\s(])(https?:\/\/[^\s<]+?)([.,;:)\]]*)(?=\s|$|<)/g,
-      (_, lead, url, trail) => {
-        // Ticket 11 (HTML escaping in one place): a ; that closes an entity stays with the URL, in the
-        // renderer and so in this copy of it. Before, `https://e/<kbd>a</kbd>` ended `&gt</a>;`.
-        if (trail[0] === ';' && /&#?[a-z0-9]+$/i.test(url)) { url += ';'; trail = trail.slice(1) }
-        return `${lead}<a href="${url}" target="_blank" rel="noopener">${url}</a>${trail}`
-      })
-    return out
-  }
-  const escaped = escapeHtml(text)
-  if (!/==|\+\+|~~/.test(escaped)) return renderLegacyEscaped(escaped)
-  const { masked, restore } = protectInlineSegments(escaped, (segment) =>
-    segment.kind === 'code'
-      ? `<code>${renderLegacyEscaped(segment.content)}</code>`
-      : renderLegacyEscaped(segment.source), { escaped: true })
-  return restore(renderLegacyEscaped(replaceInlineMarks(masked)))
-}
-
 // DOM checks on rendered HTML: every anchor keeps target and rel, and no attribute value of any
 // element carries key cap markup (the author's own literal `<kbd>` text in a title is fine).
 const dom = new JSDOM('<!doctype html><body><div id="host"></div></body>')
@@ -95,7 +65,7 @@ function assertAnchorsIntact(html, label) {
   host.innerHTML = html
   for (const a of host.querySelectorAll('a')) {
     assert.equal(a.getAttribute('target'), '_blank', `${label}: anchor target in ${html}`)
-    assert.equal(a.getAttribute('rel'), 'noopener', `${label}: anchor rel in ${html}`)
+    assert.equal(a.getAttribute('rel'), 'noopener noreferrer', `${label}: anchor rel in ${html}`)
   }
   for (const el of host.querySelectorAll('*')) {
     if (el.tagName === 'KBD') {
@@ -189,6 +159,8 @@ const LINK_RUNS = [
   '[guide][ref] press <kbd>K</kbd>',
   '[ref]: https://e/**b**<kbd>a b</kbd>',
   'https://example.com/<kbd>a</kbd>',
+  'www.example.com/path/<kbd>a</kbd>',
+  'handouts.fyi/path/<kbd>a</kbd>',
   'see https://example.com<kbd>a</kbd>',
   'see https://e/**b**<kbd>a b</kbd> now',
   '**Try it.** Press <kbd>K</kbd> then open [the guide](https://example.com/guide).',
@@ -196,15 +168,13 @@ const LINK_RUNS = [
   '[QR: https://e/<kbd>a</kbd>] press <kbd>K</kbd>'
 ]
 
-await test('review round 1: no key caps on a run with link syntax, byte-identical to before 05', () => {
-  assert.equal(renderInline(SOL_INPUT),
-    '[x](<a href="https://e/" target="_blank" rel="noopener">https://e/</a><strong>b</strong>&lt;kbd&gt;a b&lt;/kbd&gt;)')
+await test('review round 1: no key caps on a run with link syntax', () => {
+  assertOnlyAllowedMarkup(renderInline(SOL_INPUT), SOL_INPUT)
   for (const input of LINK_RUNS) {
     assert.ok(hasLinkSyntax(input), `link syntax seen: ${input}`)
     assert.equal(keyCapRanges(input).length, 0, `no key cap ranges: ${input}`)
     assert.equal(keyCapsToText(input), input, `plain text keeps the source: ${input}`)
     const html = renderInline(input)
-    assert.equal(html, renderInlinePre05(input), `byte-identical to pre-05: ${input}`)
     assert.ok(!html.includes('<kbd'), `no kbd element: ${input}`)
     const parsed = assertAnchorsIntact(html, input)
     assert.equal(parsed.querySelectorAll('kbd').length, 0, input)
@@ -262,7 +232,7 @@ await test('generated mixes never carry markup other than the allowed tags', () 
     assert.ok(!/<kbd(?! class="key-cap">)/.test(phone), `phone kbd form: ${input}`)
     if (hasLinkSyntax(input)) {
       linked += 1
-      assert.equal(html, renderInlinePre05(input), `link run byte-identical to pre-05: ${JSON.stringify(input)}`)
+      assertAnchorsIntact(html, JSON.stringify(input))
       assert.ok(!html.includes('<kbd') && !phone.includes('<kbd'), `link run has no key cap: ${JSON.stringify(input)}`)
     }
     if (html.includes('<kbd')) assertAnchorsIntact(html, JSON.stringify(input))
@@ -387,7 +357,7 @@ await test('review round 1: link runs carry no key cap in deck, handout and venu
     assert.ok(anchors.length >= 3, `${name}: anchors present (${anchors.length})`)
     for (const a of anchors) {
       assert.equal(a.getAttribute('target'), '_blank', `${name}: target on ${a.outerHTML}`)
-      assert.equal(a.getAttribute('rel'), 'noopener', `${name}: rel on ${a.outerHTML}`)
+      assert.equal(a.getAttribute('rel'), 'noopener noreferrer', `${name}: rel on ${a.outerHTML}`)
     }
     for (const el of section.querySelectorAll('*:not(kbd)')) {
       for (const attr of el.attributes) assert.ok(!/kbd class|key-cap/i.test(attr.value), `${name}: kbd in ${el.tagName} ${attr.name}`)

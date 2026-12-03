@@ -1,3 +1,4 @@
+import { displayWebAddress } from './address-display.mjs';
 // Resource inventory over compiler HTML only. Never inspect embedded documents or fetch metadata.
 import { escapeHtml } from './00-html.mjs';
 import { parseVideoEmbed } from './image-line-rules.mjs';
@@ -31,7 +32,7 @@ function remoteUrl(href) {
   try { return new URL(href); } catch { return null; }
 }
 const fallback = (url, video = false) => {
-  const address = url.host.replace(/^www\./i, '') + (url.pathname === '/' ? '' : url.pathname);
+  const address = displayWebAddress(url.href);
   const player = /^(?:www\.)?(?:youtube(?:-nocookie)?\.com|youtu\.be|(?:player\.)?vimeo\.com)$/i.test(url.hostname) ? parseVideoEmbed(url.href) : null;
   if (player) return `${player.kind === 'youtube' ? 'YouTube' : 'Vimeo'} video ${player.id}`;
   return video ? `Video: ${address}` : address;

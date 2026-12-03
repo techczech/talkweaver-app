@@ -1,3 +1,4 @@
+import { displayWebAddress } from './address-display.mjs';
 // =============================================================================
 // POLL FRAME — the ONE rendering of an authored poll: at rest (compiled into the slide) and live
 // (the projection, the presenter's current-slide preview, the Quick poll popup).
@@ -214,7 +215,7 @@ function pollFrameRenderBoard(options, board, live) {
 function pollFrameRenderBoardJoin(join, big) {
   const shortUrl = typeof join?.shortUrl === "string" ? join.shortUrl : "";
   if (!shortUrl) return "";
-  const written = shortUrl.replace(/^https?:\/\//, "").replace(/\/$/, "");
+  const written = displayWebAddress(shortUrl);
   const qr = typeof join.qrSvg === "string" && join.qrSvg.startsWith("<svg") ? `<span class="poll-frame-board-qr">${join.qrSvg}</span>` : "";
   const label = `<span class="poll-frame-board-join-label">Add a card: open the link or scan</span><span class="poll-frame-board-join-url">${pollFrameEscape(written)}</span>`;
   return big
@@ -224,7 +225,7 @@ function pollFrameRenderBoardJoin(join, big) {
 
 // The foot's lead and chip for a live board, by state: open, closed to new cards, frozen (final).
 function pollFrameBoardFoot(live, join) {
-  const written = typeof join?.shortUrl === "string" && join.shortUrl ? join.shortUrl.replace(/^https?:\/\//, "").replace(/\/$/, "") : "";
+  const written = typeof join?.shortUrl === "string" && join.shortUrl ? displayWebAddress(join.shortUrl) : "";
   const total = Number.isSafeInteger(live.cardCount) ? live.cardCount : 0;
   const cards = `${total} card${total === 1 ? "" : "s"}`;
   if (live.frozen) {
@@ -298,7 +299,7 @@ function pollFrameRenderJoin(join) {
   if (!shortUrl) {
     return "";
   }
-  const written = shortUrl.replace(/^https?:\/\//, "").replace(/\/$/, "");
+  const written = displayWebAddress(shortUrl);
   const qr = typeof join.qrSvg === "string" && join.qrSvg.startsWith("<svg") ? `<div class="poll-frame-qr">${join.qrSvg}</div>` : "";
   return `<aside class="poll-frame-join">${qr}<p class="poll-frame-join-url">${pollFrameEscape(written)}</p></aside>`;
 }
@@ -367,7 +368,7 @@ export function pollFrameRuntimeSource() {
     `const POLL_JOIN_PLACEHOLDER = ${JSON.stringify(POLL_JOIN_PLACEHOLDER)};`,
     `const EYEBROW_QUESTION = ${JSON.stringify(EYEBROW_QUESTION)};`,
     `const EYEBROW_RESULTS = ${JSON.stringify(EYEBROW_RESULTS)};`,
-    ...[pollFrameEscape, pollFrameIsMatrix, pollFrameInstruction, pollFrameLetter, pollFrameRenderOptions, pollFrameRenderMatrix,
+    ...[displayWebAddress, pollFrameEscape, pollFrameIsMatrix, pollFrameInstruction, pollFrameLetter, pollFrameRenderOptions, pollFrameRenderMatrix,
       pollFrameRenderResponses, pollFrameRenderBoard, pollFrameRenderBoardJoin, pollFrameBoardFoot, pollFrameFitBoard, pollFrameRenderAnswers, pollFrameRenderJoin, renderPollFrame].map((fn) => fn.toString()),
   ].join("\n");
 }

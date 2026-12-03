@@ -73,7 +73,7 @@ export const PRESENTER_CONTROLS: PresenterControl[] = [
   // still reaches the same command.
   { id: 'liveGoButton', name: 'Go live', icon: 'radio', shortcut: 'presenter.live', preload: 'live' },
   { id: 'presenterAudienceApp', name: 'Open audience window', icon: 'monitor-up', shortcut: 'presenter.audience' },
-  { id: 'liveShowJoin', name: 'Show join link and venue screen', icon: 'scan-qr-code', preload: 'live' },
+  { id: 'liveShowJoin', name: 'Show audience links', icon: 'scan-qr-code', preload: 'live' },
   { id: 'liveCopyVenueLink', name: 'Copy venue-screen link', icon: 'link', preload: 'live' },
   // From phones · this talk (ADR-0027 amendment, 2026-09-29): two switches, on by default and kept
   // per talk. Each names what phones show while it is on; the template writes the sub-line.
@@ -102,6 +102,7 @@ export const PRESENTER_CONTROLS: PresenterControl[] = [
   // highlight, clear highlights. Then keyboard shortcuts and all commands.
   { id: 'notesPlacementBtn', name: 'Notes placement and scrolling', icon: 'notebook-text' },
   { id: 'viewOutline', name: 'Outline', icon: 'list-tree', shortcut: 'presenter.overview' },
+  { id: 'viewLookAhead', name: 'Look ahead', icon: 'binoculars', shortcut: 'presenter.look-ahead' },
   { id: 'viewFontDown', name: 'Slide text smaller', icon: 'a-arrow-down', shortcut: 'presenter.font-smaller' },
   { id: 'viewFontUp', name: 'Slide text larger', icon: 'a-arrow-up', shortcut: 'presenter.font-larger' },
   { id: 'viewReveal', name: 'Reveal mode', icon: 'layers', shortcut: 'presenter.reveal' },
@@ -115,6 +116,8 @@ export const PRESENTER_CONTROLS: PresenterControl[] = [
   { id: 'notesWpmFaster', name: 'Notes scroll faster', icon: 'plus', iconOnly: true },
   // Over the slide: go-live panel, instant strip, composers, poll panel
   { id: 'liveGoPanelClose', name: 'Hide the join link', icon: 'x', iconOnly: true },
+  { id: 'liveJoinCopy', name: 'Copy audience link' },
+  { id: 'presentHandoutCopy', name: 'Copy handout link' },
   { id: 'liveVenueCopy', name: 'Copy venue-screen link', icon: 'copy' },
   { id: 'presenterInstantBack', name: 'Back to slide', icon: 'undo-2', shortcut: 'presenter.instant-return' },
   { id: 'instantClose', name: 'Close instant slide', icon: 'x', iconOnly: true },
@@ -139,6 +142,7 @@ export const PRESENTER_CONTROLS: PresenterControl[] = [
   // label; Focus and Highlight show pressed while on), "…" More, then the edit pencil (the edit
   // bridge mounts it, below). The bar collapses by n1-n3 (fitBottomBar in the template).
   { id: 'outlineBtn', name: 'Outline', icon: 'list-tree', shortcut: 'presenter.overview' },
+  { id: 'presenterLookAhead', name: 'Look ahead', icon: 'binoculars', shortcut: 'presenter.look-ahead' },
   { id: 'presenterPrev', name: 'Previous', icon: 'arrow-left', shortcut: 'presenter.previous' },
   { id: 'presenterNext', name: 'Next', icon: 'arrow-right', iconAfter: true, shortcut: 'presenter.next' },
   { id: 'skipNextBtn', name: 'Skip next slide', icon: 'skip-forward', iconOnly: true, shortcut: 'presenter.skip' },

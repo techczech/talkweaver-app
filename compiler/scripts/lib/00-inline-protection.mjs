@@ -95,21 +95,60 @@ export function markdownLinkAt(source, from) {
   };
 }
 
-// `escaped`: the source is already HTML-escaped, so a ; that closes an entity (&#39;) is part of the URL.
-// Raw source keeps the plain rule: a trailing ; is punctuation (`?q=art&exact;` links to `q=art&exact`).
-export function bareUrlAt(source, from, { escaped = false } = {}) {
-  const prefix = source.slice(from, from + 8).toLowerCase();
-  if (!prefix.startsWith("http://") && !prefix.startsWith("https://")) return null;
-  if (from > 0 && !/[\s(]/.test(source[from - 1])) return null;
-  let to = from;
-  while (to < source.length && !/[\s<]/.test(source[to])) to += 1;
-  const candidate = source.slice(from, to);
-  let trailing = candidate.match(/[.,;:)\]]+$/)?.[0] ?? "";
-  if (escaped && trailing[0] === ";" && /&#?[a-z0-9]+$/i.test(candidate.slice(0, candidate.length - trailing.length))) trailing = trailing.slice(1);
-  to -= trailing.length;
-  if (to <= from) return null;
-  const url = source.slice(from, to);
-  return { kind: "url", from, to, source: url, url };
+// Kept self-contained for the Markmap runtime. The bare-host allowlist is deliberately
+// conservative where a real suffix doubles as prose or a common source-file extension.
+export function bareUrlAt(source, from, { escaped = false, fuzzy = true } = {}) {
+  const before = source[from - 1] || "";
+  if (/[\p{L}\p{N}@.:\/-]/u.test(before)) return null;
+  const ch = source[from];
+  if (!/[a-z0-9]/i.test(ch ?? "")) return null;
+  const rest = source.slice(from);
+  const explicit = /^(?:https?:\/\/|mailto:)/i.test(rest);
+  if (!explicit && !fuzzy) return null;
+  const email = !explicit && /^[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@/i.exec(rest)?.[0];
+  const host = explicit ? null : /^(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,63}(?!\.[a-zA-Z0-9-])(?=[:/?#.,;!?)\]>"'’”\s*_`]|$)/.exec(rest.slice(email?.length || 0))?.[0];
+  if (!explicit && !host) return null;
+  if (host && !host.startsWith("www.") &&
+      !/\.(?:ac|ai|at|au|be|br|ca|ch|cn|cz|de|dk|ee|es|eu|fi|fr|gr|hk|hu|ie|il|io|is|it|jp|kr|li|lt|lu|lv|me|mx|nl|no|nz|pt|ro|se|sg|sk|tr|tw|ua|uk|us|za|app|art|blog|cloud|com|dev|edu|fyi|gov|info|int|mil|museum|name|net|online|org|site|social|store|tech|travel|wiki|xyz)$/.test(host)) return null;
+  let candidate = email ? email + host : host;
+  if (explicit) {
+    // Previously linked addresses can include a literal quote. The anchor renderer escapes
+    // it in both the destination and label. A quote opening a newly recognised link delimits it.
+    candidate = rest.match(before === '"' ? /^[^\s<>"`\u0000-\u001f\u007f]+/ : /^[^\s<>`\u0000-\u001f\u007f]+/)?.[0];
+  } else if (/^[:/?#]/.test(rest.slice(host.length))) {
+    candidate = rest.match(/^[^\s<>"`*\u0000-\u001f\u007f]+/)?.[0];
+  }
+  let text = candidate || "";
+  let quotedWithApostrophe = before === "'";
+  for (;;) {
+    const trimmed = text.replace(/[.,;:?!’”\]]+$/, "");
+    if (escaped && text[trimmed.length] === ";" && /&#?[a-z0-9]+$/i.test(trimmed)) text = trimmed + ";";
+    else text = trimmed;
+    const last = text.at(-1);
+    // Straight apostrophes can end a URL path. Treat one as prose only when an opener
+    // precedes the address, and keep any other apostrophes in the destination.
+    if (last === ")" && (text.match(/\)/g)?.length ?? 0) > (text.match(/\(/g)?.length ?? 0) ||
+        last === '"' && (text.split('"').length - 1) % 2 !== 0 ||
+        last === "'" && quotedWithApostrophe) {
+      if (last === "'") quotedWithApostrophe = false;
+      text = text.slice(0, -1);
+      continue;
+    }
+    const marker = text.match(/(?:\*+|__?|==|~~|\+\+)$/)?.[0];
+    if (!marker) break;
+    if (marker.startsWith("*")) {
+      text = text.slice(0, -marker.length);
+      continue;
+    }
+    const prefix = source.slice(source.lastIndexOf("\n", from - 1) + 1, from);
+    const open = prefix.lastIndexOf(marker);
+    if (open < 0 || /\s/.test(prefix[open + marker.length] ?? "") ||
+        /[\w]/.test(prefix[open - 1] ?? "") || prefix[open - 1] === marker[0]) break;
+    text = text.slice(0, -marker.length);
+  }
+  if (!text || (explicit && !/^(?:https?:\/\/[^/?#]|mailto:[^@\s]+@[^@\s.]+\.[^@\s]+)/i.test(text))) return null;
+  const url = explicit ? text : email ? "mailto:" + text : "https://" + text;
+  return { kind: "url", from, to: from + text.length, source: text, url };
 }
 
 /**
@@ -186,7 +225,10 @@ const LINK_SYNTAX_RE = /\]\s*[(\[:]|<[A-Za-z][A-Za-z0-9+.-]*:|https?:\/\/|\[QR:/
 
 /** Whether an inline run carries link syntax (see LINK_SYNTAX_RE). */
 export function hasLinkSyntax(source) {
-  return LINK_SYNTAX_RE.test(String(source ?? ""));
+  const text = String(source ?? "");
+  // Keep the existing guard when markup is immediately adjacent to an inferred address.
+  return LINK_SYNTAX_RE.test(text) || (text.includes("<kbd>") &&
+    segmentInlineSource(text).some(segment => segment.kind === "url" && text.startsWith("<kbd>", segment.to)));
 }
 
 /**
@@ -202,7 +244,7 @@ export function keyCapRanges(source) {
   if (!text.includes("<kbd>")) return [];
   if (hasLinkSyntax(text)) return [];
   const ranges = [];
-  for (const segment of segmentInlineSource(text)) {
+  for (const segment of segmentInlineSource(text, { fuzzy: false })) {
     if (segment.kind !== "text") continue;
     let cursor = segment.from;
     while (cursor < segment.to) {

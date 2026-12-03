@@ -1,10 +1,12 @@
 // Run on the laptop with dependencies and generated compiler assets in both checkouts.
 // TW_LIBRARY_ROOT=<read-only vault> node scripts/release/compare-library.mjs <baseline checkout>
 // Pass --allow-table-and-mindmap to permit those two render changes.
+// Pass --allow-link-display with --signatures to permit written address and link markup changes.
 // Pass --signatures for before/after structural signatures. Combine with --counts-only to aggregate them without listing slides.
+// Pass --all-outlines to include nested and alternate outlines outside the app's talk index.
 // By default only the counts are printed. Both compilers receive the same source and file scope.
 import { createHash } from 'node:crypto'
-import { readFile, stat } from 'node:fs/promises'
+import { readdir, readFile, stat } from 'node:fs/promises'
 import { join, relative } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { escapeHtml } from '../../compiler/scripts/lib/00-html.mjs'
@@ -15,6 +17,22 @@ const [, , baselineRoot, ...flags] = process.argv
 const allowTableAndMindmap = flags.includes('--allow-table-and-mindmap')
 const showSignatures = flags.includes('--signatures')
 const countsOnly = flags.includes('--counts-only')
+const allowLinkDisplay = flags.includes('--allow-link-display')
+const allOutlines = flags.includes('--all-outlines')
+
+async function walkOutlines(dir) {
+  const paths = []
+  for (const entry of await readdir(dir, { withFileTypes: true })) {
+    const path = join(dir, entry.name)
+    if (entry.isDirectory() && !entry.name.startsWith('.') &&
+        !/^(?:node_modules|research|dist|assets|out|_presentations|_slide-versions|_assets)$/i.test(entry.name)) {
+      paths.push(...await walkOutlines(path))
+    } else if (entry.isFile() && /(?:^|[-_.])outline(?=[-_.]|$).*\.md$/i.test(entry.name)) {
+      paths.push([relative(libraryRoot, path), path])
+    }
+  }
+  return paths
+}
 
 function digest(content) {
   return createHash('sha256').update(content).digest('hex')
@@ -32,7 +50,7 @@ function pointListTreatments(html) {
   })
 }
 
-async function loadCheckout(root) {
+async function loadCheckout(root, expandedPaths) {
   const load = (file) => import(pathToFileURL(join(root, file)).href)
   const [scan, refs, compiler, sections] = await Promise.all([
     load('src/main/talk-scan.mjs'),
@@ -40,7 +58,7 @@ async function loadCheckout(root) {
     load('compiler/scripts/lib/08-source-adapters.mjs'),
     load('compiler/scripts/lib/04-html-extraction.mjs'),
   ])
-  const paths = scan.scanTalkFoldersSync(libraryRoot).map(({ dir, outlineName }) => {
+  const paths = expandedPaths ?? scan.scanTalkFoldersSync(libraryRoot).map(({ dir, outlineName }) => {
     const path = join(dir, outlineName)
     return [relative(libraryRoot, path), path]
   })
@@ -65,6 +83,8 @@ async function loadCheckout(root) {
         const opener = html.slice(0, html.indexOf('>'))
         const hasTable = /<table class="slide-table[ "]/.test(html)
         const layout = opener.includes(' data-layout="mindmap"') ? 'mindmap' : hasTable ? 'table' : 'other'
+        const stableMarkup = html.replace(/(<video\b[^>]*?\ssrc=")(assets\/[^"]+)(")/g,
+          (match, before, src, after) => assetTargets.has(src) ? before + assetTargets.get(src) + after : match)
         return {
           id: opener.match(/ data-id="([^"]*)"/)?.[1],
           layout,
@@ -73,8 +93,8 @@ async function loadCheckout(root) {
           quotation: digest(JSON.stringify((model.slides?.[index]?.blocks ?? []).filter(block => block.type === 'quote'))),
           explicitQuote: model.slides?.[index]?.layout === 'quote' && model.slides[index].explicitLayout === true,
           rawMarkup: digest(html),
-          markup: digest(html.replace(/(<video\b[^>]*?\ssrc=")(assets\/[^"]+)(")/g,
-            (match, before, src, after) => assetTargets.has(src) ? before + assetTargets.get(src) + after : match)),
+          markup: digest(stableMarkup),
+          ...(allowLinkDisplay ? { stableMarkup } : {}),
           picture: model.pictureKeys[index],
           tableStyle: hasTable ? tableStyles.join(':') : null,
           ...(showSignatures ? { html, sourceMarkdown: model.slides?.[index]?.sourceMarkdown ?? '' } : {}),
@@ -85,15 +105,17 @@ async function loadCheckout(root) {
 }
 
 async function compare() {
-  if (!libraryRoot || !baselineRoot || flags.length !== Number(allowTableAndMindmap) + Number(showSignatures) + Number(countsOnly)) {
-    console.error('Set TW_LIBRARY_ROOT and pass the baseline checkout [--allow-table-and-mindmap] [--signatures] [--counts-only].')
+  if (!libraryRoot || !baselineRoot || flags.length !== Number(allowTableAndMindmap) + Number(showSignatures) + Number(countsOnly) + Number(allowLinkDisplay) + Number(allOutlines) || (allowLinkDisplay && !showSignatures)) {
+    console.error('Set TW_LIBRARY_ROOT and pass the baseline checkout [--allow-table-and-mindmap] [--signatures] [--counts-only] [--allow-link-display] [--all-outlines].')
     return 2
   }
   if (!(await stat(libraryRoot)).isDirectory()) return 2
 
-  const [baseline, candidate] = await Promise.all([loadCheckout(baselineRoot), loadCheckout(candidateRoot)])
+  const expandedPaths = allOutlines ? await walkOutlines(libraryRoot) : undefined
+  const [baseline, candidate] = await Promise.all([loadCheckout(baselineRoot, expandedPaths), loadCheckout(candidateRoot, expandedPaths)])
   const signatures = showSignatures ? await import('./section-signature.mjs') : null
   const sectionSignature = signatures?.sectionSignature
+  const linkDisplay = allowLinkDisplay ? await import('./link-display-signature.mjs') : null
   const paths = new Set([...baseline.paths.keys(), ...candidate.paths.keys()])
   const counts = {
     baselineTalks: baseline.paths.size,
@@ -101,6 +123,7 @@ async function compare() {
     baselineSections: 0,
     candidateSections: 0,
     changedSections: 0,
+    ...(allowLinkDisplay ? { linkDisplayOnlySections: 0, otherChangedSections: 0, linkDifferenceTypes: {} } : {}),
     changedTableSections: 0,
     literalTableIconText: { baseline: 0, candidate: 0 },
     tableChanges: {
@@ -202,6 +225,12 @@ async function compare() {
         }
 
         counts.changedSections += 1
+        if (linkDisplay) {
+          const difference = oldSection.tableStyle !== newSection.tableStyle ? 'table styles' :
+            linkDisplay.linkDisplayDifference(oldSection.stableMarkup, newSection.stableMarkup, newSection.sourceMarkdown)
+          counts[difference ? 'otherChangedSections' : 'linkDisplayOnlySections'] += 1
+          if (difference) counts.linkDifferenceTypes[difference] = (counts.linkDifferenceTypes[difference] ?? 0) + 1
+        }
         const changedInlineIcons = oldSection.inlineIcons !== newSection.inlineIcons
         const changedQuotation = oldSection.quotation !== newSection.quotation
         counts.changedInlineIconSections += Number(changedInlineIcons)
@@ -246,7 +275,7 @@ async function compare() {
   }
   console.log(JSON.stringify(counts))
   const { changedSections, changedOtherSections, unmatchedTalks, unmatchedSections, errors } = counts
-  const unexpectedChanges = allowTableAndMindmap ? changedOtherSections : changedSections
+  const unexpectedChanges = allowLinkDisplay ? counts.otherChangedSections : allowTableAndMindmap ? changedOtherSections : changedSections
   return paths.size > 0 && !(unexpectedChanges || unmatchedTalks || unmatchedSections || errors ||
     counts.literalTableIconText.candidate > counts.literalTableIconText.baseline) ? 0 : 1
 }

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { build } from 'esbuild'
 import { chromium } from 'playwright'
 import { makeEditorFixture } from './fixtures/recording-editor-fixture.mjs'
+import { putBackRecordingSlideStarts } from './journeys/recording-slide-starts.mjs'
 
 const fixture = makeEditorFixture({ slides: 16, wordsPerSlide: 24, seed: 5 })
 const { outputFiles } = await build({
@@ -20,6 +21,7 @@ const slides = Object.fromEntries(fx.marks.map((m,i) => [m.slideId,{title:m.slid
 let saved = emptyEdits()
 let fail = () => false
 let release
+let finishOpening
 const calls = []
 const snapshot = () => ({ edits:saved, problem:null, digest:String(saved.revision) })
 const props = { run, slides, transcript:fx.transcript }
@@ -27,7 +29,10 @@ const root = createRoot(document.getElementById('root'))
 const panel = createRef()
 window.tw = {
   recordingVideo:{
-    open:async () => ({ ok:true, durationMs:duration, hasPicture:true, hasCamera:true, slides:[{}], camera:[], missing:[], runTrims:[], edits:snapshot() }),
+    open:async () => {
+      if (finishOpening) await finishOpening.promise
+      return { ok:true, durationMs:duration, hasPicture:true, hasCamera:true, slides:[{}], camera:[], missing:[], runTrims:[], edits:snapshot() }
+    },
     prepare:async () => ({ ok:true, voice:null, slides:[], camera:[], unreadable:[] }),
     onExportProgress:() => () => {},
     edit:async (ref,op,revision,digest) => {
@@ -46,9 +51,14 @@ window.fixture = {
   mount(mode) {
     calls.length = 0
     saved = emptyEdits()
-    fail = op => mode === 'editor' || op.kind === 'trim-start'
-    root.render(mode === 'editor'
-      ? <RecordingEditor {...props} writing={{busy:false,note:null,error:null}} parakeetReady={false}
+    fail = op => mode === 'editor' || mode === 'panel' && op.kind === 'trim-start'
+    if (mode === 'moved-start') {
+      const change = Math.round(fx.marks.filter(mark => mark.event === 'enter')[1].tMs)
+      saved = applyEditOp(saved, { kind:'boundary', change, at:change - 500 }, duration)
+      finishOpening = Promise.withResolvers()
+    }
+    root.render(mode !== 'panel'
+      ? <RecordingEditor key={mode} {...props} writing={{busy:false,note:null,error:null}} parakeetReady={false}
           onWriteOut={() => {}} onStopWriting={() => {}} onBack={() => {}} onHelp={() => {}} onSettings={() => {}} />
       : <RecordingPanel {...props} ref={panel} onTime={() => {}} onPlaying={() => {}} />)
   },
@@ -63,6 +73,7 @@ window.fixture = {
     saved = applyEditOp(saved, { kind:'trim-end', at:duration-650 }, duration)
   },
   waiting:() => !!release,
+  finishOpening() { const pending = finishOpening; finishOpening = undefined; pending.resolve() },
 }
 `,
     sourcefile: 'recording-save-fixture.tsx', loader: 'tsx', resolveDir: process.cwd(),
@@ -162,6 +173,32 @@ try {
   ], 'Retry preserves the base and plays the queue in order')
   assert.equal(await page.evaluate(() => window.fixture.saved().cuts.length), 2)
   console.log('A later trim is blocked while one is refused; Retry applies the queue in order')
+
+  await page.evaluate(() => window.fixture.mount('moved-start'))
+  await page.waitForSelector('[data-recording-editor][data-edits-revision="-1"] [data-row]')
+  const stored = await page.evaluate(() => window.fixture.saved())
+  assert.equal(stored.boundaries.length, 1)
+  assert.equal(await page.getByRole('button', { name: 'Put back', exact: true }).count(), 0, 'rows exist before saved edits reach Studio')
+  const waitingForRevision = Promise.withResolvers()
+  const studio = {
+    waitForSelector(selector, options) {
+      if (selector.includes(`[data-edits-revision="${stored.revision}"]`)) waitingForRevision.resolve()
+      return page.waitForSelector(selector, options)
+    },
+    getByRole: page.getByRole.bind(page),
+    waitForFunction: page.waitForFunction.bind(page),
+    locator: page.locator.bind(page),
+  }
+  const restored = putBackRecordingSlideStarts(studio, () => stored, async () => {
+    await page.waitForSelector(`[data-recording-editor][data-edits-revision="${stored.revision + 1}"]`)
+    await page.waitForFunction(revision => window.fixture.saved().revision > revision, stored.revision)
+    Object.assign(stored, await page.evaluate(() => window.fixture.saved()))
+  })
+  await Promise.race([waitingForRevision.promise, restored])
+  await page.evaluate(() => window.fixture.finishOpening())
+  await restored
+  assert.deepEqual(stored.boundaries, [], 'the journey puts back the asynchronously loaded slide start')
+  console.log('Sentence journey waits for saved edits before putting back a moved start')
 } finally {
   await browser.close()
 }

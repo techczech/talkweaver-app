@@ -73,6 +73,102 @@ try {
     assert.equal(await store.fileFor(item.id), null, 'the linked replacement is refused')
   })
 
+  await test('agent drafts reconcile marked slide cards on each save', async () => {
+    const talk = newTalk()
+    const name = 'agent-proposal-garden.md'
+    const draft = '# Garden plans\n\nHere are some options.\n\n```markdown\n### Repair the beds {id=old01}\n{id=old01} {iconlist} {from=agents}\n\n- Ask for volunteers\n\n### Share the tools\n\n- Keep a sign-out sheet\n```\n'
+    put(talk, name, draft)
+    const store = createScratchpadStore(talk, options())
+    const proposed = async () => (await store.load()).items.filter(item => item.kind === 'proposed')
+    const first = await proposed()
+    assert.deepEqual(first.map(item => item.title), ['Repair the beds', 'Share the tools'])
+    assert.match(first[0].slide.markdown, /\{iconlist\} \{from=agents\}/)
+    assert.doesNotMatch(first[0].slide.markdown, /\{id=old01\}|```markdown/)
+    assert.equal(readFileSync(join(scratch(talk), name), 'utf8'), draft)
+    await store.setStatus([first[0].id], 'kept')
+    put(talk, name, draft.replace('Ask for volunteers', 'Invite volunteers'))
+    const updated = await proposed()
+    assert.deepEqual(updated.map(item => item.id), first.map(item => item.id))
+    assert.equal(updated[0].status, 'kept')
+    assert.match(updated[0].slide.markdown, /Invite volunteers/)
+    put(talk, name, '### Repair the beds\n\n- A shorter proposal')
+    assert.deepEqual((await proposed()).map(item => item.id), [first[0].id])
+    put(talk, 'sketch-marked.md', '## A section\n### An idea\n\n- A point')
+    assert.deepEqual((await proposed()).map(item => item.title), ['Repair the beds', 'An idea'])
+  })
+
+  await test('proposal retitles preserve decisions and kept snapshots survive source removal', async () => {
+    const talk = newTalk()
+    const name = 'agent-proposal-retitle.md'
+    const store = createScratchpadStore(talk, options())
+    const candidates = async (owner = store) => (await owner.load()).items.filter(item => item.kind === 'proposed')
+    put(talk, name, '### First {id=old01}\n- The first body\n\n### Second\n- The second body')
+    const [first, second] = await candidates()
+    await store.markInserted(first.id, 'First')
+    await store.markInserted(second.id, 'Second')
+    await store.setStatus([first.id], 'kept')
+
+    put(talk, name, '### Renamed {id=old01}\n- The first body\n\n### Second renamed\n- The second body')
+    const [renamed, secondRenamed] = await candidates()
+    assert.equal(renamed.id, first.id)
+    assert.equal(renamed.insertedInto, 'First')
+    assert.equal(secondRenamed.id, second.id)
+    assert.equal(secondRenamed.insertedInto, 'Second')
+
+    put(talk, name, '### First\n- A different body\n\n### Moved {id=old01}\n- The first body')
+    const [newFirst, moved] = await candidates()
+    assert.notEqual(newFirst.id, first.id)
+    assert.equal(moved.id, first.id)
+    assert.match(moved.slide.markdown, /The first body/)
+
+    fs.renameSync(join(scratch(talk), name), join(talk, name))
+    const [kept] = await candidates(createScratchpadStore(talk, options()))
+    assert.equal(kept.id, first.id)
+    assert.equal(kept.status, 'kept')
+    assert.match(kept.slide.markdown, /### Moved\n- The first body/)
+    assert.equal(kept.missing, false)
+    assert.equal((await candidates()).length, 1)
+  })
+
+  await test('a temporarily unreadable proposal preserves card IDs and decisions across a restart', async () => {
+    const talk = newTalk()
+    const name = 'agent-proposal-unreadable.md'
+    const draft = '### First {id=abcde}\n- First body\n\n### Second\n- Second body'
+    const cards = snapshot => snapshot.items.filter(item => item.kind === 'proposed')
+    put(talk, name, draft)
+    const store = createScratchpadStore(talk, options())
+    const [first, second] = cards(await store.load())
+    await store.setStatus([first.id], 'kept')
+    await store.setStatus([second.id], 'rejected')
+    await store.markInserted(second.id, 'Second')
+    put(talk, name, Buffer.from([255]))
+    const restarted = createScratchpadStore(talk, options())
+    const unavailable = cards(await restarted.load())
+    assert.deepEqual(unavailable.map(item => item.id), [first.id])
+    assert.match(unavailable[0].slide.markdown, /First body/)
+    assert.equal(stateOf(talk).items.find(item => item.id === second.id)?.status, 'rejected')
+    put(talk, name, draft)
+    const restored = cards(await createScratchpadStore(talk, options()).load())
+    assert.deepEqual(restored.map(item => [item.id, item.status]), [[first.id, 'kept'], [second.id, 'rejected']])
+    assert.equal(restored[1].insertedInto, 'Second')
+  })
+
+  await test('an existing breakdown receipt suppresses automatic offers for ordinary sketches', async () => {
+    const talk = newTalk()
+    const store = createScratchpadStore(talk, options())
+    const ordinary = 'garden.md'
+    const named = 'agent-proposal-garden.md'
+    for (const file of [ordinary, named]) put(talk, file, '### Plant more herbs\n- Mint')
+    assert.equal((await store.load()).items.filter(item => item.kind === 'proposed').length, 2)
+    const changed = await store.recordSketchUse(ordinary, 'reviewed', ['already-in-talk'], [])
+    assert.deepEqual(changed.items.filter(item => item.kind === 'proposed').map(item => item.slide.sketchFile), [named])
+    assert.equal(changed.items.find(item => item.file === ordinary).hasFileProposals, false)
+    await store.recordSketchUse(named, 'reviewed', ['other-slide-id'], [])
+    const reloaded = await createScratchpadStore(talk, options()).load()
+    assert.deepEqual(reloaded.items.filter(item => item.kind === 'proposed').map(item => item.slide.sketchFile), [named])
+    assert.equal(reloaded.items.find(item => item.file === ordinary).sketchUses[0].ids[0], 'already-in-talk')
+  })
+
   await test('a talk with no scratch folder answers empty and writes nothing', async () => {
     const talk = newTalk()
     const snap = await createScratchpadStore(talk, options()).load()

@@ -41,3 +41,43 @@ export function mindmapRenderOptions(accent = "") {
     fitRatio: 0.92,
   };
 }
+
+// Markmap has its own Markdown renderer because it lays out nodes at runtime. Set the same
+// browser link behaviour there while leaving syntax validation and escaping to Markdown-it.
+export function mindmapWithLinks(Transformer, outline, writtenAddress) {
+  const transformer = new Transformer();
+  const { md } = transformer;
+  const renderLink = md.renderer.rules.link_open;
+  md.options.linkify = true;
+  // The core rule skips code and existing anchors and runs after Markdown emphasis.
+  md.inline.ruler.disable("linkify");
+  md.linkify.pretest = md.linkify.test = (text) => /[.:]/.test(text);
+  md.linkify.match = (text) => {
+    const links = [];
+    for (let index = 0; index < text.length;) {
+      const address = bareUrlAt(text, index);
+      if (!address) { index += 1; continue; }
+      links.push({ index, lastIndex: address.to, url: address.url, text: address.source, schema: address.url.split(":")[0] + ":" });
+      index = address.to;
+    }
+    return links;
+  };
+  md.renderer.rules.link_open = (tokens, index, options, env, renderer) => {
+    const token = tokens[index];
+    const href = token.attrGet("href");
+    const label = tokens[index + 1];
+    if (href) {
+      token.attrSet("target", "_blank");
+      token.attrSet("rel", "noopener noreferrer");
+      if (label?.type === "text" && tokens[index + 2]?.type === "link_close") label.content = writtenAddress(label.content);
+    }
+    return renderLink ? renderLink(tokens, index, options, env, renderer) : renderer.renderToken(tokens, index, options);
+  };
+  return transformer.transform(outline).root;
+}
+import { bareUrlAt } from "./00-inline-protection.mjs";
+
+
+export function mindmapLinkRuntimeSource() {
+  return bareUrlAt.toString() + "\n" + mindmapWithLinks.toString();
+}

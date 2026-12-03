@@ -28,6 +28,7 @@ const missing = []
 for (const test of cases) {
   const copies = []
   const queuedRecovery = []
+  const checkedRoots = []
   const stuck = new Promise(() => {})
   const env = {
     renewEstablishedGalleryClaims() {},
@@ -45,7 +46,10 @@ for (const test of cases) {
     vaultAvailability: { isUnavailable: () => !!test.unavailable },
     checkVaultAvailability: async () => false,
     loadedEditorRoot: () => test.loaded ? '/loaded' : undefined,
-    outlineSaveRefusal: root => (test.outside || test.unavailable) && root !== '/loaded' ? { ok: false, refused: 'outside-vault' } : null,
+    outlineSaveRefusal: root => {
+      checkedRoots.push(root)
+      return (test.outside || test.unavailable) && root !== '/loaded' ? { ok: false, refused: 'outside-vault' } : null
+    },
     planCompetingLayoutRepair: () => ({ ok: false, error: 'bad repair' }),
     isStructurallyEmptyOutline: () => !!test.empty,
     readFileSync: () => '# Current outline',
@@ -79,6 +83,8 @@ for (const test of cases) {
     ])
     assert.deepEqual(queuedRecovery, [['acknowledge', outline, text, text], ['clear', outline]])
     assert.deepEqual(result, { ok: true, collisions: [] }, 'durable outline save replies while recovery operations are stuck')
+    assert.deepEqual(checkedRoots, test.loaded ? ['/fixture', '/loaded'] : ['/fixture'],
+      'checks the current vault once and checks a different root only for the retained-file fallback')
     assert.deepEqual(copies, [])
     continue
   }

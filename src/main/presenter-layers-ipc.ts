@@ -66,6 +66,7 @@ export function registerPresenterLayers(deps: {
     const url = new URL(sender.getURL())
     if (url.protocol !== 'file:') throw Error('Compiled deck required')
     url.searchParams.delete('presenter'); url.searchParams.delete('livepage'); url.searchParams.set('audience', '1')
+    url.searchParams.set('recordingSource', '1')
     return url
   }
   const sources = new Map<number, BrowserWindow>()

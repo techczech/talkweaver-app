@@ -3,18 +3,17 @@
 //
 // Rule (slide-fit.js fitOceanPanelDetails): among the panel arrangements that fit, the one whose smallest text is
 // largest. Steps past today's last step (2.4cqw, PANEL_DETAIL_STEPS_PAST) are taken only where nothing on today's
-// ladder fits. This test walks every slide at every Next step, at 1600x900, twice: with this checkout's runtime and with
-// the "base", main's slide-fit.js before the step-down (d6f9c4895), with the later chat print and deck font changes
-// from d6c18ebf3 and 687719315 applied. The current deck needs the font API to start and uses it to measure both sides
-// with the same typeface. scripts/fixtures/panel-step-down/slide-fit-main.js pins that reference independently of
-// the fitter under test. The compiled deck is identical on both sides except for the inlined slide-fit.js.
+// ladder fits. This test walks every slide at every Next step, at 1600x900, twice. The two runtimes differ only in
+// the panel detail ladder: the base takes that function and its original steps from the independently pinned
+// pre-step-down runtime (d6f9c4895). Both use the current shared fit, including #630's gap-first list ladder.
 // FIT_BASE_RUNTIME=<slide-fit.js> uses another file as the base by hand.
 //
 // Decks: the layout sampler, the Ocean look fixtures, the example talks, and a family of synthetic icon rows written
 // here (two, three and four panels, short and long lines, one to ten lines, top and side titles, with and without
 // reveal). The family's shapes are asserted on the base first: it holds two-panel rows that fit at the size for their
 // count, two-panel rows that fit at a step of today's ladder, two-panel rows drawn at full size past their band
-// (reported too long), zoomed rows (three and four panels), and rows that do not fit at today's last step.
+// (reported too long), and rows that do not fit at today's last step. A separate three-panel probe widens the
+// row slightly past its content band to exercise whole-slide zoom independently of where text wraps.
 //
 // Asserted, per state:
 //   - a state the branch draws without a step past today's ladder is drawn exactly as the base draws it: every element's
@@ -62,7 +61,17 @@ try {
   const fromGit = execFileSync('git', ['-C', repo, 'rev-parse', `${MAIN_PIN.commit}:compiler/assets/runtime/slide-fit.js`], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim()
   assert.equal(fromGit, MAIN_PIN.originalBlob, 'git agrees on the original pre-step-down blob')
 } catch (error) { if (error instanceof assert.AssertionError) throw error }
-const baseRuntime = process.env.FIT_BASE_RUNTIME ? readFileSync(process.env.FIT_BASE_RUNTIME, 'utf8') : pinned.toString('utf8')
+function panelDetails(source) {
+  const start = source.indexOf('  function fitOceanPanelDetails(content) {')
+  const end = source.indexOf('  // A loop whose labels', start)
+  const steps = source.match(/^  const PANEL_DETAIL_STEPS = .*;$/m)?.[0]
+  assert.ok(start >= 0 && end > start && steps, 'the runtime contains the panel detail ladder')
+  return { steps, fit: source.slice(start, end) }
+}
+const currentPanels = panelDetails(runtime)
+const originalPanels = panelDetails(pinned.toString('utf8'))
+const baseRuntime = process.env.FIT_BASE_RUNTIME ? readFileSync(process.env.FIT_BASE_RUNTIME, 'utf8') :
+  runtime.replace(currentPanels.steps, originalPanels.steps).replace(currentPanels.fit, () => originalPanels.fit)
 assert.notEqual(baseRuntime, runtime, 'the base is not the runtime under test')
 function baseDeck(html) {
   const parts = html.split(runtime)
@@ -170,8 +179,12 @@ function drawingProbe() {
   }
 }
 
-// The deck coalesces a fit over two frames after a slide or reveal changes.
-async function waitForFit(page) {
+async function waitForFit(page, state) {
+  // Pre-draw can move straight on to another hidden slide. Only the active slide is measured.
+  await page.locator('.stage > .slide.active.tw-predraw').waitFor({ state: 'detached', timeout: 8000 }).catch((cause) => {
+    throw new Error(`${state}: active slide did not finish pre-drawing`, { cause })
+  })
+  // The deck coalesces a fit over two frames after a slide or reveal changes.
   await page.evaluate(async () => {
     await document.fonts.ready
     await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
@@ -197,20 +210,19 @@ async function walk(browser, html, name) {
   const page = await browser.newPage({ viewport: { width: 1600, height: 900 }, reducedMotion: 'reduce' })
   try {
     await loadDeck(page, path)
-    await waitForFit(page)
     const ids = await page.evaluate(() => [...document.querySelectorAll('.stage > .slide')].map((s) => s.dataset.id).filter(Boolean))
     const states = new Map()
     for (const id of ids) {
       await page.evaluate((target) => { location.hash = target }, id)
       const shown = await page.waitForFunction((target) => document.querySelector('.stage > .slide.active')?.dataset.id === target, id, { timeout: 8000 }).then(() => true, () => false)
       if (!shown) continue
-      await waitForFit(page)
+      await waitForFit(page, `${name} ${id}#0`)
       const steps = await page.evaluate(() => document.querySelector('.stage > .slide.active').querySelectorAll('.mode-el').length)
       states.set(`${id}#0`, await page.evaluate(drawingProbe))
       for (let step = 1; step <= steps; step += 1) {
         await page.evaluate(() => { document.activeElement?.blur?.(); window.focus() })
         await page.keyboard.press('ArrowRight')
-        await waitForFit(page)
+        await waitForFit(page, `${name} ${id}#${step}`)
         if (await page.evaluate((target) => document.querySelector('.stage > .slide.active')?.dataset.id !== target, id)) break
         states.set(`${id}#${step}`, await page.evaluate(drawingProbe))
       }
@@ -234,7 +246,7 @@ function differences(b, a) {
   }
   return out
 }
-// One state of a deck, probed after `mutate` (a function run in the page, by name) changes the drawing on show.
+// One state of a deck, probed after a function changes the drawing on show.
 const MUTATIONS = {
   // a one-pixel shift of one detail line, from a style sheet outside the slide (no attribute on the slide changes)
   pixel: () => {
@@ -250,7 +262,21 @@ const MUTATIONS = {
     item.style.setProperty('--oc-detail', getComputedStyle(item).getPropertyValue('--oc-detail').trim() || '1px')
   },
 }
-async function probeState(browser, html, name, id, mutation) {
+function widenPanelBand(page) {
+  return page.evaluate(() => {
+    const slide = document.querySelector('.stage > .slide.active')
+    const { paddingLeft, paddingRight } = getComputedStyle(slide)
+    const bandWidth = slide.clientWidth - parseFloat(paddingLeft) - parseFloat(paddingRight)
+    // The default title tab can already be below the zoom floor. Give this probe
+    // enough title size for a small zoom without tripping the type-floor check.
+    slide.querySelector('.slide-head h1').style.setProperty('--titlelook-size', '3cqw')
+    // Spend a little of the slide's outer padding so the panels still fit the stage,
+    // but the shared whole-slide fitter must zoom to fit the content band.
+    slide.querySelector('.slide-content > .icon-row').style.minWidth = `${Math.ceil(bandWidth) + 16}px`
+    window.__autofitForTest()
+  })
+}
+async function probeState(browser, html, name, id, beforeProbe) {
   const path = join(work, `${name}-probe.html`)
   writeFileSync(path, html, 'utf8')
   const page = await browser.newPage({ viewport: { width: 1600, height: 900 }, reducedMotion: 'reduce' })
@@ -258,8 +284,8 @@ async function probeState(browser, html, name, id, mutation) {
     await loadDeck(page, path)
     await page.evaluate((target) => { location.hash = target }, id)
     await page.waitForFunction((target) => document.querySelector('.stage > .slide.active')?.dataset.id === target, id, { timeout: 8000 })
-    await waitForFit(page)
-    if (mutation) await page.evaluate(MUTATIONS[mutation])
+    await waitForFit(page, `${name} ${id}#0`)
+    if (beforeProbe) await beforeProbe(page)
     return await page.evaluate(drawingProbe)
   } finally {
     await page.close()
@@ -335,22 +361,29 @@ try {
   for (const kind of ['base fits at its size', 'base fits at a ladder step', 'base too long at full size']) {
     assert.ok(family[kind]?.two > 0, `the family has no two-panel row that is "${kind}" (${JSON.stringify(family)})`)
   }
-  // no two-panel row is zoomed on the base (one that fits the stage but not its band at the size for its count is
-  // rare enough that none of these shapes is one); rows of three and four panels are
-  assert.ok(family['base zoomed']?.all > 0, `the family has no zoomed row (${JSON.stringify(family)})`)
   assert.ok(family['base falls back']?.stepped > 0, `no row in the family falls back on the base and fits past the ladder (${JSON.stringify(family)})`)
+  // The same three-panel state must keep its base zoom and drawing when no extended step is needed.
+  const familyHtml = decks.find((deck) => deck.name === 'panel-family').html
+  const zoomId = 'pf-3x1-short'
+  const [zoomedBranch, zoomedBase] = await Promise.all([
+    probeState(browser, familyHtml, 'zoom-branch', zoomId, widenPanelBand),
+    probeState(browser, baseDeck(familyHtml), 'zoom-base', zoomId, widenPanelBand),
+  ])
+  assert.ok(zoomedBase.look === 'ocean' && zoomedBase.zoom < 1, `${zoomId}: expected the widened base row to zoom in Ocean (look ${zoomedBase.look}, zoom ${zoomedBase.zoom})`)
+  assert.ok(!zoomedBranch.steps.some(isPast), `${zoomId}: the widened row took an extended panel step`)
+  assert.deepEqual(differences(zoomedBranch, zoomedBase), [], `${zoomId}: the widened row changed the base zoom or drawing`)
   // The comparison catches what it says: each change, on a two-panel row that fits at its size, is reported.
   assert.ok(gateState, 'no two-panel row that fits at its size to check the comparison on')
   assert.deepEqual(differences(await probeState(browser, gateState.html, 'gate', gateState.id), gateState.base), [], `${gateState.id}: probed alone, drawn as in the walk`)
   const caught = {}
-  for (const mutation of Object.keys(MUTATIONS)) {
-    const found = differences(await probeState(browser, gateState.html, `gate-${mutation}`, gateState.id, mutation), gateState.base)
+  for (const [mutation, change] of Object.entries(MUTATIONS)) {
+    const found = differences(await probeState(browser, gateState.html, `gate-${mutation}`, gateState.id, (page) => page.evaluate(change)), gateState.base)
     assert.ok(found.length > 0, `${gateState.id}: the comparison missed a ${mutation} change`)
     caught[mutation] = found.map((line) => line.split(' ')[0])
   }
-  console.log(JSON.stringify({ base: process.env.FIT_BASE_RUNTIME ? 'FIT_BASE_RUNTIME' : `pinned ${MAIN_PIN.commit.slice(0, 9)} with font and print compatibility`, gate: { state: gateState.id, caught } }))
+  console.log(JSON.stringify({ base: process.env.FIT_BASE_RUNTIME ? 'FIT_BASE_RUNTIME' : `current runtime with panel detail ladder from ${MAIN_PIN.commit.slice(0, 9)}`, zoomProbe: { state: zoomId, zoom: zoomedBase.zoom }, gate: { state: gateState.id, caught } }))
   console.log(JSON.stringify({ totals, family }))
-  console.log(`test:panel-step-down-zero-change: ${totals.states} states in ${decks.length} decks; ${totals.same} drawn exactly as main (geometry, type, classes, attributes, inline styles), ${totals.stepped} stepped past today's ladder (each one the base did not fit, at or above the floor)`)
+  console.log(`test:panel-step-down-zero-change: ${totals.states} states in ${decks.length} decks; ${totals.same} drawn exactly as the reference (geometry, type, classes, attributes, inline styles), ${totals.stepped} stepped past today's ladder (each one the base did not fit, at or above the floor)`)
 } finally {
   clearTimeout(hardStop)
   await browser?.close()

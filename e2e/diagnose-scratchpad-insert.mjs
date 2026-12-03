@@ -46,6 +46,7 @@ writeFileSync(join(talkDir, 'scratchpad', 'scratchpad-state.json'), JSON.stringi
     id: `sp-probe-${i}`, kind: 'file', file, addedAt: older, batch: { source: 'agent', at: older }, group: null, status: 'active'
   }))]
 }, null, 2))
+const headingsIn = text => [...text.matchAll(/^#{2,6} ([^\n]+)$/gm)].map(match => match[1].replace(/\s*\{[^}]+\}/g, ''))
 const mode = process.env.TW_TEST_EDITOR_MODE ?? 'plain'
 writeFileSync(join(userData, 'config.json'), JSON.stringify({ vaultRoot: vault, openInView: mode === 'plain' ? 'outline' : mode }))
 
@@ -68,8 +69,8 @@ try {
   const errors = []
   page.on('pageerror', (e) => errors.push(e.message))
   const saved = () => readFileSync(outline, 'utf8')
-  const waitSaved = async (pred, what) => {
-    for (let i = 0; i < 80 && !pred(saved()); i++) await page.waitForTimeout(100)
+  const waitSaved = async (pred, what, owner = page) => {
+    for (let i = 0; i < 80 && !pred(saved()); i++) await owner.waitForTimeout(100)
     assert.ok(pred(saved()), what)
   }
   // The Slide outline list (sidebar): each row carries its number in .so-slide-no.
@@ -316,6 +317,55 @@ try {
   await reopened.getByRole('tab', { name: 'Scratchpad', exact: true }).click()
   await reopened.getByLabel('Select Chart', { exact: true }).waitFor()
   assert.deepEqual(await candidateOrder(reopened), arranged, 'the docked Scratchpad restores manual order after an app relaunch')
+  const proposalName = 'agent-proposal-garden.md'
+  const proposalPath = join(scratchFolder, proposalName)
+  const proposalText = '# Garden plans\n\nTwo options to consider.\n\n```markdown\n### Repair the beds {id=open1}\n<!-- after: open1 -->\n{iconlist} {id=open1}\n\n- Ask for volunteers\n\n### Share the tools\n<!-- after: Middle -->\n\n- Keep a sign-out sheet\n```\n'
+  writeFileSync(proposalPath, proposalText)
+  const scratchPanel = reopened.locator('.sp-panel--docked')
+  const cards = () => scratchPanel.locator('.sp-card').filter({ hasText: 'Proposed slide' })
+  await scratchPanel.getByRole('tab', { name: /^Proposed slides 2$/ }).click()
+  for (const title of ['Repair the beds', 'Share the tools']) {
+    const card = scratchPanel.getByRole('button', { name: title, exact: true })
+    const image = card.locator('.sp-thumb img')
+    await image.waitFor({ timeout: 30000 })
+    assert.ok(await image.evaluate(async node => { await node.decode(); return node.naturalWidth > 0 }))
+  }
+  const firstIds = await cards().evaluateAll(nodes => nodes.map(node => node.dataset.itemId))
+  const revised = proposalText.replace('Ask for volunteers', 'Invite volunteers')
+  const firstPicture = await scratchPanel.getByRole('button', { name: 'Repair the beds', exact: true }).locator('img').getAttribute('src')
+  writeFileSync(proposalPath, revised)
+  await reopened.waitForFunction(previous => {
+    const image = document.querySelector('.sp-card[aria-label="Repair the beds"] img')
+    return image?.naturalWidth > 0 && image.getAttribute('src') !== previous
+  }, firstPicture, { timeout: 30000 })
+  assert.deepEqual(await cards().evaluateAll(nodes => nodes.map(node => node.dataset.itemId)), firstIds)
+  const beforeAdd = saved()
+  await scratchPanel.getByRole('button', { name: 'Add all slides from Garden plans' }).click()
+  await waitSaved(text => text.includes('Invite volunteers') && text.includes('Share the tools'), 'both revised proposal slides were saved', reopened)
+  const withProposal = saved()
+  assert.deepEqual(headingsIn(withProposal), ['Opening', 'Repair the beds', 'Chart', 'Middle', 'Share the tools', 'Closing'])
+  const assigned = [...withProposal.matchAll(/\{id=([^}]+)\}/g)].map(match => match[1])
+  assert.equal(new Set(assigned).size, assigned.length)
+  assert.ok(readFileSync(proposalPath, 'utf8') === revised)
+  await reopened.locator('.cm-content').first().focus()
+  await reopened.keyboard.press('ControlOrMeta+z')
+  await waitSaved(text => text === beforeAdd, 'one Undo removes both proposed slides, keeping the existing outline byte for byte', reopened)
+  // A human choice takes precedence even when the proposal's original anchor still exists.
+  await scratchPanel.getByRole('button', { name: 'Repair the beds', exact: true }).click()
+  await scratchPanel.getByRole('button', { name: 'Change place', exact: true }).click()
+  await scratchPanel.getByRole('dialog', { name: 'Change place', exact: true }).getByRole('button', { name: /Closing/ }).click()
+  await scratchPanel.getByRole('button', { name: 'Add Repair the beds to the talk', exact: true }).click()
+  await waitSaved(text => headingsIn(text).at(-1) === 'Repair the beds', 'Change place overrides the proposal anchor', reopened)
+  await reopened.locator('.cm-content').first().focus()
+  await reopened.keyboard.press('ControlOrMeta+z')
+  await waitSaved(text => text === beforeAdd, 'one Undo restores the talk after a manual placement', reopened)
+  await scratchPanel.getByRole('tab', { name: 'Sketches 1' }).click()
+  await scratchPanel.getByRole('button', { name: 'Garden plans', exact: true }).click()
+  await scratchPanel.getByRole('button', { name: 'Open sketch', exact: true }).click()
+  await reopened.getByRole('button', { name: 'Break into slides', exact: true }).click()
+  await scratchPanel.getByRole('tab', { name: 'Proposed slides 2', selected: true }).waitFor()
+  assert.equal(saved(), beforeAdd, 'Break into slides opens the proposal without touching the outline')
+  console.log('PASS agent proposal: file watch, real thumbnails, live rewrite, named anchors, fresh IDs and one byte-exact Undo')
   console.log(`PASS (${mode} view) Slide Scratchpad: chosen placement, saved manual order after relaunch, fresh batch IDs, unchanged sources, byte-exact one-step Undo/Redo, inserted grid selection, SVG copy, and sandboxed HTML preview`)
 } catch (error) {
   if (process.env.SHOTS && app) await (await app.firstWindow()).screenshot({ path: join(resolve(process.env.SHOTS), 'talkweaver-scratchpad-insert-failed.png') }).catch(() => {})

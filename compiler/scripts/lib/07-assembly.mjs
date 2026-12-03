@@ -1,3 +1,4 @@
+import { mindmapLinkRuntimeSource } from './mindmap-renderer.mjs';
 import { slideAccentsBySection, slideAccentDeclarations } from "./slide-paint.mjs";
 import { withOceanBarWidths } from "./06-chart-renderer.mjs";
 import { readPresenterTemplate } from './presenter-template.mjs';
@@ -28,6 +29,7 @@ import { simTypingRuntimeSource } from '../../assets/runtime/sim-typing.js';
 import { penInkRuntimeSource } from '../../assets/runtime/pen-ink.js';
 import { liveFreezeRuntimeSource } from '../../assets/runtime/live-page-freeze.js';
 import { presenterPanesRuntimeSource } from '../../assets/runtime/presenter-panes.js';
+import { presenterLookAheadRuntimeSource } from '../../assets/runtime/presenter-look-ahead.js';
 import { audioChipRuntimeSource } from '../../assets/runtime/audio-chip.js';
 import { imageStepsRuntimeSource } from '../../assets/runtime/image-steps.js';
 import { emphasisStepsRuntimeSource } from '../../assets/runtime/emphasis-steps.js';
@@ -479,7 +481,9 @@ function renderLinksBlock(deckLinks) {
   const items = deckLinks.map(({ text, url }) => {
     const safeUrl = escapeHtml(url);
     const safeText = escapeHtml(text);
-    return `<li><span class="fl-text"><a href="${safeUrl}" target="_blank" rel="noopener">${safeText}</a> — <a class="link-url" href="${safeUrl}" target="_blank" rel="noopener" title="${safeUrl}" aria-label="${safeUrl}">${escapeHtml(displayWebAddress(url, { linked: true, maxLength: 64 }))}</a></span></li>`;
+    // A long address can push later link rows off the fixed slide canvas.
+    const writtenUrl = escapeHtml(displayWebAddress(url, 64));
+    return `<li><span class="fl-text"><a href="${safeUrl}" target="_blank" rel="noopener noreferrer">${safeText}</a> — <a class="link-url" href="${safeUrl}" target="_blank" rel="noopener noreferrer" title="${safeUrl}" aria-label="${safeUrl}">${writtenUrl}</a></span></li>`;
   }).join("\n");
   return `<ul class="feature-list fl-plain fl-wide">\n${items}\n</ul>`;
 }
@@ -925,7 +929,7 @@ export async function buildDeckHtmlFromModel(model, authoringSlideIndex, illustr
   }
   // Inline the pure presenter timer core (fmtClock / bigTimerState) verbatim — single source of truth.
   html = html.replace("<!--TIMER_RUNTIME-->", timerRuntimeSource);
-  html = html.replace("<!--INSTANT_RUNTIME-->", () => instantSlideRuntimeSource());
+  html = html.replace("<!--INSTANT_RUNTIME-->", () => instantSlideRuntimeSource() + "\n" + mindmapLinkRuntimeSource());
   html = html.replace("<!--AUDIO_RUNTIME-->", () => audioChipRuntimeSource());
   // The image-sequence decisions (0.38 ticket 03): the same source scripts/test-image-steps.mjs asserts.
   html = html.replace("<!--POINTER_OVERLAY_RUNTIME-->", () => pointerOverlayRuntimeSource() + '\n' + presenterShortcutsRuntimeSource());
@@ -961,6 +965,7 @@ export async function buildDeckHtmlFromModel(model, authoringSlideIndex, illustr
   html = html.replace("<!--STAGE_FIT_RUNTIME-->", () => stageFitRuntimeSource);
   // The presenter's Current, Next and Then pictures (runtime/presenter-panes.js).
   html = html.replace("<!--PRESENTER_PANES_RUNTIME-->", () => presenterPanesRuntimeSource());
+  html = html.replace("<!--PRESENTER_LOOK_AHEAD_RUNTIME-->", () => presenterLookAheadRuntimeSource());
   html = html.replace("<!--POLL_EXTENDED_RUNTIME-->", () => pollExtendedSource);
   html = html.replace("<!--POLL_DISPLAY_RUNTIME-->", () => pollDisplayRuntimeSource);
   // ADR-0032 ticket 05: the presenter's board panel (its pure model, the controller and the panel).

@@ -1,7 +1,8 @@
 // One candidate in the Slide Scratchpad list (and the picture in the big preview): its thumbnail, badges,
 // highlighted title, group tag, and the buttons that belong to its list.
-import { useEffect, useState } from 'react'
-import { highlightSegments, TYPE_BADGE, type ScratchGroup, type ScratchItem } from '../../../../shared/scratchpad'
+import { useContext, useEffect, useState } from 'react'
+import { highlightSegments, isFileProposal, TYPE_BADGE, type ScratchGroup, type ScratchItem } from '../../../../shared/scratchpad'
+import { ScratchSlidePicture, ScratchSlidePictures } from './ScratchSlidePicture'
 import { readSlides } from '../../../../shared/insert-section'
 import { thumbUrl } from '../../lib/thumbUrl'
 import { noteSourceThumbUnavailable, onThumbRegen, slidePictureFor, thumbRegenNonce } from '../../lib/scratchpadSourceThumbs'
@@ -28,6 +29,7 @@ export function slideTextLines(markdown: string): string[] {
 /** The picture for an item: a slide's rendered thumbnail, an agent picture or SVG as an image, and a tile
  *  for an HTML page (which only runs in the big preview, on request) or a file that is gone. */
 export function ItemThumb({ item, big = false }: { item: ScratchItem; big?: boolean }): JSX.Element {
+  const renderSlide = useContext(ScratchSlidePictures)
   const [failed, setFailed] = useState(false)
   const [nonce, setNonce] = useState(() => (item.slide ? thumbRegenNonce(item.slide.talkPath) : 0))
   // The source talk was rendered in the background: its pictures exist now, so try this one again.
@@ -37,6 +39,9 @@ export function ItemThumb({ item, big = false }: { item: ScratchItem; big?: bool
     if (next !== nonce) { setNonce(next); setFailed(false) }
   }), [item.slide, nonce])
   const cls = `sp-thumb${big ? ' sp-thumb--big' : ''}`
+  if (item.missing) return <div className={`${cls} sp-thumb--tile`}><span>File missing</span></div>
+  const markdown = item.kind === 'proposed' ? item.slide?.markdown : item.sketchPreview
+  if (markdown && renderSlide) return <ScratchSlidePicture markdown={markdown} cls={cls} />
   if (item.kind === 'proposed') {
     const lines = slideTextLines(item.slide?.markdown ?? '').slice(0, big ? 8 : 3)
     return <div className={`${cls} sp-thumb--proposal`}>{lines.length ? <ul>{lines.map((line, i) => <li key={i}>{line}</li>)}</ul> : <span>{big ? item.title : 'One large sentence'}</span>}</div>
@@ -49,8 +54,7 @@ export function ItemThumb({ item, big = false }: { item: ScratchItem; big?: bool
     }
     return <div className={`${cls} sp-thumb--text`}><span>{item.title}</span></div>
   }
-  if (item.missing) return <div className={`${cls} sp-thumb--tile`}><span>File missing</span></div>
-  if (item.fileKind === 'sketch') return <div className={cls}><pre className="sp-sketch-excerpt">{item.contentText?.slice(0, 240) || 'Empty sketch'}</pre></div>
+  if (item.fileKind === 'sketch') return <div className={`${cls} sp-thumb--text`}><span>{item.contentText ? item.title : 'Empty sketch'}</span></div>
   if (item.fileKind === 'html') return <HtmlThumb item={item} cls={cls} />
   if (item.fileUrl && !failed) return <div className={cls}><img loading="lazy" decoding="async" src={item.fileUrl} alt="" draggable={false} onError={() => setFailed(true)} /></div>
   return <div className={`${cls} sp-thumb--tile`}><span>{failed ? 'Could not load' : 'Picture'}</span></div>
@@ -69,7 +73,7 @@ function HtmlThumb({ item, cls }: { item: ScratchItem; cls: string }): JSX.Eleme
   return <div className={`${cls} sp-thumb--tile`}><span>HTML page</span></div>
 }
 
-export function ScratchpadCard({ item, terms, ticked, selected, groupTag, onSelect, onTick, onOpen, onMoveBack, onRemoveMissing, insertedNote = null, inTalk = false }: {
+export function ScratchpadCard({ item, terms, ticked, selected, groupTag, onSelect, onTick, onOpen, onMoveBack, onRemoveMissing, onAdd, adding = false, insertedNote = null, inTalk = false }: {
   item: ScratchItem
   terms: readonly string[]
   ticked: boolean
@@ -82,9 +86,12 @@ export function ScratchpadCard({ item, terms, ticked, selected, groupTag, onSele
   onOpen: () => void
   onMoveBack: () => void
   onRemoveMissing: () => void
+  onAdd?: () => void
+  adding?: boolean
   /** "Inserted · slide 8" once the item went into the talk (it stays here; inserting again is allowed). */
   insertedNote?: string | null
 }): JSX.Element {
+  const proposal = isFileProposal(item) ? item.slide.fileProposal : undefined
   const active = item.status === 'active'
   return (
     <div
@@ -113,11 +120,17 @@ export function ScratchpadCard({ item, terms, ticked, selected, groupTag, onSele
             onClick={(event) => event.stopPropagation()} onChange={onTick} />}
         </div>
         <div className="sp-card-title"><Highlight text={item.title} terms={terms} /></div>
-        {item.fileKind === 'sketch' ? <div className="sp-card-context">{item.sketchUses?.some(use => use.ids.length) ? 'Broken into slides' : 'Not broken into slides yet'}</div>
-          : item.kind === 'proposed' ? <div className="sp-card-context">From {item.sourceSketchTitle ? `“${item.sourceSketchTitle}”` : item.slide?.sketchFile}</div>
+        {item.fileKind === 'sketch' ? <div className="sp-card-context">{item.hasFileProposals ? 'Available in Proposed' : item.sketchUses?.some(use => use.ids.length) ? 'Broken into slides' : item.sketchUses?.length ? 'Reviewed for slides' : 'Not broken into slides yet'}</div>
+          : proposal?.after ? <div className="sp-card-context">Requested after {proposal.after}</div>
+          : proposal?.section ? <div className="sp-card-context">Requested section {proposal.section}</div>
+          : item.kind === 'proposed' && !proposal ? <div className="sp-card-context">From {item.sourceSketchTitle ? `“${item.sourceSketchTitle}”` : item.slide?.sketchFile}</div>
           : item.kind === 'slide' ? <div className="sp-card-context">{item.batch.source === 'research' ? 'From research' : `From “${item.slide?.talkTitle}”`}</div>
           : item.file && <div className="sp-card-file"><Highlight text={item.file} terms={terms} /></div>}
         {groupTag && active && <div className="sp-grouptag">{groupTag.name}</div>}
+        {active && onAdd && <div className="sp-card-actions">
+          <button type="button" className="sp-btn sp-btn--sm" aria-label={`Add ${item.title} to the talk`} disabled={adding}
+            onClick={event => { event.stopPropagation(); onAdd() }}>Add</button>
+        </div>}
         {insertedNote && <div className="sp-inserted">{insertedNote}</div>}
         {!active && (
           <div className="sp-card-actions">

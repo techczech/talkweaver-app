@@ -1,3 +1,4 @@
+import { displayWebAddress } from '../../scripts/lib/address-display.mjs'
 // The participant work page's small parts (work-files ticket 15; ADR-0040 decision 4): what the page
 // may load, what a step's slide reads as on a phone, the words that change with the phase, and the
 // Worker's status as the page reads it. The screens are work-page.js.
@@ -212,10 +213,10 @@ export function workPageHandoutHref(value) {
 
 /** The handout's address as the rail shows it: without the scheme. @param {string} href */
 export function workPageShownAddress(href) {
-  return String(href || '').replace(/^https?:\/\//i, '').replace(/\/+$/, '')
+  return displayWebAddress(href)
 }
 
 export function workPagePartsSource() {
-  return [workPageIcons, workPagePlayerUrl, workPageActivateMedia, workPageRenderMermaid, workPageSlideLines, workPageWords, workPageStatus,
+  return [displayWebAddress, workPageIcons, workPagePlayerUrl, workPageActivateMedia, workPageRenderMermaid, workPageSlideLines, workPageWords, workPageStatus,
     workPageFetchStatus, workPageHandoutHref, workPageShownAddress].map((fn) => fn.toString()).join('\n')
 }

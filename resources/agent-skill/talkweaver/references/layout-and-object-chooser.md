@@ -111,7 +111,7 @@ In both Ocean palettes, `cobalt` selects Ocean blue. In Forest and Slate, `cobal
 | A section shown as a grid of its slides | `{grid-linear}`, `{grid-zoom}` | On a `##` heading. |
 | A section that opens with a contents list | `{contents}` (`contents=strip`) | On a `##` heading. |
 | Show points one at a time | `{reveal}`; dim the rest: `{focus}`; one beat for a list: `{group}` | Modifiers. `{nostep}` opts a slide out. |
-| Opening, divider, closing | `{title}`, `## heading`, `{sub}`, `{closing}` | |
+| Opening and divider | `{title}`, `## heading`, `{sub}` | Closing is added automatically. |
 | Audience poll | `{poll=single}`, `poll=multiple`, `open`, `ranking`, `rating`, `categorisation`, `board` | Poll options are global option groups, outside the layout registry list below. |
 
 ## 2. Catalogue
@@ -413,19 +413,7 @@ AI Workshop 2026
 
 ### `closing`  (slide layout; registry status: stable)
 
-- Trigger: `{closing}`
-- Renders: Closing or thanks slide.
-- Fits: The last slide: thanks, and where to find you and the handout.
-- Body shape (registry): Write a closing message below the trigger. Separate a link or contact line with a blank line.
-
-````markdown
-### Thank you
-{closing}
-
-**Thank you**
-
-yoursite.example
-````
+The app uses this layout for its automatic closing slide. Agents must never author a `{closing}` slide or any other ending slide. Set `thanks:` for the heading and `cta:` for the supporting line in the talk's frontmatter. Keep automatic closing enabled.
 
 ### `timeline`  (slide layout; registry status: stable)
 

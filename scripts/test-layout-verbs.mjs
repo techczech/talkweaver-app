@@ -1,7 +1,10 @@
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
+import { JSDOM } from 'jsdom'
 import { readOutlineSlides } from '../src/shared/feedback-accept.ts'
 import { prepareSource } from '../compiler/scripts/lib/08-source-adapters.mjs'
+import { lexMarkdownBlocks } from '../compiler/scripts/lib/03-markdown-lexer.mjs'
+import { findSlideSections } from '../compiler/scripts/lib/04-html-extraction.mjs'
 import { buildPerSlideProjections } from '../compiler/scripts/lib/10-projections.mjs'
 // Layout content verbs (ADR-0032; ticket 02): pure functions over outline text.
 import { strict as assert } from 'node:assert'
@@ -14,6 +17,104 @@ import { deckCommitContext, pictureSideForSlide } from '../src/shared/deck-frame
 import { logicalTriggerBlockAfterHeading } from '../src/shared/trigger-line.ts'
 import { commitLayoutSelection, selectionFromTriggerLine, toggleLayoutSelection } from '../src/shared/layout-selection.ts'
 import { planEditorTriggerCommit } from '../src/renderer/src/extensions/inlineTriggerCommitModel.ts'
+
+// A draft row keeps its hierarchy and its source line when it still carries
+// content. Only a childless row with an empty drawing disappears.
+const [draftList] = lexMarkdownBlocks([
+  '- Alpha', '  - ', '  - Detail', '2.', '  - Nested', '- ** **', '- {rocket}', '-',
+  '- Beta {icon=pen}', '  - ** **', '  - Child', '- ![](logo.png)', '- [ ](#anchor)', '- ` `'
+])
+assert.deepEqual(draftList.items, ['Alpha', '', '', 'Beta', '![](logo.png)', '[ ](#anchor)', '` `'])
+assert.deepEqual(draftList.children.map(children => children.map(child => child.text)), [['Detail'], ['Nested'], [], ['Child'], [], [], []])
+assert.deepEqual(draftList.itemRows.map(row => row.line), [0, 3, 6, 8, 11, 12, 13])
+assert.deepEqual(draftList.iconOverrides, [null, null, 'lucide:rocket', 'lucide:pen', null, null, null])
+assert.equal(draftList.ordered, false)
+assert.deepEqual(lexMarkdownBlocks(['-', '-  ', '- ** **']), [])
+assert.deepEqual(lexMarkdownBlocks(['First line', '-', '*', '2025.', 'Last line']),
+  [{ type: 'paragraph', text: 'First line - * 2025. Last line' }])
+assert.deepEqual(lexMarkdownBlocks(['2025.', 'The next line is prose.']),
+  [{ type: 'paragraph', text: '2025. The next line is prose.' }])
+assert.deepEqual(lexMarkdownBlocks(['2025.']), [{ type: 'paragraph', text: '2025.' }])
+const iconOnly = await prepareSource('icon-only-fixture.md', `---
+title: Icon-only fixture
+auto_title_slide: false
+auto_thanks_slide: false
+---
+
+### Pinned marks {id=pins logolist iconlist=boxes}
+
+- {icon=svgl:github}
+  - {icon=svgl:slack}
+`)
+assert.match(iconOnly.fullHtml, /data-brand="github"/)
+assert.match(iconOnly.fullHtml, /class="fl-subtext"><span class="fl-inline-icon"><svg[^>]*data-brand="slack"/)
+
+const { fullHtml: rowHtml, warnings: rowWarnings } = await prepareSource('icon-row-content-fixture.md', `---
+title: Icon-row content fixture
+auto_title_slide: false
+auto_thanks_slide: false
+---
+
+### Draft marker {id=draft-marker iconrow}
+
+- First sample {icon=lucide:rocket}
+  -
+- Second sample {icon=lucide:map}
+
+### Empty parent {id=empty-parent iconrow}
+
+- Start {rocket}
+-
+  - A visible detail
+  - ** **
+    - A deeper detail
+  - {book-open}
+- End {map}
+
+### Pinned marks {id=pinned-marks iconrow}
+
+- zxvqzxvq
+- {rocket}
+- {icon=svgl:github}
+
+### Inline content {id=inline-content iconrow}
+
+- [Sample link](https://example.org/)
+- *Sample emphasis*
+- ![](sample.svg)
+- \`Sample code\`
+`)
+const iconRows = new Map(findSlideSections(rowHtml).map(({ html }) => {
+  const slide = JSDOM.fragment(html).firstElementChild
+  return [slide.dataset.id, slide.querySelector('.slide-content')]
+}))
+const labels = (body) => Array.from(body.querySelectorAll('.ir-label'), (label) => label.textContent)
+const draftRow = iconRows.get('draft-marker')
+assert.equal(draftRow.querySelectorAll('p, ul, li').length, 0)
+assert.deepEqual(labels(draftRow), ['First sample', 'Second sample'])
+assert.equal(draftRow.querySelectorAll('.ir-icon svg').length, 2)
+
+const groupRow = iconRows.get('empty-parent')
+assert.deepEqual(labels(groupRow), ['Start', '', 'End'])
+const columns = groupRow.querySelectorAll('.ir-item')
+assert.deepEqual(Array.from(columns[1].querySelectorAll('.ir-li-text'), (label) => label.textContent),
+  ['A visible detail', 'A deeper detail', ''])
+assert.ok(columns[1].querySelector('.ir-li-icon svg'), 'an icon-only child is visible with unpinned siblings')
+assert.equal(groupRow.querySelectorAll('.ir-num').length, 0, 'an unlabelled group does not cause numbered headings')
+assert.equal(groupRow.querySelectorAll('.ir-icon svg').length, 2)
+
+const pinsRow = iconRows.get('pinned-marks')
+assert.deepEqual(labels(pinsRow), ['zxvqzxvq', '', ''])
+assert.ok(pinsRow.querySelector('.ir-item:first-child .ir-icon.ir-num'))
+assert.ok(pinsRow.querySelector('.ir-item:nth-child(2) .ir-icon svg.fl-svg-lucide'))
+assert.ok(pinsRow.querySelector('.ir-item:nth-child(3) .ir-icon svg[data-brand="github"]'))
+assert.ok(!rowWarnings.includes('iconlist-no-icons:pinned-marks'))
+
+const inlineRow = iconRows.get('inline-content')
+assert.equal(inlineRow.querySelectorAll('.ir-item').length, 4, 'including the image-syntax row')
+assert.equal(inlineRow.querySelector('.ir-label a')?.textContent, 'Sample link')
+assert.equal(inlineRow.querySelector('.ir-label em')?.textContent, 'Sample emphasis')
+assert.equal(inlineRow.querySelector('.ir-label code')?.textContent, 'Sample code')
 
 const codex = `---
 title: Intern to Toolmaker

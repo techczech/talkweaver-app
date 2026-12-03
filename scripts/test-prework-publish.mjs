@@ -855,7 +855,7 @@ for (const awkward of ['two words 1 run', 'two words #1 run']) {
   assert.ok(card.includes('Bring a laptop &amp; a paper &lt;script&gt;alert(&quot;Quokkanote&quot;)&lt;/script&gt;<br>Second line'), 'the intro is escaped, its line break kept')
   assert.ok(card.includes('href="https://example.org/reading?a=1&amp;b=2" target="_blank" rel="noopener noreferrer"'), 'the link, escaped in its attribute')
   assert.ok(card.includes('Reading &quot;list&quot; &lt;img src=x onerror=alert(1)&gt;'), 'the label is escaped')
-  assert.ok(card.includes('href="https://example.org/plain"') && card.includes('<span class="hh-row-text">example.org</span>'), 'a link without a name shows its host')
+  assert.ok(card.includes('href="https://example.org/plain"') && card.includes('<span class="hh-row-text">example.org/plain</span>'), 'a link without a name shows its written address')
   assert.equal(/<script>alert|<img src=x/.test(home), false, 'no markup from the extras on the page')
   assert.equal(/javascript:|data:text\/html|Sneaky/.test(card), false, 'a link that is not http(s) never reaches the page')
   for (const page of ['agents-ex.html', 'agents-ex-download.html']) {

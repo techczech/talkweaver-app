@@ -1,3 +1,5 @@
+import { plainInlineText } from "./00-inline-render.mjs";
+import { segmentInlineSource } from "./00-inline-protection.mjs";
 import { splitTableRow, tableColumnAlignment } from "./table-markup.mjs";
 // The Markdown lexer itself, with ONE thing passed in: the function that turns an authored icon
 // name into a renderable icon key. The compiler binds its own (05-icons.mjs
@@ -132,17 +134,27 @@ export function listItemIconTokenSpanAt(text, normalizeIconKey) {
   return null;
 }
 
-/** A list row: indentation, mark, text. The text is `.+`: no carriage return, no U+2028 / U+2029. */
-const LIST_ROW_RE = /^(\s*)([-*]\s+|\d+[.)]\s+)(.+)$/;
-/** The same row with any character in its text (see takeList for the one case it reads). */
-const LIST_ROW_WIDE_RE = /^(\s*)([-*]\s+|\d+[.)]\s+)([\s\S]+)$/;
-/** The main loop's test for a line that opens a list, over the trimmed line. */
-const isListRowStart = (trimmed) => /^[-*]\s+/.test(trimmed) || /^\d+[.)]\s+/.test(trimmed);
+// A bare marker is an unfinished item. Consume it in the same run so it
+// cannot become prose or split the surrounding points into a second list.
+const LIST_ROW_RE = /^([^\S\r\n]*)([-*]|\d+[.)])([^\S\r\n]+|(?=\r?$))([\s\S]*)$/;
+const LIST_BREAK_ONLY_RE = /^\s*(?:[-*]|\d+[.)])\s*[\r\u2028\u2029]\s*$/;
+const LIST_LEGACY_TEXT_RE = /^\s*(?:[-*]|\d+[.)])\s+.+$/;
+function matchListRow(line) {
+  // A break-only suffix can be the start of prose even after a list.
+  // Keep the legacy boundary for carriage returns and Unicode line separators.
+  if (LIST_BREAK_ONLY_RE.test(line) && !LIST_LEGACY_TEXT_RE.test(line)) return null;
+  return LIST_ROW_RE.exec(line);
+}
+const isListRowStart = (trimmed) => /^(?:[-*]|\d+[.)])(?:\s|$)/.test(trimmed);
+export function hasListContent(text, icon) {
+  return Boolean(icon) || plainInlineText(text).replace(/\p{Cf}/gu, "").trim() !== "" ||
+    IMAGE_SYNTAX_RE.test(text) || segmentInlineSource(text).some(part => part.kind !== "text");
+}
 
 /** The most passes the lexer's main loop may make without moving past a line. */
 const LEXER_MAX_PASSES_ON_ONE_LINE = 16;
 
-export function lexMarkdownBlocksWith(lines, normalizeIconKey) {
+export function lexMarkdownBlocksWith(lines, normalizeIconKey, { keepDraftListItems = false } = {}) {
   const blocks = [];
   let i = 0;
   // Source positions: every block pushed in one turn of the main loop spans the lines that turn consumed.
@@ -171,20 +183,13 @@ export function lexMarkdownBlocksWith(lines, normalizeIconKey) {
   function takeList() {
     // Collect raw rows with their indentation depth, then build a tree by indent.
     const rows = [];
-    let ordered = false;
     while (i < lines.length) {
       const line = lines[i];
-      // A row is what `LIST_ROW_RE` reads, as it always was. `.` stops at a carriage return and at
-      // U+2028 / U+2029, so a line holding one of those after its mark is not read by it; when the
-      // main loop takes that line for a list all the same (`isListRowStart` over the TRIMMED line),
-      // the lexer stood on it for ever. Those lines, and only those, are read by the wider pattern:
-      // a line the compiler read before is read exactly as before (`- \u2028` under a list is still
-      // the start of a paragraph, not an empty row).
-      const m = line.match(LIST_ROW_RE) || (isListRowStart(line.trim()) ? line.match(LIST_ROW_WIDE_RE) : null);
+      const m = matchListRow(line);
       if (!m) break;
       const indent = m[1].replace(/\t/g, "  ").length;
       const isOrdered = /\d/.test(m[2]);
-      rows.push({ indent, ordered: isOrdered, text: m[3].trim(), line: i, indentLength: m[1].length, markLength: m[2].length });
+      rows.push({ indent, ordered: isOrdered, text: m[4].trim(), line: i, indentLength: m[1].length, markLength: m[2].length + m[3].length });
       i += 1;
     }
     if (rows.length === 0) return { type: "list", ordered: false, items: [], children: [] };
@@ -201,9 +206,6 @@ export function lexMarkdownBlocksWith(lines, normalizeIconKey) {
       else stack[stack.length - 1].node.children.push(node);
       stack.push({ indent: r.indent, node });
     }
-    // Match the pre-H1 flat-list semantics: a list is "ordered" if any TOP-LEVEL row used a
-    // numeric marker (the numbers style decision keys off this). Nested markers do not count.
-    ordered = roots.some((n) => n.ordered);
     // ── Per-item icon override (Layer-2 hook + minimalist authoring) ──────────────────────────
     // A trailing brace token on a list item pins that item's glyph, winning over the algorithmic
     // pick. Two forms, BOTH stripped so they never render as literal text:
@@ -222,21 +224,29 @@ export function lexMarkdownBlocksWith(lines, normalizeIconKey) {
       iconTokens.push({ line: row.line, key: token.key, icon: token.icon, top, ordered: row.ordered, indentLength: row.indentLength, markLength: row.markLength });
       return { text: text.slice(0, token.index).trim(), icon: token.icon };
     };
-    const stripDeep = (nodes) => { for (const n of nodes) { n.text = takeItemIcon(n.text, n, false).text; if (n.children) stripDeep(n.children); } };
+    // List-form tables preserve authored empty cells so the columns stay aligned.
     const rawTableColumns = roots.map(node => [node.text, ...node.children.map(child => child.text)]);
-    const iconOverrides = roots.map((n) => {
-      const r = takeItemIcon(n.text, n, true);
-      n.text = r.text;
-      if (n.children) stripDeep(n.children);
-      return r.icon;
+    const visible = (nodes, top) => nodes.filter(node => {
+      const raw = node.text;
+      const { text, icon } = takeItemIcon(raw, node, top);
+      const ownContent = hasListContent(text, icon);
+      node.text = text;
+      // Preserve the nesting and the marker's source row. A bare numeric
+      // parent only groups its children, so it cannot choose a numbered design.
+      node.ordered = node.ordered && ownContent;
+      node.children = visible(node.children, false);
+      if (top || (icon && !text)) node.icon = icon;
+      return ownContent || node.children.length > 0 || (keepDraftListItems && Boolean(raw));
     });
-    const items = roots.map((n) => n.text);
-    const children = roots.map((n) => n.children);
-    const hasOverride = iconOverrides.some(Boolean);
-    const list = { type: "list", ordered, items, children, ...(hasOverride ? { iconOverrides } : {}) };
+    const points = visible(roots, true);
+    const items = points.map(node => node.text);
+    const children = points.map(node => node.children);
+    const iconOverrides = points.map(node => node.icon);
+    const ordered = points.some(node => node.ordered);
+    const list = { type: "list", ordered, items, children, ...(iconOverrides.some(Boolean) ? { iconOverrides } : {}) };
     if (iconTokens.length) hidden(list, "iconTokens", iconTokens.sort((a, b) => a.line - b.line));
     hidden(list, "rawTableColumns", rawTableColumns);
-    hidden(list, "itemRows", roots.map((n) => {
+    hidden(list, "itemRows", points.map((n) => {
       const row = sourceOf.get(n);
       return { line: row.line, indentLength: row.indentLength, markLength: row.markLength };
     }));
@@ -254,12 +264,13 @@ export function lexMarkdownBlocksWith(lines, normalizeIconKey) {
         // A blank line ends the list unless the next non-blank line is still a list item
         // (tolerate a single stray blank between rows).
         const next = lines[i + 1];
-        if (next && /^\s*([-*]\s+|\d+[.)]\s+)/.test(next)) { i += 1; continue; }
+        if (next && matchListRow(next)) { i += 1; continue; }
         break;
       }
-      const m = line.match(/^(\s*)(?:[-*]\s+|\d+[.)]\s+)(.+)$/);
+      const m = matchListRow(line);
       if (!m) break;
-      rows.push({ indent: m[1].replace(/\t/g, "  ").length, text: m[2].trim() });
+      const text = m[4].trim();
+      if (hasListContent(text)) rows.push({ indent: m[1].replace(/\t/g, "  ").length, text });
       i += 1;
     }
     return rows;
@@ -433,11 +444,16 @@ export function lexMarkdownBlocksWith(lines, normalizeIconKey) {
       blocks.push({ type: "table", header, rows, alignments });
       continue;
     }
-    if (isListRowStart(t)) {
+    const following = lines[i + 1]?.trim();
+    // A bare marker can open a run of list rows. Without such a run it
+    // belongs to the paragraph, as does a bare marker inside prose.
+    if (isListRowStart(t) && matchListRow(raw) &&
+      (/\s/.test(t) || (following && isListRowStart(following) && matchListRow(lines[i + 1])))) {
       const listAt = i;
       const list = takeList();
       // Never stand still: a line the list reader does not take is passed over.
-      if (i === listAt) i += 1; else blocks.push(list);
+      if (i === listAt) i += 1;
+      else if (list.items.length) blocks.push(list);
       continue;
     }
     if ((m = t.match(/^(#{2,4})\s+(.+)/))) {

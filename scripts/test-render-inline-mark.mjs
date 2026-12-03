@@ -33,8 +33,8 @@ assert.equal(
 )
 assert.equal(
   renderInline('`[slide N](/slides/N)`'),
-  '<code><a href="/slides/N" target="_blank" rel="noopener">slide N</a></code>',
-  'the historical links-inside-code oddity remains byte-identical for ==-free input'
+  '<code>[slide N](/slides/N)</code>',
+  'Markdown syntax in code stays literal'
 )
 assert.ok(!renderInline('a == b == c').includes('<mark'), 'spaced == comparison text never marks')
 assert.ok(!renderInline('====').includes('<mark'), 'empty marker never fires')
@@ -91,17 +91,17 @@ assert.equal(
 
 assert.equal(
   renderInline('[EEF report](https://eef.example "The ==key== finding")'),
-  '<a href="https://eef.example" title="The ==key== finding" target="_blank" rel="noopener">EEF report</a>',
+  '<a href="https://eef.example" title="The ==key== finding" target="_blank" rel="noopener noreferrer">EEF report</a>',
   'marker source in a link title stays literal and cannot corrupt anchor attributes'
 )
 assert.equal(
   renderInline('[l](https://ex.com/wiki/==Topic==)'),
-  '<a href="https://ex.com/wiki/==Topic==" target="_blank" rel="noopener">l</a>',
+  '<a href="https://ex.com/wiki/==Topic==" target="_blank" rel="noopener noreferrer">l</a>',
   'marker source in a link URL stays literal and the link still forms'
 )
 assert.equal(
   renderInline('[read ==x== now](https://ex.com/report)'),
-  '<a href="https://ex.com/report" target="_blank" rel="noopener">read ==x== now</a>',
+  '<a href="https://ex.com/report" target="_blank" rel="noopener noreferrer">read ==x== now</a>',
   'visible link text is protected this wave, so marker delimiters render literally'
 )
 
@@ -167,7 +167,7 @@ for (const [source, html] of [
   ['**++x++**', '<strong><u>x</u></strong>'],
   ['~~a~~ ==b==', '<s>a</s> <mark class="ink-marker">b</mark>'],
   ['++a ~~b~~ c++', '<u>a <s>b</s> c</u>'],
-  ['++see [x](https://ex.com/r)++', '<u>see <a href="https://ex.com/r" target="_blank" rel="noopener">x</a></u>'],
+  ['++see [x](https://ex.com/r)++', '<u>see <a href="https://ex.com/r" target="_blank" rel="noopener noreferrer">x</a></u>'],
   ['C++', 'C++'],
   ['i++ then j++', 'i++ then j++'],
   ['a ++ b ++ c', 'a ++ b ++ c'],
@@ -175,7 +175,7 @@ for (const [source, html] of [
   ['~~open', '~~open'],
   ['~~ spaced ~~', '~~ spaced ~~'],
   ['`++a++`', '<code>++a++</code>'],
-  ['https://ex.com/~~x~~', '<a href="https://ex.com/~~x~~" target="_blank" rel="noopener">https://ex.com/~~x~~</a>']
+  ['https://ex.com/~~x~~', '<a href="https://ex.com/~~x~~" target="_blank" rel="noopener noreferrer">ex.com/~~x~~</a>']
 ]) {
   assert.equal(renderInline(source), html, `renderInline(${JSON.stringify(source)})`)
 }

@@ -1,5 +1,7 @@
+import { displayWebAddress } from '../../compiler/scripts/lib/address-display.mjs'
 import type { PresenterShareLinkUpdate } from './index'
 import type { SlideFocusState, SlideLightboxState } from '../../worker/protocol'
+import { isQuickPollId } from '../../worker/protocol.ts'
 import type { LiveStatus } from '../main/live-presenter-client'
 
 export function slideIdForAudience(hashSlideId: string, slide: { dataset?: { id?: string } }): string {
@@ -72,8 +74,8 @@ export function stampPublishedLink(document: StampDocument, link: PresenterShare
 export function presenterLiveSlideState(
   hash: string,
   active: { dataset?: { id?: string } } | null,
-  dataset: { twLiveReveal?: string; twLiveFocus?: string; twLiveLightbox?: string; twLiveTalkQr?: string },
-): { slideId: string; reveal: number; focus: SlideFocusState | null; lightbox: SlideLightboxState; talkQr?: true } | null {
+  dataset: { twLiveReveal?: string; twLiveFocus?: string; twLiveLightbox?: string; twLiveTalkQr?: string; twLiveQuickPollId?: string },
+): { slideId: string; reveal: number; focus: SlideFocusState | null; lightbox: SlideLightboxState; talkQr?: true; quickPollId?: string } | null {
   const hashSlideId = hash.startsWith('#') ? decodeURIComponent(hash.slice(1)) : ''
   if (!hashSlideId || !active) return null
   return {
@@ -82,6 +84,7 @@ export function presenterLiveSlideState(
     focus: presenterFocusState(dataset),
     lightbox: presenterLightboxState(dataset),
     ...(presenterTalkQrState(dataset) ? { talkQr: true as const } : {}),
+    ...(isQuickPollId(dataset.twLiveQuickPollId) ? { quickPollId: dataset.twLiveQuickPollId } : {}),
   }
 }
 
@@ -91,8 +94,32 @@ export function liveSlideStateKey(state: {
   focus: SlideFocusState | null
   lightbox?: SlideLightboxState
   talkQr?: boolean
+  quickPollId?: string
 }): string {
-  return `${state.slideId}\0${state.reveal}\0${state.focus?.kind ?? ''}\0${state.focus?.step ?? ''}\0${state.lightbox?.open ?? false}\0${state.lightbox?.index ?? 0}\0${state.talkQr === true}`
+  return `${state.slideId}\0${state.reveal}\0${state.focus?.kind ?? ''}\0${state.focus?.step ?? ''}\0${state.lightbox?.open ?? false}\0${state.lightbox?.index ?? 0}\0${state.talkQr === true}\0${state.quickPollId ?? ''}`
+}
+
+type LiveSlideProjection = NonNullable<ReturnType<typeof presenterLiveSlideState>>
+
+export function createPresenterSlideReporter(
+  read: () => LiveSlideProjection | null,
+  publish: (state: LiveSlideProjection) => void,
+  afterRead?: () => void,
+) {
+  let last = ''
+  return {
+    reset() { last = '' },
+    report() {
+      const state = read()
+      if (!state) return
+      const key = liveSlideStateKey(state)
+      if (key !== last) {
+        last = key
+        publish(state)
+      }
+      afterRead?.()
+    },
+  }
 }
 
 /**
@@ -172,7 +199,7 @@ export function liveStatusView(status: LiveStatus): {
 
 /** A link as the go-live panel shows it: without its scheme (the drawing's "handouts.fyi/737u"). */
 export function linkLabel(url: string): string {
-  return url.replace(/^https?:\/\//, '')
+  return displayWebAddress(url)
 }
 
 export function venueScreenCountLabel(count: number): string {

@@ -1,5 +1,6 @@
 import RevealPreviewBadge from './RevealPreviewBadge'
 import { isEmptyAuthoringSlide } from '../../../shared/redesign-window-source'
+import { observePreviewVisibility } from './previewVisibility'
 import { isWorkspaceCovered } from '../lib/workspaceCover'
 import { plainInlineText } from '../../../../compiler/scripts/lib/00-inline-render.mjs'
 import type { DropSide } from '../../../shared/talk-structure'
@@ -201,9 +202,14 @@ const CellThumb = React.memo(function CellThumb({ row, thumbnailUrl, triggerFind
   // last decoded image while its replacement is pending; do not attach it to a new artwork hash.
   // Decode before swapping src, otherwise an already-loaded card flashes blank for a frame.
   const identity = JSON.stringify([row.slide_id, row.source_markdown])
+  const frame = useRef<HTMLDivElement>(null)
+  const [visible, setVisible] = useState(false)
   const [decoded, setDecoded] = useState({ identity, url: thumbnailUrl })
   useEffect(() => {
-    if (!thumbnailUrl) return
+    if (frame.current) return observePreviewVisibility(frame.current, setVisible)
+  }, [])
+  useEffect(() => {
+    if (!visible || !thumbnailUrl) return
     if (decoded.identity === identity && decoded.url === thumbnailUrl) return
     let cancelled = false
     const image = document.createElement('img')
@@ -217,7 +223,7 @@ const CellThumb = React.memo(function CellThumb({ row, thumbnailUrl, triggerFind
     })
     return () => { cancelled = true }
     // Request completion does not change the image; keep an unchanged decode in flight.
-  }, [identity, thumbnailUrl]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [identity, thumbnailUrl, visible]) // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (!thumbnailUrl && !previewsPending) setDecoded(previous =>
       previous.identity === identity && previous.url === null ? previous : { identity, url: null })
@@ -226,7 +232,7 @@ const CellThumb = React.memo(function CellThumb({ row, thumbnailUrl, triggerFind
   const title = isEmptyAuthoringSlide(row.source_markdown ?? '') ? 'New slide' : plainInlineText(row.nav_title || row.title) || 'Slide'
   const warnings = surfacedWarnings(row, 'strip-badge', triggerFindings)
   return (
-    <div style={{ position: 'relative', paddingTop: '56.25%', background: 'var(--paper)' }}>
+    <div ref={frame} style={{ position: 'relative', paddingTop: '56.25%', background: 'var(--paper)' }}>
       {row.reveal_enabled && <RevealPreviewBadge />}
       {warnings.length > 0 && (
         <span

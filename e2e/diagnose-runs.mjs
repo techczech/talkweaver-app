@@ -1,5 +1,6 @@
 // Host gate for ADR-0038 parcel 2. Runs against an isolated temp Vault/userData only.
 // TW_REC_TEST stubs the Cloudflare deploy seam; no network request is made.
+import { evaluateMain, runInMain } from './lib/main-process-evaluate.mjs'
 import { createAppScratch, launchApp } from './lib/launch-app.mjs'
 import { openTalkByTitle } from './lib/talklist.mjs'
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
@@ -38,6 +39,10 @@ const record = (label, pass, detail = '') => {
 }
 
 const { app, page: editor } = await launchApp({ scratch: appScratch, userData, env: { ...process.env, TW_REC_TEST: '1' } })
+await runInMain(app, ({ clipboard }) => {
+  globalThis.__runCopiedLinks = []
+  clipboard.writeText = url => { globalThis.__runCopiedLinks.push(String(url)) }
+})
 await editor.waitForLoadState('domcontentloaded')
 await openTalkByTitle(editor, 'Run probe')
 await editor.waitForSelector('.workspace')
@@ -87,7 +92,9 @@ await history.locator(`[data-sessions-row="${talkSlug}/${planned.id}"]`).click()
 await history.locator('[data-run-action="edit-plan"]').click()
 const planSheet = history.locator('[data-testid="plan-run-sheet"]')
 await planSheet.waitFor()
-record('the planned Run lists under Upcoming and its plan keeps the pathway slide set', await history.locator('[data-sessions-group="upcoming"]').count() === 1 && (await planSheet.locator('[data-field="slide-set"] option:checked').textContent()).includes('Short route'))
+await planSheet.locator('[data-field="slide-set"] option[value="short"]').waitFor({ state: 'attached' })
+record('the planned Run lists under Upcoming', await history.locator('[data-sessions-group="upcoming"]').count() === 1)
+record('the Run plan keeps the pathway slide set', await planSheet.locator('[data-field="slide-set"]').inputValue() === 'short')
 await history.keyboard.press('Escape')
 await planSheet.waitFor({ state: 'detached' })
 
@@ -132,9 +139,14 @@ record('Run handout slide ids equal the pathway set and skip missing ids', JSON.
 const localHtml = local.path ? readFileSync(local.path, 'utf8') : ''
 record('Run handout cover carries the event title', localHtml.includes('Dept. seminar'))
 
-const published = await history.evaluate(async ({ talkSlug, runId }) => window.tw.history.publishRunHandout(talkSlug, runId), { talkSlug, runId: planned.id })
+await history.locator('[data-run-action="publish"]').click()
+const publishNotice = history.locator('[data-run-notice]').filter({ hasText: 'Published' })
+await publishNotice.waitFor()
 const afterPublish = JSON.parse(readFileSync(plannedPath, 'utf8'))
-record('dry-run publish stores an own Run URL without network', published.success && afterPublish.handoutUrl?.startsWith('https://mock-run-handouts.test/'), published.error || '')
+record('mock publish stores the Run URL and offers Copy link without writing to the clipboard',
+  afterPublish.handoutUrl?.startsWith('https://mock-run-handouts.test/') &&
+  (await evaluateMain(app, () => globalThis.__runCopiedLinks)).length === 0 &&
+  await publishNotice.getByRole('button', { name: 'Copy link' }).isVisible())
 await history.reload()
 await history.waitForSelector(`[data-sessions-detail="${talkSlug}/${planned.id}"] [data-run-ledger-handout] .rl-url, [data-sessions-detail="${talkSlug}/${planned.id}"] [data-run-handout-status] .rl-url`)
 record('the Run\'s ledger shows the published handout against the delivered Run', await history.locator(`[data-sessions-detail="${talkSlug}/${planned.id}"] .rl-url`).count() >= 1)

@@ -1,3 +1,5 @@
+import { copyLink, linkCopyMessage } from '../lib/copy-link'
+import { notify } from '../lib/notify'
 import { handoutAddressLabel } from '../../../shared/publish-status'
 import { AgentSkillMark } from './AgentSkillOffer'
 import { useState, useEffect, useRef, type ReactNode } from 'react'
@@ -139,7 +141,7 @@ export default function StatusBar({
       : buildStatus === 'done'
         ? buildPath
           ? buildIsUrl
-            ? `Published ✓ ${handoutAddressLabel(buildPath).replace(/^https?:\/\//, '')}`
+            ? `Published ✓ ${handoutAddressLabel(buildPath)}`
             : `Built ✓ ${basename(buildPath)}`
           : 'Built'
         : buildStatus === 'error'
@@ -239,13 +241,15 @@ export default function StatusBar({
             {publishDiagnosticTitle(publishIssue.diagnostic)}
           </button>}
           {!showBuild ? null : buildIsClickable ? (
-            <button
+            <><button
               onClick={handleBuildClick}
               style={{ ...styles.chip, ...styles.chipDone, ...styles.chipBtn }}
               title={buildIsUrl && buildPath ? handoutAddressLabel(buildPath) : buildPath ?? undefined}
             >
               {buildLabel}
-            </button>
+            </button>{buildIsUrl && buildPath && <button type="button" style={{ ...styles.chip, ...styles.chipBtn }} onClick={() => {
+              void copyLink(buildPath).then(copied => notify(linkCopyMessage(copied), copied ? 'success' : 'warning'))
+            }}>Copy link</button>}</>
           ) : (
             <span
               style={{

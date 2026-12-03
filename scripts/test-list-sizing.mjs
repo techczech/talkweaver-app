@@ -299,7 +299,7 @@ try {
     assert.equal(groupedGeometry.listGap, 0, 'groups have no open row gap between them')
     assert(groupedGeometry.rows.every((row) => row.borderTop >= 1), 'a hairline separates every group')
     assert(groupedGeometry.rows.at(-1).borderBottom >= 1, 'a hairline closes the run')
-    groupedGeometry.rows.forEach((row) => near(row.padTop, row.font * 0.5, 'a group has ~.5em above'))
+    groupedGeometry.rows.forEach((row) => near(row.padTop, row.font * 0.5 * grouped.listGap, 'the .5em group padding follows the fitted gap'))
 
     const measureTable = async (id) => {
       await page.goto(`${pathToFileURL(outPath).href}#${id}`, { waitUntil: 'load' })

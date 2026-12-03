@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 // test:qr-address-and-mind-map — two slide faults found by the release-candidate journey, measured in Chromium.
 //
-// 1. A QR code's address is always shown whole (Ocean look and its safe drawing; title slide, closing slide and a slide's
-//    corner, on the rail in every section colour; on screen and on paper): its caption's text is the address character
-//    for character (no "…"), nothing of it is clipped or outside the slide, nothing else on the slide lies over it, it
+// 1. Automatic title and closing QR captions use the domain when the complete address is too long. Authored QR captions show the
+//    formatted address. Both fit on the rail in every Ocean section colour, on screen and on paper. Nothing
+//    is clipped or outside the slide, nothing else on the slide lies over it, and the caption
 //    breaks only after a slash unless a part alone is wider than the caption, and past three lines it is at its floor.
 // 2. A mind map fills its content area: a three-level map of a dozen nodes is drawn at least 70% of the content area's
 //    height with labels at or above the type floor, on first show, after a resize, when drawn ahead for paper and then
@@ -17,6 +17,7 @@ import { prepareSource } from '../compiler/scripts/lib/08-source-adapters.mjs'
 import { buildDeckHtmlFromModel } from '../compiler/scripts/lib/07-assembly.mjs'
 import { extractSlides, extractStyles } from '../compiler/scripts/lib/04-html-extraction.mjs'
 import { buildShareHtml } from '../compiler/scripts/lib/09-output-builders.mjs'
+import { displayWebAddress } from '../compiler/scripts/lib/address-display.mjs'
 import { ensurePresenterTemplate } from './build-deck-styles.mjs'
 
 const work = mkdtempSync(join(tmpdir(), 'tw-qr-mindmap-'))
@@ -32,7 +33,12 @@ const ADDRESSES = {
   long: 'https://walks.example.org/h/abcdefghijklmnopqrstuvwxyzabcdefghijklmn',
   query: 'https://walks.example.org/handouts/map?route=river-meadows&season=spring_2027&lang=en-GB',
 }
-const shownOf = url => new URL(url).host.replace(/^www\./i, '')
+const BOOKEND_CAPTIONS = {
+  short: 'handouts.fyi/k8wf',
+  medium: 'walks.example.org/handouts/planning-a-river-walk',
+  long: 'walks.example.org/h/abcdefghijklmnopqrstuvwxyzabcdefghijklmn',
+  query: 'walks.example.org',
+}
 
 function qrOutline(url, palette = '') {
   const out = ['---', 'title: Planning a river walk', 'subtitle: A guide for the volunteer walking group', 'author: Sample presenter',
@@ -67,7 +73,7 @@ async function compile(name, text) {
 }
 
 // In the page: every QR caption in `root` (a slide, or the whole document on paper) checked against its address.
-function checkQrCaptions({ shown, floorCqw, onPaper }) {
+function checkQrCaptions({ bookend, written, floorCqw, onPaper }) {
   const problems = []
   const scope = onPaper ? document : document.querySelector('.slide.active')
   for (const figure of scope.querySelectorAll('figure.slide-qr, figure.tp-qr')) {
@@ -82,6 +88,7 @@ function checkQrCaptions({ shown, floorCqw, onPaper }) {
     const slideBox = slide.getBoundingClientRect()
     if (!code || !(code.width > 0) || code.left < slideBox.left - 1 || code.right > slideBox.right + 1 || code.top < slideBox.top - 1 || code.bottom > slideBox.bottom + 1) problems.push(`${where}: the code is not whole inside the slide`)
     const text = caption.textContent
+    const shown = figure.classList.contains('tp-qr') ? bookend : written
     if (text !== shown) problems.push(`${where}: shows "${text}", not the address "${shown}"`)
     const own = caption.getBoundingClientRect()
     const range = document.createRange()
@@ -188,6 +195,7 @@ try {
   await ensurePresenterTemplate()
   // 1. QR addresses
   for (const [kind, url] of ONLY === 'maps' ? [] : Object.entries(ADDRESSES)) {
+    const labels = { bookend: BOOKEND_CAPTIONS[kind], written: displayWebAddress(url, 64) }
     for (const palette of ['', 'bold']) {
       const { htmlPath } = await compile(`qr-${kind}${palette ? `-${palette}` : ''}`, qrOutline(url, palette))
       // the presenting deck at two sizes, and the audience window (no control bar) at a plain 16:9
@@ -203,7 +211,7 @@ try {
             const id = await page.evaluate(() => document.querySelector('.slide.active')?.dataset.id)
             if (seen.has(id)) break
             seen.add(id)
-            for (const p of await page.evaluate(checkQrCaptions, { shown: shownOf(url), floorCqw: QR_FLOOR_CQW, onPaper: false })) failures.push(`${kind}${palette ? ` ${palette}` : ''} @${viewport.width}${viewport.audience ? ' audience' : ''}: ${p}`)
+            for (const p of await page.evaluate(checkQrCaptions, { ...labels, floorCqw: QR_FLOOR_CQW, onPaper: false })) failures.push(`${kind}${palette ? ` ${palette}` : ''} @${viewport.width}${viewport.audience ? ' audience' : ''}: ${p}`)
             await page.keyboard.press('ArrowRight')
             await settle(page, 250)
           }
@@ -213,7 +221,7 @@ try {
             await page.evaluate(() => dispatchEvent(new Event('beforeprint')))
             await page.emulateMedia({ media: 'print' })
             await settle(page, 600)
-            const paper = await page.evaluate(checkQrCaptions, { shown: shownOf(url), floorCqw: QR_FLOOR_CQW, onPaper: true })
+            const paper = await page.evaluate(checkQrCaptions, { ...labels, floorCqw: QR_FLOOR_CQW, onPaper: true })
             for (const p of paper) failures.push(`${kind}${palette ? ` ${palette}` : ''} on paper: ${p}`)
             const counted = await page.evaluate(() => [...document.querySelectorAll('figure.slide-qr, figure.tp-qr')].filter((f) => f.getBoundingClientRect().height > 0).length)
             check(counted >= 7, `${kind} on paper: the title, closing and five corner codes are laid out (${counted})`)
@@ -315,4 +323,5 @@ if (failures.length) {
   console.error(`test:qr-address-and-mind-map: ${failures.length} failure(s)\n  ${failures.slice(0, 50).join('\n  ')}`)
   process.exit(1)
 }
-console.log('test:qr-address-and-mind-map: QR captions show their domains on the title, closing and corner slides in every section colour, on screen and on paper; mind maps fill their area on first show, after a resize, drawn ahead and visited, on paper and in the handout')
+if (ONLY !== 'maps') console.log('test:qr-address-and-mind-map: automatic QR captions show a full address or domain, and authored captions show the formatted address, in every section colour on screen and on paper')
+if (ONLY !== 'qr') console.log('test:qr-address-and-mind-map: mind maps fill their area on first show, after a resize, drawn ahead and visited, on paper and in the handout')

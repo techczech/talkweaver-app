@@ -68,7 +68,7 @@ const make = (opts = {}) => {
   return { html, share, phone }
 }
 const handout = make()
-const link = (href, extra = '') => `<a class="qf-source-link${extra}" href="${href}" target="_blank" rel="noopener">${quoteFormLinkText(href)}</a>`
+const link = (href, extra = '') => `<a class="qf-source-link${extra}" href="${href}" target="_blank" rel="noopener noreferrer">${quoteFormLinkText(href)}</a>`
 
 // ── 1. The stage is unchanged ─────────────────────────────────────────────────────────────────
 for (const id of ['tw', 'vid', 'book', 'paper', 'web', 'web-only', 'web-panel']) {
@@ -92,7 +92,7 @@ assert(deck.includes('id="twQuoteSources"'), 'the compile stamps the side payloa
 
   const vid = handout.share('vid')
   const at = 'https://www.youtube.com/watch?v=XXXXXXXXXXX&amp;t=754'
-  assert(vid.includes(`<a class="qf-source-link qf-yt-link" href="${at}" target="_blank" rel="noopener">youtube.com</a></div></figcaption>`), 'video: the link ends the channel row, with t= in the href and the site alone as the text')
+  assert(vid.includes(`<a class="qf-source-link qf-yt-link" href="${at}" target="_blank" rel="noopener noreferrer">youtube.com</a></div></figcaption>`), 'video: the link ends the channel row, with t= in the href and the site alone as the text')
   assert(!/qf-yt-subscribe|qf-yt-likes|qf-yt-sep/.test(vid), 'video: the Subscribe and like pills are gone')
   assert(vid.includes('<b>Sample channel</b>'), 'video: the channel stays')
 
@@ -106,7 +106,7 @@ assert(deck.includes('id="twQuoteSources"'), 'the compile stamps the side payloa
 
   // The web page (spec 9): the link replaces the domain in the address pill, which widens; a link-only window loses its domain line.
   const web = handout.share('web')
-  assert(web.includes(`<a class="qf-source-link qf-web-host" href="${WEB}" target="_blank" rel="noopener">samplesite.example</a></span></div>`), 'web window: the link is in the address pill, in the host element, showing the site alone')
+  assert(web.includes(`<a class="qf-source-link qf-web-host" href="${WEB}" target="_blank" rel="noopener noreferrer">samplesite.example</a></span></div>`), 'web window: the link is in the address pill, in the host element, showing the site alone')
   assert(!web.includes('<span class="qf-web-host">') && web.includes('<rect width="18" height="11"'), 'web window: the domain text is replaced, the lock stays')
   assert(web.includes('qf-web-site">Sample Site') && web.includes('qf-web-headline'), 'web window: the masthead and the headline are the stage\'s')
   const only = handout.share('web-only')
@@ -119,14 +119,14 @@ assert(deck.includes('id="twQuoteSources"'), 'the compile stamps the side payloa
   assert(!handout.share('doi-plain').includes('qf-static') && !handout.share('doi-plain').includes('qf-paper'), 'a DOI on a plain quote stays a plain quote in the handout')
   // Plain quote addresses show a bounded host/path; full href, title and accessible name remain. Named links keep their text.
   const bare = handout.share('plain-bare')
-  const captionLink = (href, shown) => { const full = href.replace(/&/g, '&amp;'); return `href="${full}" title="${full}" aria-label="${full}" target="_blank" rel="noopener">${shown}</a>` }
-  assert(bare.includes(captionLink(CH, 'youtube.com/channel/abc')), 'plain quote: a short path is shown whole and the target stays complete')
+  const captionLink = (href, shown) => { const full = href.replace(/&/g, '&amp;'); return `href="${full}" title="${full}" aria-label="${full}" target="_blank" rel="noopener noreferrer">${shown}</a>` }
+  assert(bare.includes(captionLink(CH, CH.replace(/^https:\/\//, '').replaceAll('&', '&amp;'))), 'plain quote: a short path is shown whole and the target stays complete')
   const titled = handout.share('plain-titled')
-  assert(titled.includes(`href="${CH.replace('&', '&amp;')}" target="_blank" rel="noopener">A channel title</a>`), 'plain quote: a link with a title keeps its title')
-  assert(titled.includes(captionLink(WEB, 'samplesite.example/posts/a-sample-post')), 'plain quote: an address label keeps its short path')
+  assert(titled.includes(`href="${CH.replace('&', '&amp;')}" target="_blank" rel="noopener noreferrer">A channel title</a>`), 'plain quote: a link with a title keeps its title')
+  assert(titled.includes(captionLink(WEB, WEB.replace(/^https:\/\//, '').replaceAll('&', '&amp;'))), 'plain quote: an address label keeps its short path')
   assert(!/>https?:\/\//.test(bare + titled), 'no address is shown as text')
-  assert(handout.phone('plain-bare').some((block) => block.type === 'attrib' && block.html.includes('>youtube.com/channel/abc</a>') && !/>https?:/.test(block.html)), 'the phone text of a plain quote shows the same bounded address')
-  assert(byId(stage, 'plain-bare').html.includes('>youtube.com/channel/abc</a>'), 'the stage uses the same address label')
+  assert(handout.phone('plain-bare').some((block) => block.type === 'attrib' && block.html.includes('>' + CH.replace(/^https:\/\//, '').replaceAll('&', '&amp;') + '</a>') && !/>https?:/.test(block.html)), 'the phone text of a plain quote shows the same bounded address')
+  assert(byId(stage, 'plain-bare').html.includes('>' + CH.replace(/^https:\/\//, '').replaceAll('&', '&amp;') + '</a>'), 'the stage uses the same address label')
 }
 
 // ── 3. The href rules ─────────────────────────────────────────────────────────────────────────
@@ -191,8 +191,8 @@ assert(!handout.share('plain').includes('qf-static'), 'a plain quote is not a fo
   assert(!attrib('plain').noDash, 'a plain quote keeps the dash lead')
   // Links in the form open in a new tab, as the plain quote\'s cite link does.
   for (const id of ['tw', 'vid', 'book', 'paper', 'web', 'web-panel']) {
-    assert(/<a class="qf-source-link[^"]*" href="[^"]+" target="_blank" rel="noopener">/.test(handout.share(id)), `${id}: the slide link opens in a new tab`)
-    assert(/<a class="qf-source-link" href="[^"]+" target="_blank" rel="noopener">/.test(attrib(id).html), `${id}: the phone link opens in a new tab`)
+    assert(/<a class="qf-source-link[^"]*" href="[^"]+" target="_blank" rel="noopener noreferrer">/.test(handout.share(id)), `${id}: the slide link opens in a new tab`)
+    assert(/<a class="qf-source-link" href="[^"]+" target="_blank" rel="noopener noreferrer">/.test(attrib(id).html), `${id}: the phone link opens in a new tab`)
   }
   // The outer typed quotation marks: dropped from the phone words of a drawn form, as on the slide; plain quotes unchanged.
   assert.equal(handout.phone('quoted-form').find((block) => block.type === 'quote').html, 'Sample ‘inner’ words.', 'drawn form: outer straight marks dropped, inner kept')

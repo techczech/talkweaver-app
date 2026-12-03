@@ -59,6 +59,10 @@ const MARK_CASES = [
   'a ++ b ++ c and a ~~ b ~~ c',
   '`++code++` and `~~code~~` stay as typed',
   'https://ex.com/a++b++c and https://ex.com/~~x~~',
+  '*see https://example.org*',
+  '**Install the tools from https://example.org/agents/skills/** (then reopen the editor)',
+  '_see https://example.org/path_ and __read https://example.org/guide__',
+  '==see https://example.org== ~~skip https://example.org~~ ++visit https://example.org++',
   '[++label++](https://ex.com/x++y++z "~~title~~")',
   '~~~ three tildes +++ three plus ~~~',
   '++open only and ~~open only'

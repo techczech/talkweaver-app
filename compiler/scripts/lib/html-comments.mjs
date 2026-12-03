@@ -9,6 +9,25 @@
 // unclosed `<!--` is left as it is.
 // Pure — no node: imports.
 
+/** Replace closed comments in source order. An unmatched opener leaves the suffix untouched. */
+export function replaceClosedHtmlComments(text, replace) {
+  const source = String(text ?? "");
+  const parts = [];
+  let cursor = 0;
+  for (;;) {
+    const start = source.indexOf("<!--", cursor);
+    if (start === -1) break;
+    const close = source.indexOf("-->", start + 4);
+    if (close === -1) break;
+    const end = close + 3;
+    parts.push(source.slice(cursor, start), replace(source.slice(start, end), start));
+    cursor = end;
+  }
+  if (!parts.length) return source;
+  parts.push(source.slice(cursor));
+  return parts.join("");
+}
+
 export function blankHtmlComments(text) {
-  return String(text ?? "").replace(/<!--[\s\S]*?-->/g, (m) => m.replace(/[^\n]/g, ""));
+  return replaceClosedHtmlComments(text, (comment) => comment.replace(/[^\n]/g, ""));
 }

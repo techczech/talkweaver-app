@@ -1,4 +1,5 @@
-import { mindmapRenderOptions } from "./mindmap-renderer.mjs";
+import { displayWebAddress } from "./address-display.mjs";
+import { mindmapRenderOptions, mindmapLinkRuntimeSource } from "./mindmap-renderer.mjs";
 import { escapeHtml, qrGeneratorSource, overviewRuntimeSource, slideFitRuntimeSource, pollExtendedStyles, markmapVendorSource, mermaidVendorSource, boardScreenRuntimeSource } from "./01-cli-utils.mjs";
 import { withoutScripts } from "./04-html-extraction.mjs";
 import { plainInlineText } from "./00-inline-render.mjs";
@@ -34,11 +35,15 @@ import { lazySlideAssetsStyles, lazySlideAssetsRuntimeSource } from "../../asset
 // Live-presenting ticket 04 (frame V6): the talk's QR overlay on the venue screen. Same shape as
 // the presenter template's .qr-fullscreen — the code large and the complete original address
 // in regular display type, with wrap opportunities at slashes and hyphens.
+function webAddressMarkup(url, label = escapeHtml(displayWebAddress(url))) {
+  return /^https?:\/\//i.test(url) ? `<a href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer">${label}</a>` : label;
+}
+
 function venueTalkQrMarkup(svg, url) {
-  const written = String(url || "");
-  const link = escapeHtml(written).replace(/([/\-])/g, "$1<wbr>");
+  const written = escapeHtml(displayWebAddress(url)).replace(/([/\-])/g, "$1<wbr>");
+  const label = webAddressMarkup(url, written);
   return `<div class="qr-fullscreen venue-talk-qr" id="venueTalkQr" role="dialog" aria-label="QR code, full screen" hidden>`
-    + `<div class="qr-fs-code">${svg || ""}</div>${written ? `<div class="qr-fs-url" title="${escapeHtml(written)}" aria-label="${escapeHtml(written)}">${link}</div>` : ""}</div>`;
+    + `<div class="qr-fs-code">${svg || ""}</div>${written ? `<div class="qr-fs-url">${label}</div>` : ""}</div>`;
 }
 
 // `sharedTalk` (ticket 04, share for comments): true, or { proposals, ownerName }, builds the page the
@@ -473,6 +478,7 @@ html, body, .share-shell { width: 100%; height: 100%; overflow: hidden; }
 .venue-talk-qr .qr-fs-code { width: min(48vh, 65vw); flex: 0 0 auto; background: #fff; padding: clamp(16px, 2.4vw, 32px); border-radius: 14px; line-height: 0; box-sizing: border-box; }
 .venue-talk-qr .qr-fs-code :is(svg, img) { display: block; width: 100%; height: auto; }
 .venue-talk-qr .qr-fs-url { color: #fff; font: 400 clamp(28px, 3vw, 64px)/1.2 system-ui, sans-serif; word-break: normal; overflow-wrap: anywhere; max-width: 92vw; text-align: center; }
+.venue-talk-qr .qr-fs-url a, .venue-closing a { color: inherit; }
 .venue-talk-qr .qr-fs-url strong { font-weight: 400; color: inherit; }
 ` : ''}
 </style>
@@ -489,7 +495,7 @@ ${homeOn ? handoutHomeMarkup(home, { title, slideCount: slides.length, firstSlid
   <div class="stage-fit" id="stageFit">
   <div class="stage" id="stage">
 ${slideMarkup}
-  ${venue ? `<div class="venue-closing" id="venueClosing" hidden>${venueQr}<span>Slides and links</span><small>${escapeHtml(venueUrl)}</small></div>` : ''}
+  ${venue ? `<div class="venue-closing" id="venueClosing" hidden>${venueQr}<span>Slides and links</span><small>${webAddressMarkup(venueUrl)}</small></div>` : ''}
   </div>
   </div>
   ${workerBaseUrl && !venue ? '<div class="rx-dock" id="rxDock" hidden></div>' : ''}
@@ -1496,7 +1502,7 @@ ${hasMermaid ? mermaidVendorSource : ""}
       document,
       liveConfig: LIVE_CONFIG,
       venue: VENUE_MODE,
-      breakQr: ${venue ? '() => ({ svg: VENUE_JOIN.qrSvg, url: VENUE_JOIN.shortUrl, link: /^https?:\\/\\//i.test(VENUE_JOIN.shortUrl) })' : 'null'},
+      breakQr: ${venue ? '() => ({ svg: VENUE_JOIN.qrSvg, url: VENUE_JOIN.shortUrl })' : 'null'},
       getViewerPosition: currentViewerPosition,
       resetLiveEmbeds: () => {
         heldLiveEmbedEvents.clear();
@@ -2173,6 +2179,7 @@ ${hasMermaid ? mermaidVendorSource : ""}
   // once. Branch colours rotate the section palette to start from this slide's accent; node text
   // inherits the deck --sans via the extracted stylesheet's --markmap-font rule.
   ${mindmapRenderOptions.toString()}
+  ${mindmapLinkRuntimeSource()}
   // markmap's fit() sizes the map to the svg's getBoundingClientRect(), which is in screen pixels; the slide is a
   // canvas scaled to the screen, so the map came out scaled by the canvas scale (too large on a large screen, too small
   // on a small one). The same fit in the svg's own canvas pixels (clientWidth, clientHeight).
@@ -2223,7 +2230,7 @@ ${hasMermaid ? mermaidVendorSource : ""}
       const outline = host.getAttribute("data-mm-outline") || "";
       if (!outline.trim()) { host.dataset.mmDone = "1"; return; }
       let node;
-      try { node = new mm.Transformer().transform(outline).root; }
+      try { node = mindmapWithLinks(mm.Transformer, outline, ${displayWebAddress.toString()}); }
       catch (e) { if (typeof console !== "undefined") console.error("MARKMAP-FAIL:", e && e.message); return; }
       // Section-palette colours, rotated to start from this slide's accent.
       const slide = host.closest(".slide");
@@ -3979,7 +3986,7 @@ a.local-launch-handout-link:hover { background: #e1eaf6; }
         createElement("div", { className: "local-launch-file-label", text: label }),
         createElement("code", { text: absolute }),
         createElement("div", { className: "local-launch-grid" }, [
-          createElement("a", { className: "local-launch-link", href: bundleUrl(rel), target: "_blank", rel: "noopener", text: "Open" }),
+          createElement("a", { className: "local-launch-link", href: bundleUrl(rel), target: "_blank", rel: "noopener noreferrer", text: "Open" }),
           reveal,
           copyButton(absolute, "Copy path")
         ])
@@ -4453,9 +4460,9 @@ a.local-launch-handout-link:hover { background: #e1eaf6; }
   // / failed — renders into the panel and is remembered in localStorage so it survives a reload.
   // No blocking confirm() dialog.
   const PUBLISH_KEY = "htmlpres:lastPublish";
+  const localLaunchAddress = ${displayWebAddress.toString()};
   function renderPublishResult(statusEl, data, button) {
-    const stripScheme = (url) => String(url || "").replace("https://", "").replace("http://", "");
-    const link = (url) => createElement("a", { className: "local-launch-handout-link", href: url, target: "_blank", rel: "noopener", text: stripScheme(url) });
+    const link = (url) => createElement("a", { className: "local-launch-handout-link", href: url, target: "_blank", rel: "noopener noreferrer", text: localLaunchAddress(url) });
     const stamp = data.time ? [createElement("div", { className: "local-launch-muted", text: "Last publish: " + data.time })] : [];
     const flip = () => { if (!button) return; const lbl = button.querySelector(".lp-label"); if (lbl) lbl.textContent = "Update handout"; };
     if (data.verified === "verified-live") {
@@ -4578,7 +4585,7 @@ a.local-launch-handout-link:hover { background: #e1eaf6; }
     // Published short link (manifest hosting.handout_url, stamped by publish-handout): the
     // thing to email or read out. Shown cleaned (no scheme); the copy button copies the full URL.
     const publicHandoutUrl = (manifest.hosting && typeof manifest.hosting.handout_url === "string" && manifest.hosting.handout_url) || "";
-    const publicHandoutDisplay = publicHandoutUrl.replace(/^https?:\/\//, "").replace(/\/+$/, "");
+    const publicHandoutDisplay = localLaunchAddress(publicHandoutUrl);
 
     // Icon advisories (Tools panel, Phase 1 of the icon-fix UI): a list shows icons only if EVERY
     // bullet resolves, so one unresolved bullet drops the whole list to plain. Surface those gaps
@@ -4642,12 +4649,12 @@ a.local-launch-handout-link:hover { background: #e1eaf6; }
       publishStatus,
       ...(publicHandoutUrl ? [
         createElement("div", { className: "local-launch-handout" }, [
-          createElement("a", { className: "local-launch-handout-link", href: publicHandoutUrl, target: "_blank", rel: "noopener", text: publicHandoutDisplay }),
+          createElement("a", { className: "local-launch-handout-link", href: publicHandoutUrl, target: "_blank", rel: "noopener noreferrer", text: publicHandoutDisplay }),
           copyButton(publicHandoutUrl, "Copy public link")
         ])
       ] : []),
       createElement("div", { className: "local-launch-handout" }, [
-        createElement("a", { className: "local-launch-handout-link", href: shareNoNotesUrl, target: "_blank", rel: "noopener", text: "Open local handout (offline file)" }),
+        createElement("a", { className: "local-launch-handout-link", href: shareNoNotesUrl, target: "_blank", rel: "noopener noreferrer", text: "Open local handout (offline file)" }),
         copyButton(shareNoNotesUrl)
       ]),
       createElement("p", { className: "local-launch-muted", text: "Publish deploys the audience-ready handout to the web and verifies it is live; the file above is the same handout, offline." }),

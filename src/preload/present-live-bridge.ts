@@ -20,7 +20,7 @@ import {
   liveControlPresentation,
   liveSessionCanStart,
   liveSessionFinished,
-  liveSlideStateKey,
+  createPresenterSlideReporter,
   liveToggleIntent,
   AUDIENCE_FEEDBACK_START,
   audienceCountsView,
@@ -290,7 +290,8 @@ export function mountLiveBridge(): void {
   const panel = document.getElementById('liveGoPanel')
   const panelClose = document.getElementById('liveGoPanelClose')
   const qr = document.getElementById('liveQr')
-  const url = document.getElementById('liveShortUrl')
+  const url = document.querySelector<HTMLAnchorElement>('#liveShortUrl')
+  const handout = document.querySelector<HTMLAnchorElement>('#presentHandoutUrl')
   const venueUrl = document.getElementById('liveVenueUrl')
   const venueCopy = document.getElementById('liveVenueCopy') as HTMLButtonElement | null
   const venueCount = document.getElementById('liveVenueCount')
@@ -345,24 +346,53 @@ export function mountLiveBridge(): void {
   // The Live menu's Show join link and Copy venue-screen link (presenter redesign ticket 04).
   const showJoin = document.getElementById('liveShowJoin') as HTMLButtonElement | null
   const copyVenueItem = document.getElementById('liveCopyVenueLink') as HTMLButtonElement | null
-  venueLinkRenderer = (shortUrl: string): void => {
-    // Shown without the scheme, as drawn, so it fits the panel; Copy takes the whole link.
-    const link = venueScreenLinkFromUrl(shortUrl) || ''
-    if (venueUrl) { venueUrl.textContent = linkLabel(link); venueUrl.dataset.link = link }
-    if (copyVenueItem) copyVenueItem.disabled = !link
+  const liveLabelHeading = document.getElementById('liveGoPanelLabel')
+  const copyNotice = document.getElementById('liveLinkNotice')
+  let activeJoin = false
+  const setLink = (anchor: HTMLAnchorElement | null, href: string): void => {
+    if (!anchor) return
+    if (href) anchor.href = href
+    else anchor.removeAttribute('href')
+    anchor.textContent = linkLabel(href)
+    anchor.title = href
   }
-  if (cachedJoin) venueLinkRenderer(cachedJoin.shortUrl)
-  const copyVenueLink = (): void => {
-    const link = venueUrl?.dataset.link
-    if (link) clipboard.writeText(link)
+  const renderLinks = (): void => {
+    const liveLink = activeJoin ? cachedJoin?.shortUrl || '' : ''
+    const publishedLink = document.getElementById('twTalkQr')?.getAttribute('data-url') || ''
+    const venueLink = venueScreenLinkFromUrl(liveLink || publishedLink) || ''
+    if (liveLabelHeading) liveLabelHeading.textContent = activeJoin ? 'You are live' : 'Audience links'
+    setLink(url, liveLink)
+    setLink(handout, publishedLink)
+    qr.innerHTML = liveLink ? cachedJoin?.qrSvg || '' : ''
+    qr.hidden = !liveLink
+    const rowVisibility = [
+      ['liveJoinRow', liveLink], ['presentHandoutRow', publishedLink], ['liveVenueRow', venueLink],
+    ] as const
+    for (const [id, href] of rowVisibility) document.getElementById(id)?.toggleAttribute('hidden', !href)
+    if (venueUrl) {
+      venueUrl.textContent = linkLabel(venueLink)
+      venueUrl.dataset.link = venueLink
+      venueUrl.title = venueLink
+    }
+    if (copyVenueItem) copyVenueItem.disabled = !venueLink
+    if (showJoin) showJoin.disabled = !(liveLink || publishedLink)
   }
+  venueLinkRenderer = renderLinks
+  const copyAddress = (address: string | null | undefined): void => {
+    if (!address) return
+    let message: string
+    try { clipboard.writeText(address); message = 'Link copied' }
+    catch { message = 'The link could not be copied.' }
+    if (copyNotice) { copyNotice.hidden = false; copyNotice.textContent = message }
+  }
+  const copyVenueLink = (): void => copyAddress(venueUrl?.dataset.link)
   venueCopy?.addEventListener('click', copyVenueLink)
   copyVenueItem?.addEventListener('click', copyVenueLink)
+  document.getElementById('liveJoinCopy')?.addEventListener('click', () => copyAddress(url.getAttribute('href')))
+  document.getElementById('presentHandoutCopy')?.addEventListener('click', () => copyAddress(handout?.getAttribute('href')))
   showJoin?.addEventListener('click', () => {
-    if (cachedJoin && !url.textContent) {
-      qr.innerHTML = cachedJoin.qrSvg || ''
-      url.textContent = linkLabel(cachedJoin.shortUrl)
-    }
+    renderLinks()
+    if (copyNotice) copyNotice.hidden = true
     panel.hidden = false
   })
 
@@ -418,7 +448,8 @@ export function mountLiveBridge(): void {
     // Only where the status bar can show it: without the slot the button still carries the status.
     // In the Live menu it stays, as End live session.
     if (liveSlot && !inMenu) goButton.hidden = view.active
-    if (showJoin) showJoin.disabled = !view.active
+    activeJoin = view.active
+    renderLinks()
     renderLiveSlot(view)
     updateVenueWatch()
     if (sessionFinished(next)) panel.hidden = true
@@ -474,12 +505,10 @@ export function mountLiveBridge(): void {
         showError(result.error || 'Could not start the live session')
         return
       }
-      qr.innerHTML = result.qrSvg || ''
-      url.textContent = linkLabel(result.shortUrl)
       updateJoin({ shortUrl: result.shortUrl, qrSvg: result.qrSvg || '' })
       panel.hidden = false
       updateStatus(result.status ?? 'connecting')
-      last = ''
+      resetSlideReport()
       report()
     } catch {
       showError('Live session unavailable · presenting is unaffected')
@@ -493,6 +522,7 @@ export function mountLiveBridge(): void {
   goLive?.addEventListener('click', () => { if (sessionCanStart(status)) void toggleLive() })
   panelClose?.addEventListener('click', () => { panel.hidden = true })
   window.addEventListener('keydown', (event) => {
+    if (document.documentElement.hasAttribute('data-tw-look-ahead')) return
     const target = event.target
     if (target instanceof HTMLElement && target.matches('input, textarea, select, [contenteditable="true"]')) return
     if (event.key === 'Escape' && !panel.hidden) {
@@ -521,10 +551,14 @@ export function mountLiveBridge(): void {
   ipcRenderer.on('present:share-link', (_event, link: PresenterShareLinkUpdate) => {
     publishedLinkRevision++
     stampPublishedLink(document as never, link)
+    renderLinks()
   })
   const requestedLinkRevision = publishedLinkRevision
   void ipcRenderer.invoke('live:share-link').then((link: PresenterShareLinkUpdate) => {
-    if (publishedLinkRevision === requestedLinkRevision) stampPublishedLink(document as never, link)
+    if (publishedLinkRevision === requestedLinkRevision) {
+      stampPublishedLink(document as never, link)
+      renderLinks()
+    }
   }).catch(() => {})
   const requestedStatusRevision = statusRevision
   void ipcRenderer.invoke('live:status').then((next: LiveStatus) => {
@@ -564,18 +598,13 @@ export function mountLiveBridge(): void {
     lastEmbedAvailability = key
     ipcRenderer.send('live:embed', { type: 'embed.live', slideId: state.slideId, index: 0, event: { k: 'unavailable', reason } })
   }
-  let last = ''
-  const report = (): void => {
-    const state = currentSlideState()
-    if (!state) return
-    const key = liveSlideStateKey(state)
-    if (key === last) { reportEmbedAvailability(); reportEmbedScroll(); return }
-    last = key
+  const { report, reset: resetSlideReport } = createPresenterSlideReporter(currentSlideState, (state) => {
     if (state.slideId !== audienceSlideId) { audienceSlideId = state.slideId; showAudienceCounts() }
     ipcRenderer.send('live:publish-slide', state)
+  }, () => {
     reportEmbedAvailability()
     reportEmbedScroll()
-  }
+  })
   const embedObserver = new MutationObserver(() => {
     const raw = document.documentElement.dataset.twLiveEmbed
     if (!raw || raw.length > 8192) return
@@ -628,6 +657,7 @@ export function mountLiveBridge(): void {
   window.addEventListener('beforeunload', clearInk, { once: true })
   const poll = window.setInterval(report, 150)
   window.addEventListener('hashchange', report)
+  window.addEventListener('tw-look-ahead-show', report)
   window.addEventListener('beforeunload', () => window.clearInterval(poll), { once: true })
   report()
 }

@@ -242,9 +242,9 @@ export type ScratchSlideBlock = string | { markdown: string; idsAssigned: true }
 
 /** Plan the entire selection without writing. Each block uses the existing placement proof.
  * Place in reverse at the same anchor so a section keeps its children and the next card
- * remains its sibling. IDs are reserved in displayed order before any placement. */
+ * remains its sibling. An end-of-section place already appends in source order. IDs are reserved in displayed order before any placement. */
 export function planScratchSlides(text: string, place: SlidePlace, blocks: readonly ScratchSlideBlock[],
-  { placement = 'slide', freshIds = false }: { placement?: ScratchPlacement; freshIds?: boolean } = {}):
+  { placement = 'slide', freshIds = false, stampMissingIds = false }: { placement?: ScratchPlacement; freshIds?: boolean; stampMissingIds?: boolean } = {}):
   { ok: true; text: string; lines: number[]; selectionLines: number[]; lastPlace: ScratchPlace } | { ok: false; error: string } {
   if (!blocks.length || blocks.length > 5000) return { ok: false, error: 'Choose slides to insert.' }
   // A copied batch gets its own identities, including when none of the source IDs collide.
@@ -255,7 +255,10 @@ export function planScratchSlides(text: string, place: SlidePlace, blocks: reado
   for (const [index, block] of markdown.entries()) {
     const source = block.replace(/\r\n?/g, '\n')
     const lines = source.split('\n')
-    const ids = listSlideBlocks(source).flatMap(slide => slideIdsInPrelude(lines, slide.start, slide.end))
+    const headings = listSlideBlocks(source).map(slide => ({
+      line: slide.start, ids: slideIdsInPrelude(lines, slide.start, slide.end),
+    }))
+    const ids = headings.flatMap(heading => heading.ids)
     if (new Set(ids.map(entry => entry.id)).size !== ids.length) return { ok: false, error: 'A selected snapshot contains duplicate slide identifiers. Nothing was inserted.' }
     if (typeof blocks[index] !== 'string') {
       if (ids.some(entry => assigned.has(entry.id))) return { ok: false, error: 'An imported slide identifier is already in use. Nothing was inserted.' }
@@ -269,17 +272,28 @@ export function planScratchSlides(text: string, place: SlidePlace, blocks: reado
       const restamped = restampTakenIds(idLines.map(index => lines[index]).join('\n'), reserved).split('\n')
       idLines.forEach((index, i) => { lines[index] = restamped[i] })
     }
+    if (stampMissingIds && headings.some(heading => !heading.ids.length)) {
+      const taken = new Set([...(reserved + '\n' + lines.join('\n')).matchAll(ID_TOKEN)].map(match => match[1]))
+      for (const heading of [...headings].reverse()) {
+        if (heading.ids.length) continue
+        const id = mintSlideId(taken)
+        taken.add(id)
+        lines.splice(heading.line + 1, 0, `{id=${id}}`)
+      }
+    }
     const next = freshIds ? lines.join('\n') : restampTakenIds(source, reserved)
     reserved += '\n' + next
     ready.push(next)
   }
   let current = text
   let lines: number[] = []
-  for (let i = ready.length - 1; i >= 0; i--) {
+  const append = placement === 'slide' && place.kind === 'endOfSection'
+  for (let step = 0; step < ready.length; step++) {
+    const i = append ? step : ready.length - 1 - step
     const result = insertSlideAt(current, place, ready[i], placement)
     if (!result.ok) return result
     const delta = result.text.split('\n').length - current.split('\n').length
-    lines = [result.line, ...lines.map(line => line + delta)]
+    lines = append ? [...lines, result.line] : [result.line, ...lines.map(line => line + delta)]
     current = result.text
   }
   const lastRoot = lines[lines.length - 1] - 1

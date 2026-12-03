@@ -204,7 +204,7 @@ export interface SlideShape {
 
 const IMAGE_RE = /!\[[^\]]*\]\(([^)]*)\)/g
 const VIDEO_REF_RE = /^vid-[0-9a-f]{7}$|\.(mp4|mov|webm|m4v)(\?.*)?$/i
-const LIST_RE = /^(\s*)(?:[-*]\s+|\d+[.)]\s+)(.*)$/
+const LIST_RE = /^(\s*)(?:[-*]|\d+[.)])(?:\s+|$)(.*)$/
 const TRIGGER_ONLY_RE = /^\s*(?:\{[^}]*\}\s*)+$/
 const QUOTE_WRAP_RE = /^(?:‘.+’|'.+')$/
 
@@ -216,8 +216,8 @@ function cleanPoint(text: string): string {
     .trim()
 }
 
-export function readSlideShape(outline: string, ref: SlideRef): SlideShape {
-  const at = locate(outline, ref)
+export function readSlideShape(outline: string, ref: SlideRef, read = readOutlineSlides(outline)): SlideShape {
+  const at = locateIn(read, ref)
   return shapeOf(at)
 }
 
@@ -263,6 +263,7 @@ function shapeOf(at: Located): SlideShape {
     const list = line.match(LIST_RE)
     if (list) {
       const text = cleanPoint(list[2])
+      if (!text) continue
       readQuotation(text)
       if (list[1].length === 0) {
         last = { text, words: text.split(/\s+/).filter(Boolean).length, subs: 0 }
@@ -495,8 +496,8 @@ export function canTakeLayout(outline: string, slide: SlideRef, layout: string):
 }
 
 /** `canTakeLayout` for every layout at once: the slide is read once (the picker greys rows from this). */
-export function canTakeAllLayouts(outline: string, slide: SlideRef): Map<string, CanTake> {
-  const shape = shapeOf(locate(outline, slide))
+export function canTakeAllLayouts(outline: string, slide: SlideRef, read = readOutlineSlides(outline)): Map<string, CanTake> {
+  const shape = shapeOf(locateIn(read, slide))
   const result = new Map<string, CanTake>()
   for (const entry of LAYOUTS) {
     const reason = reasonWhyNot(entry, shape)
@@ -1791,8 +1792,8 @@ function alreadyHas(line: string, shape: SlideShape): Set<string> {
  * the content; order by closeness, breaking ties by how often this talk uses the layout; show
  * fewer rather than pad, and none when the slide has no body.
  */
-export function suggestLayouts(outline: string, slide: SlideRef): LayoutSuggestion[] {
-  const at = locate(outline, slide)
+export function suggestLayouts(outline: string, slide: SlideRef, read = readOutlineSlides(outline)): LayoutSuggestion[] {
+  const at = locateIn(read, slide)
   const shape = shapeOf(at)
   if (shape.headingOnly) return []
 

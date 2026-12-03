@@ -1,13 +1,14 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { ImageOff, LoaderCircle } from 'lucide-react'
 import RevealPreviewBadge from './RevealPreviewBadge'
-import { createVariantPictureQueue, isGreyMark, isRevealPicture, markSettled, pictureMarkUrl, type VariantPictureMarks } from '../../../shared/variant-picture-queue'
+import { createVariantPictureQueue, isGreyMark, isRevealPicture, markSettled, pictureMarkUrl, type VariantPictureMarks, type VariantPictureQueue } from '../../../shared/variant-picture-queue'
 import { LayoutVerbError, type SlideRef } from '../../../shared/layout-verbs'
 import { panelEdit, type Design } from './rightPanelDesigns'
+import { observePreviewVisibility } from './previewVisibility'
 
 export interface PanelTry { text: string; label: string; whatChanges?: string; picture?: string }
 
-export default function RightPanelPictures({ path, text, slide, layout, group, choices, columns = 3, onTry, onKeep, previewChoice, example, pendingPicture, checkedPictures, retainedPictures, currentPicture, trying, currentLabel = 'Current' }: {
+export default function RightPanelPictures({ path, text, slide, layout, group, choices, columns = 3, onTry, onKeep, previewChoice, example, pendingPicture, checkedPictures, retainedPictures, currentPicture, currentPicturePending, trying, currentLabel = 'Current' }: {
   path: string
   text: string
   slide: SlideRef
@@ -23,6 +24,7 @@ export default function RightPanelPictures({ path, text, slide, layout, group, c
   checkedPictures?: VariantPictureMarks
   retainedPictures?: VariantPictureMarks
   currentPicture?: string
+  currentPicturePending?: boolean
   trying?: string
   currentLabel?: string
 }) {
@@ -30,13 +32,16 @@ export default function RightPanelPictures({ path, text, slide, layout, group, c
   const showDesignTooltip = group.startsWith('design') || group.startsWith('gallery-')
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const pointerTile = useRef<HTMLButtonElement | null>(null)
-  const [visible, setVisible] = useState(false)
+  const [visibility, setVisibility] = useState<{ choices: string; keys: ReadonlySet<number> }>()
+  const queueRef = useRef<VariantPictureQueue<Design[]> | undefined>(undefined)
   const [failedCurrent, setFailedCurrent] = useState<string>()
   const usableCurrent = currentPicture === failedCurrent ? undefined : currentPicture
   const [local, setLocal] = useState<{ path: string; slide: string; text: string; marks: VariantPictureMarks; fresh: Set<string> }>()
   const slideKey = typeof slide === 'string' ? slide : `line:${slide.headingLine}`
   const marks = local?.path === path && local.slide === slideKey ? local.marks : {}
   const choicesKey = JSON.stringify(choices)
+  const visibleKeys = visibility?.choices === choicesKey ? visibility.keys : undefined
+  const hasCurrentPicture = Boolean(usableCurrent || currentPicturePending)
   const pictureText = example?.text ?? text
   const exampleKind = example?.kind
   const candidate = (design: Design): string => design.current && !design.reapply ? text
@@ -44,14 +49,19 @@ export default function RightPanelPictures({ path, text, slide, layout, group, c
 
   useEffect(() => {
     const element = root.current
-    if (exampleKind) return
-    if (!element || typeof IntersectionObserver === 'undefined') { setVisible(true); return }
-    const observer = new IntersectionObserver(entries => setVisible(entries.some(entry => entry.isIntersecting)), { rootMargin: '120px' })
-    observer.observe(element)
-    return () => observer.disconnect()
-  }, [exampleKind])
+    if (exampleKind || !element) return
+    const visible = new Set<number>()
+    setVisibility({ choices: choicesKey, keys: new Set() })
+    const stops = Array.from(element.querySelectorAll(':scope > .tw-right-picture'), (tile, index) =>
+      observePreviewVisibility(tile, shown => {
+        if (shown === visible.has(index)) return
+        if (shown) visible.add(index); else visible.delete(index)
+        setVisibility({ choices: choicesKey, keys: new Set(visible) })
+      }))
+    return () => stops.forEach(stop => stop())
+  }, [exampleKind, choicesKey])
   useEffect(() => {
-    if ((!visible && !exampleKind) || !window.tw?.talk?.layoutVariantThumbnail) return
+    if (!window.tw?.talk?.layoutVariantThumbnail) return
     const batchId = crypto.randomUUID()
     const queue = createVariantPictureQueue<Design[]>(
       async (key, options) => {
@@ -80,16 +90,27 @@ export default function RightPanelPictures({ path, text, slide, layout, group, c
       })
     )
     queue.reset(slideKey + pictureText, choices, slideKey)
-    const want = () => queue.want(choices.flatMap((design, index) =>
-      design.unavailable || design.check || (design.current && usableCurrent) ? [] : [String(index)]))
-    const start = setTimeout(want, exampleKind || group.startsWith('gallery-') || choices.some(design => design.current) ? 0 : 180)
+    queueRef.current = queue
     // Release the old batch when candidates or the slide change, as well as when the panel closes.
     return () => {
       queue.dispose()
-      clearTimeout(start)
+      queueRef.current = undefined
       window.tw.talk.releaseLayoutVariantBatch?.(batchId)
     }
-  }, [visible, path, choicesKey, pictureText, slideKey, layout, group, usableCurrent, exampleKind]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [path, choicesKey, pictureText, slideKey, layout, group, exampleKind]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    const queue = queueRef.current
+    if (!queue) return
+    const wanted = choices.flatMap((design, index) =>
+      (!exampleKind && !visibleKeys?.has(index)) || design.unavailable || design.check ||
+      (design.current && hasCurrentPicture) ? [] : [String(index)])
+    // Stop queued work for tiles that have left the viewport before adding new work.
+    queue.want([])
+    if (!wanted.length) return
+    const start = setTimeout(() => queue.want(wanted), exampleKind || group.startsWith('gallery-') || choices.some(design => design.current) ? 0 : 180)
+    return () => clearTimeout(start)
+  }, [visibleKeys, path, choicesKey, pictureText, slideKey, layout, group, hasCurrentPicture, exampleKind]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const stop = (): void => {
     if (timer.current) clearTimeout(timer.current)
@@ -99,7 +120,7 @@ export default function RightPanelPictures({ path, text, slide, layout, group, c
   useEffect(() => () => { if (timer.current) clearTimeout(timer.current) }, [text, slideKey])
   return <div ref={root} className="tw-right-pictures" data-talk-design-sample={exampleKind}
     style={columns === 'auto' ? undefined : { gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))` }}>
-    {choices.map(design => {
+    {choices.map((design, index) => {
       const waiting = !!design.check && !pictureMarkUrl(checkedPictures?.[design.label])
       const mark = (design.current && usableCurrent) || (design.check
         ? checkedPictures?.[design.label] ?? retainedPictures?.[design.label]
@@ -135,7 +156,7 @@ export default function RightPanelPictures({ path, text, slide, layout, group, c
         onFocus={event => { if (event.currentTarget.matches(':focus-visible')) tryIt(event.currentTarget) }} onBlur={stop}
         onClick={() => { stop(); if (!design.current || design.reapply) onKeep(design) }}>
         {design.current && <span className="tw-right-current">{currentLabel}</span>}
-        <PanelPicture key={slideKey} mark={mark} current={design.current}
+        <PanelPicture key={slideKey} mark={mark} current={design.current} visible={!!exampleKind || !!visibleKeys?.has(index)}
           onDecodeError={design.current && usableCurrent ? () => setFailedCurrent(usableCurrent) : undefined}
           fallback={pendingPicture?.(design) ?? ((exampleKind || showDesignTooltip) &&
             <LoaderCircle size={16} className="tw-right-picture-loading" />)} />
@@ -146,16 +167,17 @@ export default function RightPanelPictures({ path, text, slide, layout, group, c
   </div>
 }
 
-function PanelPicture({ mark, fallback, current, onDecodeError }: {
+function PanelPicture({ mark, fallback, current, onDecodeError, visible }: {
   mark: VariantPictureMarks[string] | undefined
   fallback?: ReactNode
   current?: boolean
   onDecodeError?: () => void
+  visible: boolean
 }) {
   const [ready, setReady] = useState<VariantPictureMarks[string]>()
   useEffect(() => {
     const url = pictureMarkUrl(mark)
-    if (!url) return
+    if (!url || !visible || mark === ready) return
     let cancelled = false
     const image = new Image()
     image.src = url
@@ -163,7 +185,7 @@ function PanelPicture({ mark, fallback, current, onDecodeError }: {
       if (!cancelled && image.naturalWidth) setReady(mark)
     }, () => { if (!cancelled) onDecodeError?.() })
     return () => { cancelled = true }
-  }, [mark]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [mark, visible]) // eslint-disable-line react-hooks/exhaustive-deps
   const url = pictureMarkUrl(ready)
   const reveal = isRevealPicture(ready) ? ready : undefined
   return <span className="tw-right-picture-frame" aria-hidden={reveal ? undefined : true}>

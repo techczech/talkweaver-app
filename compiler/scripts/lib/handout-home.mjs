@@ -1,3 +1,5 @@
+import { displayWebAddress } from "./address-display.mjs";
+import { addressLinkLabel } from "./00-inline-render.mjs";
 // The handout home page's markup (locked design 2026-10-07, "Handout 4b": the navy band holds the
 // actions). buildShareHtml({ home }) puts it in front of the handout's own shell;
 // compiler/assets/runtime/handout-home.js picks one of its three layouts at run time (before the talk,
@@ -110,9 +112,7 @@ function extrasCard(extras) {
   const links = (Array.isArray(extras.links) ? extras.links : []).slice(0, 20).map((link) => {
     const href = extraHref(link && link.url);
     if (!href) return "";
-    let host = "";
-    try { host = new URL(link.url).host.replace(/^www\./, ""); } catch { return ""; }
-    const label = typeof link.label === "string" && link.label.trim() ? link.label.trim() : host;
+    const label = addressLinkLabel(typeof link.label === 'string' && link.label.trim() ? link.label.trim() : link.url, link.url);
     return `<a class="hh-row" href="${href}" target="_blank" rel="noopener noreferrer">${icon("link")}<span class="hh-row-text">${escapeHtml(label)}</span>${chevron()}</a>`;
   }).filter(Boolean);
   if (!intro && !links.length) return "";
@@ -135,7 +135,7 @@ function extrasCard(extras) {
 export function handoutHomeMarkup(home, { title, slideCount, firstSlideId = "" }) {
   const href = escapeHtml(home.slidesHref || "");
   const startHref = escapeHtml((home.slidesHref || "") + (firstSlideId ? `#${firstSlideId}` : ""));
-  const display = String(home.url || "").replace(/^https?:\/\//i, "").replace(/\/+$/, "");
+  const display = displayWebAddress(home.url);
   const links = Array.isArray(home.links) ? home.links : [];
   const prework = home.prework && home.prework.label ? home.prework : null;
   const text = (value) => String(value || "").trim();
@@ -146,8 +146,11 @@ export function handoutHomeMarkup(home, { title, slideCount, firstSlideId = "" }
   const given = event ? [`Given at ${event}`, text(home.date)].filter(Boolean).join(" · ") : text(home.date);
   const speaker = [text(home.author), text(home.affiliation)].filter(Boolean).join(" · ");
   const slidesButton = `<a class="hh-btn primary" href="${href}">${icon("slides")}Open slides</a>`;
+  const shareAddress = /^https?:\/\//i.test(home.url)
+    ? `<a href="${escapeHtml(home.url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(display)}</a>`
+    : escapeHtml(display);
   const share = display
-    ? `<section class="hh-card hh-share" id="hhShare" aria-label="Share this page">${home.qr ? `<div class="hh-qr">${home.qr}</div>` : ""}<p class="hh-share-text"><b>${escapeHtml(display)}</b><span>Share this page with someone else attending.</span></p></section>`
+    ? `<section class="hh-card hh-share" id="hhShare" aria-label="Share this page">${home.qr ? `<div class="hh-qr">${home.qr}</div>` : ""}<p class="hh-share-text"><b>${shareAddress}</b><span>Share this page with someone else attending.</span></p></section>`
     : "";
   const sessionRow = (kind, glyph, label) => `<button type="button" class="hh-row" data-hh-my-notes data-hh-kept="${kind}" hidden>${icon(glyph)}<span class="hh-row-text">${label}</span><span class="hh-tag" data-hh-count></span>${chevron()}</button>`;
   return `<div class="handout-home" id="handoutHome" data-layout="handout" data-prework="${prework ? "yes" : "no"}">

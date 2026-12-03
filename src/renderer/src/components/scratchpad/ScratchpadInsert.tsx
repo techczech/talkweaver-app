@@ -14,6 +14,7 @@ export interface ScratchpadInsertApi {
   place: ScratchPlace
   /** The place was chosen by hand (Change place). */
   chosen: boolean
+  proposalPlaceChosen?: boolean
   /** The cursor is inside a slide's text in the editor, so Insert visual only goes there (while not chosen by hand). */
   caretInBody: boolean
   /** The talk's slides for Change place. */
@@ -75,10 +76,11 @@ export function placeHeadline(api: ScratchpadInsertApi): string {
   return `Inserts after ${no != null ? `slide ${no} · ` : ''}${quoted(api.place.title)}`
 }
 
-export function ScratchpadPlaceNote({ api, item, open, onOpenChange, batch = false }: {
+export function ScratchpadPlaceNote({ api, item, open, onOpenChange, batch = false, proposal = false }: {
   api: ScratchpadInsertApi
   item: ScratchItem | null
   batch?: boolean
+  proposal?: boolean
   /** Change place is open (the panel holds this, so the command can open it too). */
   open: boolean
   onOpenChange: (open: boolean) => void
@@ -89,14 +91,17 @@ export function ScratchpadPlaceNote({ api, item, open, onOpenChange, batch = fal
   return (
     <div className="sp-place" data-testid="sp-place">
       <div className="sp-place-line">
-        <span className="sp-place-where">{placeHeadline(api)}</span>
+        <span className="sp-place-where">{proposal && !api.proposalPlaceChosen ? 'Default · ' : ''}{placeHeadline(api)}</span>
         <span className="sp-anchor" ref={anchor}>
           <button type="button" className="sp-link" aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen(!open)}>Change place</button>
           {open && <PlaceChooser api={api} onClose={() => setOpen(false)} />}
         </span>
         {api.chosen && <button type="button" className="sp-link" onClick={() => api.choose(null)}>Follow the cursor</button>}
       </div>
-      {!batch && <div className="sp-place-rule">{placeRule(api, item)}</div>}
+      {proposal && <div className="sp-place-rule">{api.proposalPlaceChosen
+        ? 'Uses this place for the proposed slides.'
+        : 'Uses a named place when it matches. Change place to choose for yourself.'}</div>}
+      {!proposal && !batch && <div className="sp-place-rule">{placeRule(api, item)}</div>}
     </div>
   )
 }

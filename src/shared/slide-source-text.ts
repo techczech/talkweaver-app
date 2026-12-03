@@ -7,10 +7,12 @@
 // (main); the default is the compiler's own rule (compiler/scripts/lib/html-comments.mjs): every
 // closed `<!-- … -->` blanked, newlines kept, an unclosed `<!--` left as it is.
 
+import { blankHtmlComments } from '../../compiler/scripts/lib/html-comments.mjs'
+
 export interface SourceTextNode { headingLine: string; triggerLine: string; contentLines: string[] }
 
 export function blankClosedHtmlComments(text: string): string {
-  return String(text ?? '').replace(/<!--[\s\S]*?-->/g, (m) => m.replace(/[^\n]/g, ''))
+  return blankHtmlComments(text)
 }
 
 /** The outline's body exactly as adaptMarkdownOutlineV2 hands it to the tree parse: frontmatter

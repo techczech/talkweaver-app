@@ -1,8 +1,8 @@
 // Publishing a handout in the real app (spec docs/plans/cloudflare-setup-in-app, D7, D8, D12 and the
 // "not ready" table; ticket 04): a throwaway user-data folder and vault, made-up tokens and the fake
 // Cloudflare API on this computer's loopback address (the app is pointed at it by the test-only
-// override, which a packaged build ignores). The bundled publishing tool really runs `pages deploy`
-// and the live service's `deploy` against that fake. Nothing here contacts Cloudflare, the
+// override, which a packaged build ignores). The real Pages upload and live service set-up
+// use loopback doubles for Cloudflare's API and the deployed Worker. Nothing here contacts Cloudflare, the
 // installed app or its data, and nothing is opened outside the app (the calls that would open a
 // browser or a folder are replaced and counted).
 //
@@ -23,12 +23,14 @@ import { _electron as electron } from 'playwright'
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, relative, resolve } from 'node:path'
+import { createServer } from 'node:http'
 import { ensureFreshBuild } from './lib/ensure-fresh-build.mjs'
 import { createCheckLedger } from './lib/check-ledger.mjs'
 import { openTalkByTitle } from './lib/talklist.mjs'
 import { closeSettingsWindow, openSettingsWindow } from './lib/settings-window.mjs'
 import { PRE_WORK, POST_WORK } from '../scripts/lib/work-page-fixture.mjs'
 import { REPLY_TEXT_MARK, WORKERS_SUBDOMAIN, startCloudflareApiStub } from '../scripts/lib/cloudflare-api-stub.mjs'
+import { liveWorkerDouble } from '../scripts/lib/live-worker-double.mjs'
 import { APP_CONFIG_MARK, appWrittenLoopback } from '../src/main/handout-publishing.ts'
 import { PUBLISH_REFUSED } from '../src/main/publishing-logic.ts'
 import { testProfileEnv } from './lib/test-profile.mjs'
@@ -38,6 +40,8 @@ const scratch = mkdtempSync(join(tmpdir(), 'tw-publish-handout-'))
 const userData = join(scratch, 'userData')
 const vault = join(scratch, 'vault')
 const slug = 'publish-probe'
+const ADA = { id: 'a1b2c3d4e5f60718293a4b5c6d7e8f90', name: 'Ada Lovelace' }
+const SITE = 'talkweaver-handouts'
 const talkDir = join(vault, slug)
 const outlinePath = join(talkDir, `${slug}-outline.md`)
 const site = join(userData, 'cloudflare-pages-site')
@@ -53,7 +57,9 @@ writeFileSync(join(vault, '_PRESENTATIONS', slug, 'run-probe.json'), JSON.string
   id: 'run-probe', talkSlug: slug, talkTitle: 'Publish probe', kind: 'delivery', status: 'delivered', eventTitle: 'Probe event',
   slideSet: { kind: 'full' }, startedAt: '2026-10-01T09:00:00.000Z', endedAt: '2026-10-01T10:00:00.000Z',
 }))
-writeFileSync(join(userData, 'config.json'), JSON.stringify({ vaultRoot: vault }))
+writeFileSync(join(userData, 'config.json'), JSON.stringify({
+  vaultRoot: vault, cfAccountId: ADA.id, cfPagesProject: SITE,
+}))
 // A second talk that names a pre-work and a post-work file (work-files ticket 23): its Publish says they go out with a Run.
 const workSlug = 'work-probe'
 mkdirSync(join(vault, workSlug), { recursive: true })
@@ -67,9 +73,8 @@ if (shots) mkdirSync(shots, { recursive: true })
 // Made up, and built so that no source file holds a whole value.
 const fake = (name) => ['test', 'token', 'publish', 'handout', name, '0123456789abcdef'].join('-')
 const TOKENS = { pagesOnly: fake('pagesonly'), full: fake('full'), readOnly: fake('readonly') }
-const ADA = { id: 'a1b2c3d4e5f60718293a4b5c6d7e8f90', name: 'Ada Lovelace' }
-const SITE = 'talkweaver-handouts'
-const LIVE = `https://talkweaver-live-sessions.${WORKERS_SUBDOMAIN}.workers.dev`
+const WORKER = 'talkweaver-live-sessions'
+const LIVE = `https://${WORKER}.${WORKERS_SUBDOMAIN}.workers.dev`
 const D7 = 'Published. Going live is not set up: Settings → Cloudflare'
 
 const CHECKS = [
@@ -88,7 +93,7 @@ const CHECKS = [
   'not connected again: Publish Run handout and Unpublish answer with what is missing, and the Run keeps its link',
   'no token in the window, the app\'s output or any file',
   'a slide about a local server (its text, its link, its code with localhost and 127.0.0.1) publishes, and is in the published pages as written',
-  'a page an earlier version left with the dead live address does not stop a publish and is not rewritten; the result says "1 earlier handout…" with its name behind Details',
+  'an unrelated old page with a loopback address stays byte-identical on this computer and is excluded from the deployment',
   'every toast action button (Copy link, Open Settings, Details; success, warning, error) has a label that can be read: a name, and a colour that stands out from its fill and from the toast',
   'a talk that names a pre-work and a post-work file: Publish first says "Pre-work and post-work are not included…" with their titles and Plan a Run; Cancel sends nothing; Publish carries on; Plan a Run opens the plan sheet',
 ]
@@ -140,6 +145,7 @@ const carriesNoLive = (html) => html.includes(`const LIVE_CONFIG = null; ${APP_C
 
 let app
 let api
+let liveServer
 let output = ''
 let exitCode = 1
 try {
@@ -154,9 +160,33 @@ try {
       [TOKENS.readOnly]: { accounts: [ADA.id], pages: 'read', workers: false },
     },
   })
+  const build = /export const LIVE_WORKER_BUILD\s*=\s*'([^']+)'/.exec(readFileSync(join(root, 'worker', 'recovery-protocol.ts'), 'utf8'))?.[1]
+  if (!build) throw new Error('The live Worker build could not be read.')
+  const worker = liveWorkerDouble(api, { account: ADA.id, name: WORKER, address: LIVE, build })
+  liveServer = createServer(async (request, response) => {
+    try {
+      const chunks = []
+      for await (const chunk of request) chunks.push(chunk)
+      const body = Buffer.concat(chunks).toString('utf8')
+      const answer = await worker.fetch(`https://${request.headers['x-tw-e2e-live-host']}${request.url}`, {
+        method: request.method,
+        headers: request.headers,
+        ...(body ? { body } : {}),
+      })
+      response.writeHead(answer.status, { 'content-type': answer.headers.get('content-type') ?? 'text/plain' })
+      response.end(Buffer.from(await answer.arrayBuffer()))
+    } catch {
+      response.destroy()
+    }
+  })
+  await new Promise((done) => liveServer.listen(0, '127.0.0.1', done))
   // Only what the app needs from this shell: no credential of the person running the test goes in.
   // No TW_LIVE_LOCAL: a live service on this computer is not allowed here, as in an installed app.
-  const env = { TW_E2E: '1', ...testProfileEnv(userData), TW_E2E_CLOUDFLARE_API_BASE_URL: api.baseUrl }
+  const env = {
+    TW_E2E: '1', ...testProfileEnv(userData),
+    TW_E2E_CLOUDFLARE_API_BASE_URL: api.baseUrl,
+    TW_E2E_LIVE_SERVICE_URL: `http://127.0.0.1:${liveServer.address().port}`,
+  }
   for (const name of ['PATH', 'HOME', 'USER', 'LOGNAME', 'TMPDIR', 'LANG', 'SHELL', 'DISPLAY', 'SystemRoot', 'SYSTEMROOT', 'windir', 'TEMP', 'TMP', 'USERPROFILE', 'APPDATA', 'LOCALAPPDATA', 'USERNAME', 'PATHEXT', 'ComSpec']) {
     if (process.env[name] !== undefined) env[name] = process.env[name]
   }
@@ -165,13 +195,16 @@ try {
   app.process().stderr.on('data', (chunk) => { output += chunk })
   // Nothing leaves the app: a published link is not opened in a browser, a saved file's folder is
   // not shown. The calls are counted instead. Done before anything is pressed.
-  await runInMain(app, ({ shell }) => {
+  await runInMain(app, ({ clipboard, shell }) => {
+    globalThis.__copiedLinks = []
+    clipboard.writeText = url => { globalThis.__copiedLinks.push(String(url)) }
     globalThis.__opened = { external: [], folders: [] }
     shell.openExternal = async (url) => { globalThis.__opened.external.push(String(url)) }
     shell.showItemInFolder = (path) => { globalThis.__opened.folders.push(String(path)) }
     shell.openPath = async () => ''
   })
   const opened = () => evaluateMain(app, () => globalThis.__opened)
+  const copiedLinks = () => evaluateMain(app, () => globalThis.__copiedLinks)
   const replaced = await evaluateMain(app, ({ shell }) => shell.openExternal.toString().includes('__opened') && shell.showItemInFolder.toString().includes('__opened'))
   if (!replaced) throw new Error('the calls that open a browser or a folder could not be replaced: stopping before anything is pressed')
   // Out of the way of whoever is at this computer. TW_E2E_SHOW=1 leaves the window visible.
@@ -194,6 +227,11 @@ try {
   const part = (name) => settings.locator(`[data-cloudflare="${name}"]`)
   const sheet = page.locator('[data-testid="publish-not-ready"]')
   const toasts = page.locator('[role="status"]')
+  const noticeChip = page.locator('[data-status-notice] button[aria-expanded]')
+  const toastRow = message => page.locator('.tw-toast-stack > div, .tw-notice-popover > div').filter({ hasText: message })
+  const expandNotices = async () => {
+    if (await noticeChip.getAttribute('aria-expanded') === 'false') await noticeChip.click()
+  }
   const settled = () => settings.waitForFunction(() => document.querySelector('[data-cloudflare="connection"]')?.getAttribute('data-busy') === 'no', null, { timeout: 40_000 })
   const rowText = async () => (await part('publishing').innerText()).replace(/\s+/g, ' ').trim()
   const shot = async (name, target = page) => { if (shots) await target.screenshot({ path: join(shots, `${name}.png`) }).catch(() => {}) }
@@ -228,6 +266,16 @@ try {
   const unpublishRun = () => page.evaluate(({ talk }) => window.tw.history.unpublishRunHandout(talk, 'run-probe'), { talk: slug })
   const runRecord = () => JSON.parse(readFileSync(join(vault, '_PRESENTATIONS', slug, 'run-probe.json'), 'utf8'))
   const deployments = () => api.reached().filter((line) => line === `POST /accounts/${ADA.id}/pages/projects/${SITE}/deployments`).length
+  async function editSlide(marker) {
+    await page.locator('.cm-content').waitFor()
+    await page.evaluate((suffix) => {
+      const editor = document.querySelector('.cm-content').cmTile.root.view
+      const point = 'Kestrelwing point'
+      const index = editor.state.doc.toString().indexOf(point)
+      if (index === -1) throw new Error('The publishing fixture slide could not be found.')
+      editor.dispatch({ changes: { from: index + point.length, insert: ` (${suffix})` } })
+    }, marker)
+  }
 
   // 1. Not connected: the sheet.
   await pressPublish()
@@ -271,8 +319,10 @@ try {
   const readyRow = await rowText()
   await closeSettings()
   await pressPublish()
-  // Either the notice, or a failure (which the check below then reports in the app's own words).
-  await page.waitForFunction((sentence) => [...document.querySelectorAll('[role="status"]')].some((node) => node.textContent.includes(sentence) || node.textContent.includes('Publish failed')), D7, { timeout: 240_000 })
+  // The latest notice is the success message. Expand the status chip to see the other
+  // notices from the same upload alongside it.
+  await page.waitForFunction(() => [...document.querySelectorAll('[role="status"]')].some((node) => node.textContent.includes('Published:') || node.textContent.includes('Publish failed')), null, { timeout: 240_000 })
+  await expandNotices()
   const notice = (await toasts.innerText()).replace(/\s+/g, ' ')
   seenButtons.push(...await toastButtons(page))
   await shot('11-published-without-live-features')
@@ -280,29 +330,27 @@ try {
   const first = { home: pageOf(slug), handout: pageOf(slug, `${slug}.html`), download: pageOf(slug, `${slug}-download.html`), venue: pageOf(`${slug}/p`) }
   const link = `https://${SITE}.pages.dev/${slug}/`
   record(4, readyRow.endsWith('Ready') && notice.includes(`${D7}. The token cannot run the live service. Add the permission Account · Workers Scripts · Edit to the token in Settings → Cloudflare.`)
-    && notice.includes(`Published: ${link}`) && deployments() === 1 && Object.values(first).every(carriesNoLive) && first.handout.includes('Kestrelwing point')
-    && readFileSync(outlinePath, 'utf8').includes(`handout_url: ${link}`) && JSON.stringify((await opened()).external) === JSON.stringify([link])
+    && notice.includes(`Published: ${SITE}.pages.dev/${slug}`) && notice.includes('Copy link')
+    && (await copiedLinks()).length === 0 && deployments() === 1 && Object.values(first).every(carriesNoLive) && first.handout.includes('Kestrelwing point')
+    && readFileSync(outlinePath, 'utf8').includes(`handout_url: ${link}`) && output.includes(`[shell:open-external] external (E2E): ${link}`)
     && !api.reached().some((line) => line.startsWith('PUT ') && line.includes('/workers/scripts/')), notice.slice(0, 300))
 
   // 14. The author's slide about a local server is in the published pages, as written.
   record(14, AUTHOR.every((text) => first.handout.includes(text) && first.download.includes(text)) && first.handout.includes('href="http://localhost:3000/admin"')
     && appWrittenLoopback(`${slug}/${slug}.html`, first.handout) === null && carriesNoLive(first.handout),
     `in the handout: ${AUTHOR.filter((text) => first.handout.includes(text)).join(' · ')}`)
-  // 15. The earlier version's page: not a reason to stop, not rewritten, counted in the result.
-  const earlierSentence = '1 earlier handout on this site still carries an address on this computer, so its live features cannot work. Publish it again.'
-  const earlierToast = page.locator('[role="status"] > div', { hasText: earlierSentence })
-  const earlierShown = await earlierToast.count() === 1
-  if (earlierShown) await earlierToast.getByRole('button', { name: 'Details' }).click()
-  await page.waitForTimeout(200)
-  const earlierDetails = (await toasts.innerText()).replace(/\s+/g, ' ')
-  record(15, earlierShown && /(^|\s)old-talk(\s|$)/.test(earlierDetails) && readFileSync(join(site, EARLIER), 'utf8') === EARLIER_PAGE && deployments() === 1, earlierShown ? `the notice was shown; Details: ${earlierDetails.match(/old-talk/)?.[0] ?? 'nothing'}; the old page is byte for byte as it was` : `not shown: ${notice.slice(0, 200)}`)
+  // 15. The per-talk publish uses the live manifest, so an unrelated file only in the local mirror is left alone.
+  const production = api.production(ADA.id, SITE)
+  record(15, production && !Object.hasOwn(production.files, `/${EARLIER}`) &&
+    readFileSync(join(site, EARLIER), 'utf8') === EARLIER_PAGE && deployments() === 1)
 
   // 5. A Run's handout, the same way.
   const runFirst = await publishRun()
   const runFolder = existsSync(site) ? readdirSync(site).find((name) => name !== slug && name !== 'old-talk' && existsSync(join(site, name, 'index.html'))) : undefined
   const afterRun = gate('Run, live service absent')
   record(5, runFirst?.success === true && runFirst.liveNotice?.startsWith(`${D7}. The token cannot run the live service.`) && runFolder && carriesNoLive(pageOf(runFolder)) && carriesNoLive(pageOf(`${runFolder}/p`))
-    && runRecord().handoutUrl === runFirst.url && deployments() === 2 && runFirst.earlierNotice === earlierSentence && runFirst.earlierDetails === 'old-talk', runFirst?.success ? `${runFirst.url} · ${runFirst.liveNotice}` : `not published: ${String(runFirst?.error).slice(0, 200)}`)
+    && runRecord().handoutUrl === runFirst.url && runFirst.linkCopied === false
+    && (await copiedLinks()).length === 0 && deployments() === 2, runFirst?.success ? `${runFirst.url} · ${runFirst.liveNotice} · deployments: ${deployments()}` : `not published: ${String(runFirst?.error).slice(0, 200)}`)
 
   // 6. A token that may set the live service up, and a set-up (Set up going live, in Settings: a
   // publish sets nothing up, spec D9) that fails at Cloudflare; then a publish.
@@ -316,13 +364,14 @@ try {
   await liveIs('failed')
   await closeSettings()
   api.model.answer = null
+  await editSlide('after the failed Worker set-up')
   const second = await publish()
   const afterFailed = gate('talk, live set-up failing')
   const tried = api.requests.some((request) => request.method === 'PUT' && /\/workers\/scripts\//.test(request.path) && request.authorization === `Bearer ${TOKENS.full}`)
   record(6, second?.success === true && second.liveNotice === `${D7}. The live service could not be set up.` && tried && deployments() === 3
     && typeof second.liveDetails === 'string' && second.liveDetails.length > 0 && !Object.values(TOKENS).some((token) => second.liveDetails.includes(token))
     && !second.liveNotice.includes(REPLY_TEXT_MARK) && carriesNoLive(pageOf(slug)) && carriesNoLive(pageOf(`${slug}/p`)),
-    second?.success ? `${second.liveNotice} · Details: ${second.liveDetails?.length ?? 0} characters${second.liveDetails?.includes(REPLY_TEXT_MARK) ? ', Cloudflare\'s own text among them' : ''}` : `not published: ${String(second?.error).slice(0, 200)}`)
+    second?.success ? `${second.liveNotice} · Details: ${second.liveDetails?.length ?? 0} characters · deployments: ${deployments()}` : `not published: ${String(second?.error).slice(0, 200)}`)
 
   // 7. The live service ready (Try again on the row): its address in the pages, as before.
   await openSettings()
@@ -343,6 +392,8 @@ try {
   await useToken(TOKENS.readOnly)
   const rowBefore = await rowText()
   await closeSettings()
+  await editSlide('requires a new Pages deployment')
+  const beforeRefusal = await copiedLinks()
   const refused = await publish()
   const recorded = await page.evaluate(() => window.tw.publish.history())
   const refusalRecord = recorded.ok ? recorded.attempts[0] : undefined
@@ -351,13 +402,16 @@ try {
     && refusalRecord?.outcome === 'failed' && refusalRecord.events.at(-1)?.diagnostic?.elapsedMs === refused.diagnostic?.elapsedMs
     && refusalRecord.events.at(-1)?.diagnostic?.status === refused.diagnostic?.status
     && !Object.values(TOKENS).some((token) => JSON.stringify(refusalRecord).includes(token)) && !refused.error.includes(REPLY_TEXT_MARK)
+    && JSON.stringify(await copiedLinks()) === JSON.stringify(beforeRefusal)
     && rowBefore.endsWith('Ready'), `${refused?.error} · Details: ${String(refused?.details).replace(/\s+/g, ' ').slice(0, 160)}`)
+  if (refused?.success !== false) throw new Error('The changed handout did not reach the permission refusal.')
 
   // The same refusal through the window: both the notice and the persistent badge reach the sheet.
   await pressPublish()
   await page.waitForFunction(() => [...document.querySelectorAll('[role="status"]')].some((node) => node.textContent.includes('Publish failed')), null, { timeout: 240_000 })
+  await expandNotices()
   seenButtons.push(...await toastButtons(page))
-  const failedToast = page.locator('[role="status"] > div', { hasText: 'Publish failed' })
+  const failedToast = toastRow('Publish failed')
   const failedText = (await failedToast.innerText()).replace(/\s+/g, ' ')
   await failedToast.getByRole('button', { name: 'Details' }).click()
   const failureSheet = page.getByRole('dialog', { name: 'Publish failed' })
@@ -499,6 +553,7 @@ try {
   try { await app?.close() } catch { /* already closed */ }
   if (pid) { try { process.kill(pid) } catch { /* gone, as it should be */ } }
   await api?.close()
+  liveServer?.close()
   rmSync(scratch, { recursive: true, force: true, maxRetries: 3 })
 }
 process.exit(exitCode)

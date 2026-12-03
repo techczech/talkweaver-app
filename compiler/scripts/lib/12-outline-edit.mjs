@@ -1,3 +1,4 @@
+import { hasListContent } from "./03-markdown-lexer-core.mjs";
 // =============================================================================
 // 12. Outline editing — whole-slide-block text operations for the tier-1 grid editor
 // =============================================================================
@@ -29,7 +30,7 @@ import {
   NO_EDIT, applyLineEdit, assertIconKey, compileView, countIconBraces, findNodeByRef, outsideOf,
   readSlide, resolvedIconKey, sameValue, splitCarriageReturn, withoutIcon
 } from "./outline-compiled-view.mjs";
-import { setListItemIcon, slideListItems } from "./outline-list-item-icon.mjs";
+import { readSlideForListItemIcons, setListItemIcon, slideListItems } from "./outline-list-item-icon.mjs";
 import { duplicateIdWarning, idTokensToKeep, resolveSlideId } from "./slide-id.mjs";
 import { formatWarning } from "./warning-registry.mjs";
 import { headingIdKey, headingsMissingIds, listSlideBlocks, scanLines } from "./slide-blocks.mjs";
@@ -873,12 +874,12 @@ export function collectIconModel(text) {
     if (!block) continue;
     const words = blockTriggerWords(lines, block);
     if (![...words].some((w) => ICON_TRIGGER_WORDS.has(w))) continue; // not an icon slide
-    const items = slideListItems(readSlide(view, node)).map((entry, index) => ({
+    const items = slideListItems(readSlideForListItemIcons(view, node)).flatMap((entry, index) => hasListContent(entry.text, entry.icon) ? [{
       index,
       text: entry.text,
       current: entry.icon || null,
       candidates: iconCandidatesV3(entry.text).slice(0, 8).map(({ key, source }) => ({ key, source }))
-    }));
+    }] : []);
     if (items.length) out.push({ title: block.title, heading, occurrence, items });
   }
   return out;

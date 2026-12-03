@@ -92,11 +92,14 @@ try {
     if (published) {
       const url = fixture.row.events.at(-1).handoutUrl
       const fallback = fixture.name.includes('429') ? ' (Cloudflare Pages fallback)' : ''
-      await page.getByRole('button', { name: 'Published ✓ ' + url.replace('https://', '') + fallback }).waitFor()
+      const shown = url.replace(/^https:\/\//, '').replace(/\/$/, '')
+      await page.getByRole('button', { name: 'Published ✓ ' + shown + fallback }).waitFor()
       await page.locator('section[aria-label="Publishing history"] summary').click()
-      const link = page.getByRole('link', { name: url + fallback, exact: true })
+      const link = page.getByRole('link', { name: shown + fallback, exact: true })
       await link.waitFor()
       assert.equal(await link.getAttribute('href'), url)
+      await page.locator('section[aria-label="Publishing history"]').getByRole('button', { name: 'Copy link' }).click()
+      assert.equal(await page.evaluate(() => window.copied), url)
       const seconds = fixture.name.includes('429') ? 8 : 1
       await page.getByText(new RegExp('Cloudflare is busy, retrying in ' + seconds + ' s .*attempt 2 of 5')).waitFor()
       assert.equal(await page.getByRole('button', { name: 'Publish failed' }).count(), 0)

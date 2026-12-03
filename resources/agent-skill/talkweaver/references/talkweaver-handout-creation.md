@@ -23,4 +23,8 @@ Verify the file exists and opens, title/event/date match, selected slides and or
 
 Publish only when the owner asks. For a Talk, use `talkweaver publish <talk path or id>` against its configured site, with `--dry-run` to check the build first and `--status` to inspect earlier attempts and diagnostics. For a Run, use the app's Run publishing surface. Inspect the intended candidate before publishing. Do not add credentials, change hosting or routing, create a new deployment project or publish to obtain a local preview.
 
+After publishing a Talk or Run in the app, the success message says whether its full public link was copied. Share, Talk Details, Presenter → Live → Show audience links, and Runs have Copy link controls where their published links are shown. The CLI returns the URL in its output.
+
+Use a full web address or a Markdown link when the address resembles a file name or appears in terminal output. QR captions show short addresses without the scheme. Automatic title and closing captions use the domain when the full address is too long. Long authored and instant-slide captions abbreviate the visible address. QR codes, links and enlarged views keep the full destination.
+
 Let the app manage publication metadata and URLs. Read back the returned live page, download and relevant links before claiming delivery. A local file URL or local QR code is not a phone-accessible public URL. Distinguish built locally, visually checked, published and live-verified; do not infer one from another.

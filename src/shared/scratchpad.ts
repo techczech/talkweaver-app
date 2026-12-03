@@ -2,6 +2,7 @@
 // with its typed prefixes, list tabs and counts, arrival-batch headings).
 // Spec: docs/design/2026-10-27-slide-scratchpad/slide-scratchpad-spec.md. No I/O here.
 
+import type { ProposalPlacement } from './sketch-proposals.ts'
 import { highlightSegments, parseQuery as parseSlideQuery, termsMatch, words } from './slide-handling/query.ts'
 
 export type ScratchStatus = 'active' | 'kept' | 'rejected'
@@ -33,6 +34,8 @@ export interface ScratchSlide {
   vaultId?: string
   sketchFile?: string
   sketchProposalKey?: string
+  sketchProposalSourceId?: string
+  fileProposal?: ProposalPlacement
 }
 
 /** One item as the state file stores it (version 1). */
@@ -52,6 +55,15 @@ export interface ScratchStateItem {
   sketchUses?: SketchUse[]
   sketchTitle?: string
   sketchOrigin?: 'person'
+}
+
+export type ScratchFileProposalItem = ScratchStateItem & {
+  kind: 'proposed'
+  slide: ScratchSlide & { fileProposal: ProposalPlacement; sketchFile: string }
+}
+
+export function isFileProposal(item: ScratchStateItem | null | undefined): item is ScratchFileProposalItem {
+  return Boolean(item?.kind === 'proposed' && item.slide?.fileProposal && item.slide.sketchFile)
 }
 
 export interface ScratchState {
@@ -76,6 +88,8 @@ export interface ScratchItem extends ScratchStateItem {
   contentText?: string
   sketchLineCount?: number
   sourceSketchTitle?: string
+  sketchPreview?: string
+  hasFileProposals?: boolean
 }
 
 export interface ScratchSnapshot {
@@ -189,6 +203,7 @@ export function inList(item: ScratchItem, list: ScratchList): boolean {
   if (list === 'rejected') return item.status === 'rejected'
   if (item.status !== 'active') return false
   if (list === 'sketches') return item.fileKind === 'sketch'
+  if (item.hasFileProposals) return false
   if (list === 'proposed') return item.kind === 'proposed'
   if (list === 'slides') return item.kind === 'slide'
   if (list === 'visuals') return item.kind === 'file' && item.fileKind !== 'sketch'
@@ -306,7 +321,7 @@ const KNOWN_ACRONYMS = new Set(['ai', 'llm', 'llms', 'html', 'svg', 'gpqa', 'mml
 
 /** Authoritative candidates resolved for one originating talk; never renderer-supplied source. */
 export type ScratchPreparedInsert = { id: string; title: string } & (
-  { markdown: string; sourceOutlinePath: string } | { line: string }
+  { markdown: string; sourceOutlinePath: string; fileProposal?: ProposalPlacement } | { line: string }
 )
 export interface ScratchInsertedRecord { id: string; title: string }
 

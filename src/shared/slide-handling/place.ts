@@ -18,7 +18,7 @@ import { TRIGGER_ONLY_RE } from '../../../compiler/scripts/lib/slide-id.mjs'
 import { readOutline } from '../insert-section.ts'
 
 /** The places the Slide Scratchpad offers (start of the talk, after a slide). */
-export type ScratchPlace = { kind: 'start' } | { kind: 'after'; line: number; title: string }
+export type ScratchPlace = { kind: 'start' } | { kind: 'after'; line: number; title: string; afterSubtree?: true }
 
 /** Every place a slide can be put or moved to. */
 export type SlidePlace =
@@ -169,7 +169,7 @@ export function insertionPoint(text: string, place: SlidePlace, mode: 'slide' | 
     while (own < lines.length && levels[own] === 0) own += 1
     const firstUnder = own < lines.length && levels[own] > ownerLevel ? levels[own] : 0
     let end: number
-    if (ownerLevel === sectionLevel && deepest > sectionLevel) {
+    if (ownerLevel === sectionLevel && deepest > sectionLevel && !(place.kind === 'after' && place.afterSubtree)) {
       end = own
       level = firstUnder || Math.min(ownerLevel + 1, 6)
     } else {

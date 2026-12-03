@@ -865,6 +865,7 @@ export class LiveSession {
           slideId: message.slideId, reveal: message.reveal, focus: message.focus,
           ...(message.lightbox ? { lightbox: message.lightbox } : {}),
           ...(message.talkQr ? { talkQr: true } : {}),
+          ...(message.quickPollId && this.session.polls[message.quickPollId] ? { quickPollId: message.quickPollId } : {}),
         })
         this.save()
         this.broadcastSlideState(state)

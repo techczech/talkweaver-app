@@ -181,6 +181,7 @@
       <button type="button" id="twStartTimerBtn" class="tw-start-timer">Start timer</button>
       <span class="tw-topbar-sep" aria-hidden="true"></span>
       <span class="tw-count"><span class="tw-count-word">Slide</span><span id="presenterCount">1 / 5</span></span>
+      <span class="tw-look-status" id="presenterLookStatus" role="status" hidden></span>
     </div>
     <div class="tw-status" id="presenterStatus" role="group" aria-label="Talk status">
       <span class="tw-st tw-st-rec" id="presenterRecSlot"></span>
@@ -210,7 +211,7 @@
           <div class="tw-menu-sec" role="presentation">Session</div>
           <button type="button" role="menuitem" class="tw-mi live-go-button" id="liveGoButton" aria-live="polite">Go live</button>
           <button type="button" role="menuitem" class="tw-mi" id="presenterAudienceApp">Open audience window</button>
-          <button type="button" role="menuitem" class="tw-mi" id="liveShowJoin" disabled>Show join link and venue screen</button>
+          <button type="button" role="menuitem" class="tw-mi" id="liveShowJoin" disabled>Show audience links</button>
           <button type="button" role="menuitem" class="tw-mi" id="liveCopyVenueLink" disabled>Copy venue-screen link</button>
           <div class="tw-menu-hr" role="separator"></div>
           <div class="tw-menu-sec" role="presentation">On every screen</div>
@@ -264,6 +265,7 @@
           </div>
           <button type="button" role="menuitem" class="tw-mi" id="notesPlacementBtn" aria-haspopup="dialog" aria-controls="notesMenu">Notes placement and scrolling…<span class="tw-mi-sub" id="notesPlacementNow">Now: bottom, by hand</span></button>
           <button type="button" role="menuitem" class="tw-mi" id="viewOutline">Outline</button>
+          <button type="button" role="menuitem" class="tw-mi" id="viewLookAhead">Look ahead</button>
           <div class="tw-menu-hr" role="separator"></div>
           <div class="tw-menu-sec" role="presentation">Slide on every screen</div>
           <div class="tw-menu-row" role="group" aria-label="Slide text">
@@ -325,16 +327,22 @@
     <div class="presenter-panel presenter-current-panel" aria-label="Current slide">
       <div class="preview" id="currentPreview"></div>
       <div class="instant-strip" id="presenterInstantStrip" hidden><strong>INSTANT SLIDE ON SCREEN</strong><span id="presenterInstantSummary"></span><button type="button" id="presenterInstantBack">Back to slide <span id="presenterInstantSlideNumber"></span></button></div>
-      <aside class="live-go-panel" id="liveGoPanel" aria-label="Live session link" hidden>
-        <button class="live-go-panel-close" id="liveGoPanelClose" type="button" aria-label="Dismiss live session link"></button>
-        <div class="live-go-panel-label" data-icon="radio">You are live</div>
+      <aside class="live-go-panel" id="liveGoPanel" aria-label="Audience links" hidden>
+        <button class="live-go-panel-close" id="liveGoPanelClose" type="button" aria-label="Dismiss audience links"></button>
+        <div class="live-go-panel-label" id="liveGoPanelLabel" data-icon="radio">You are live</div>
         <div class="live-go-panel-qr" id="liveQr"></div>
-        <div class="live-go-panel-url" id="liveShortUrl"></div>
-        <div class="live-go-panel-venue"><div class="live-go-panel-venue-heading">Venue screen</div>
-          <div class="live-go-panel-venue-row"><span class="live-go-panel-venue-url" id="liveVenueUrl"></span><button class="live-go-panel-copy" id="liveVenueCopy" type="button">Copy</button></div>
+        <div class="live-go-panel-venue-row" id="liveJoinRow" hidden>
+          <a class="live-go-panel-url" id="liveShortUrl" target="_blank" rel="noopener noreferrer"></a>
+          <button class="live-go-panel-copy" id="liveJoinCopy" type="button" aria-label="Copy audience link">Copy link</button>
+        </div>
+        <div class="live-go-panel-venue" id="presentHandoutRow" hidden><div class="live-go-panel-venue-heading">Handout</div>
+          <div class="live-go-panel-venue-row"><a class="live-go-panel-venue-url" id="presentHandoutUrl" target="_blank" rel="noopener noreferrer"></a><button class="live-go-panel-copy" id="presentHandoutCopy" type="button" aria-label="Copy handout link">Copy link</button></div>
+        </div>
+        <div class="live-go-panel-venue" id="liveVenueRow" hidden><div class="live-go-panel-venue-heading">Venue screen</div>
+          <div class="live-go-panel-venue-row"><span class="live-go-panel-venue-url" id="liveVenueUrl"></span><button class="live-go-panel-copy" id="liveVenueCopy" type="button" aria-label="Copy venue-screen link">Copy link</button></div>
           <div class="live-go-panel-count" id="liveVenueCount" hidden></div>
         </div>
-        <p class="live-go-panel-hint">Audience join link above. <span class="kbd">Esc</span> hides this panel; Live › Show join link brings it back.</p>
+        <p class="live-go-panel-hint" id="liveLinkNotice" role="status" hidden></p>
       </aside>
       <aside class="quick-poll-compose instant-compose" id="presenterInstantCompose" aria-label="Compose an instant slide" hidden>
         <div class="quick-poll-title-row"><div class="quick-poll-title" data-icon="zap">Instant slide</div><button class="quick-poll-close" id="instantClose" type="button" aria-label="Close instant slide composer"></button></div>
@@ -463,6 +471,40 @@
        beside the slide over the Next and Then previews, or full screen in this window. Drawn by
        createBoardPanel (compiler/assets/runtime/board-panel.js); card text is written as text only. -->
   <section class="bp" id="presenterBoardPanel" hidden></section>
+  <section id="presenterLookWorkspace" class="tw-look-workspace" aria-label="Presenter look-ahead" tabindex="-1" hidden>
+    <div class="tw-look-stage">
+      <h2 id="presenterLookTitle"></h2>
+      <div class="preview tw-look-slide" id="presenterLookSlide"></div>
+      <div id="presenterLookGridPane" class="tw-look-grid" aria-label="Private slide grid" hidden></div>
+    </div>
+    <aside class="tw-look-side">
+      <section class="tw-look-room">
+        <h2 id="presenterLookRoomLabel"></h2>
+        <div class="preview" id="presenterLookAudience"></div>
+        <p id="presenterLookRoomTitle"></p>
+        <p id="presenterLookRoomDetail"></p>
+      </section>
+      <section class="tw-look-next">
+        <h2 id="presenterLookNextLabel"></h2>
+        <div class="preview" id="presenterLookNextPicture"></div>
+      </section>
+    </aside>
+    <section id="presenterLookNotes" class="tw-look-notes">
+      <h2 id="presenterLookNotesLabel"></h2>
+      <div id="presenterLookNotesBody" tabindex="0"></div>
+    </section>
+  </section>
+  <div id="presenterLookControls" class="tw-look-controls" aria-label="Look-ahead controls" hidden>
+    <button type="button" class="btn" id="presenterLookGrid" data-tip="Open private slide grid" aria-controls="presenterLookGridPane" aria-expanded="false">Grid</button>
+    <div class="tw-look-actions">
+      <button type="button" class="btn" id="presenterLookPrevious" data-tip="Look back one slide" aria-label="Look back one slide">← Look back</button>
+      <button type="button" class="btn" id="presenterLookNext" data-tip="Look on one slide" aria-label="Look on one slide">Look on →</button>
+    </div>
+    <div class="tw-look-actions">
+      <button type="button" class="btn" id="presenterLookShow" data-tip="Show the selected slide" hidden><span class="tw-look-action-label"></span> <kbd>↵</kbd></button>
+      <button type="button" class="btn" id="presenterLookCancel" data-tip="Cancel Look ahead"><span class="tw-look-action-label"></span> <kbd>Esc</kbd></button>
+    </div>
+  </div>
   <!-- Bottom bar (ADR-0031 §4, presenter redesign ticket 05; drawn in
        docs/design/2026-09-26-presenter-redesign/round-2/, shots L1-*, menu-more-open, mode-*).
        Outline on the left; Previous, Next (primary) and Skip next in the centre, with Return after
@@ -474,6 +516,7 @@
   <div class="presenter-controls tw-bottombar" id="presenterBottomBar" role="toolbar" aria-label="Presenter controls">
     <div class="tw-nav-left">
       <button type="button" class="btn" id="outlineBtn" aria-label="Outline">Outline</button>
+      <button type="button" class="btn" id="presenterLookAhead" aria-label="Look ahead" aria-pressed="false">Look ahead</button>
     </div>
     <div class="tw-nav-mid">
       <button type="button" class="btn tw-nav-wide" id="presenterPrev" aria-label="Previous">Previous</button>
@@ -867,6 +910,28 @@
   const messageType = isPaired ? messageTypeFor(sessionId) : "";
   const commandType = isPaired ? commandTypeFor(sessionId) : "";
   const channel = isPaired && "BroadcastChannel" in window ? new BroadcastChannel(channelNameFor(sessionId)) : null;
+  let lookAhead = null;
+  const recordingSource = isAudience && params.get("recordingSource") === "1";
+  const lookRoomLockKey = storageKey + ":look-ahead";
+  const lookRoomSnapshotKey = lookRoomLockKey + ":snapshot";
+  let lookRoomSharesStorage = false;
+  let lookRoomHeartbeatTimer = null;
+  let lookRoomHeartbeat = 0;
+  const lookAudienceWindows = new Map();
+  // This runs before the inherited deck keys, menus and presenter tools. They continue to use
+  // their normal handlers outside the private workspace.
+  if (isPresenter) {
+    window.addEventListener("keydown", (event) => {
+      if (!lookAhead?.handleKey(event)) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+    }, true);
+    window.addEventListener("click", (event) => {
+      if (!lookAhead?.active() || lookAhead.owns(event.target) || event.target?.closest?.("#presenterLookAhead, #presenterCommandPalette")) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+    }, true);
+  }
   const viewed = new Set();
   let lastApplied = 0;
   // Overview shown/skipped status (presenter-only; the handout/audience never shows markers).
@@ -1032,6 +1097,11 @@
   };
 
   document.body.classList.toggle("presenter-mode", isPresenter);
+  if (isPresenter && livePageMode) {
+    // The desktop presenter names the talk in its native title bar.
+    els.presenterTitle.hidden = true;
+    els.presenterTitle.nextElementSibling.hidden = true;
+  }
   document.body.classList.toggle("audience-mode", isAudience);
   document.title = isPresenter ? `${deckTitle} - Presenter View` : isAudience ? `${deckTitle} - Audience window` : deckTitle;
 
@@ -2033,7 +2103,7 @@
   // backward crossing so ← exactly inverts → press-for-press; collapses to plain arrival when
   // the target has nothing steppable. Forward navigation pins reveal to the arrival card (0);
   // the replay path threads its fragment reveal through here.
-  function goToBeat(beatIndex, { atEnd = false, reveal = 0 } = {}) {
+  function goToBeat(beatIndex, { atEnd = false, reveal = 0, lookAheadArrival = false, quickPollId = null } = {}) {
     slideFit.leavePrint();
     const target = clampBeat(beatIndex);
     const targetBeat = beats[target];
@@ -2067,7 +2137,11 @@
     // that reveals a part types it (publish at the step press).
     const patch = { beat: target, index, reveal: landReveal, mode, simType: null };
     if (index !== state.index || stops.length) patch.lightbox = imageStepRest(stops, atEnd ? "after" : "before");
-    publish(patch);
+    if (lookAheadArrival) Object.assign(patch, {
+      lightbox: imageStepRest(stops, "before"),
+      talkQr: null, embedFullScreen: null, sim: null, quickPollId
+    });
+    publish(patch, lookAheadArrival);
   }
 
   // Slide fitting (title, quote, code, list ladder, whole-slide zoom) lives in ONE runtime module,
@@ -2225,7 +2299,7 @@
       const outline = host.getAttribute("data-mm-outline") || "";
       if (!outline.trim()) { host.dataset.mmDone = "1"; return; }
       let node;
-      try { node = new mm.Transformer().transform(outline).root; }
+      try { node = mindmapWithLinks(mm.Transformer, outline, displayWebAddress); }
       catch (e) { if (typeof console !== "undefined") console.error("MARKMAP-FAIL:", e && e.message); return; }
       // Section-palette colours, rotated to start from this slide's accent.
       const slide = host.closest(".slide");
@@ -2337,8 +2411,15 @@
     const code = document.createElement("div");
     code.className = "qr-fs-code";
     code.innerHTML = svgHtml || "";
-    const urlEl = document.createElement("div");
+    const linked = /^(https?:\/\/|mailto:)/i.test(url);
+    const urlEl = document.createElement(linked ? "a" : "div");
     urlEl.className = "qr-fs-url";
+    if (linked) {
+      urlEl.href = url;
+      urlEl.target = "_blank";
+      urlEl.rel = "noopener noreferrer";
+      urlEl.addEventListener("click", event => event.stopPropagation());
+    }
     writeFullQrAddress(urlEl, url);
     overlay.appendChild(code);
     if (url) overlay.appendChild(urlEl);
@@ -2972,32 +3053,45 @@
   let lastContainerPaintKey = "";
 
   let videoArrivalSlide = null;
+  let lastRenderedSlide = null;
+  let lastRenderedZoom = null;
   function renderAudience() {
-    const videoEntering = videoArrivalSlide !== currentSlide();
-    videoArrivalSlide = currentSlide();
-    slides.forEach((slide, index) => {
-      const active = index === state.index;
-      slide.classList.toggle("active", active);
+    const slide = currentSlide();
+    const videoEntering = videoArrivalSlide !== slide;
+    videoArrivalSlide = slide;
+    const zoom = state.fontSize / 100;
+    if (zoom !== lastRenderedZoom) {
+      // Zoom, not font-size: the type scale is vw-clamped. All slides must have the
+      // chosen scale for print, but only a text-size change needs to rewrite them.
+      for (const entry of slides) entry.style.zoom = zoom;
+      lastRenderedZoom = zoom;
+    }
+    // Normalise the whole deck on arrival. After that only the slide leaving and the
+    // slide on show can have container chrome, expanded embeds or playing media.
+    const affected = !lastRenderedSlide ? slides : lastRenderedSlide === slide ? [slide] : [lastRenderedSlide, slide];
+    lastRenderedSlide = slide;
+    affected.forEach((entry) => {
+      const active = entry === slide;
+      entry.classList.toggle("active", active);
       // Embedded page full screen (ticket 13): classes only, so the page's frame keeps running.
-      const expanded = active && embedFullScreenOn(slide);
+      const expanded = active && embedFullScreenOn(entry);
       const expandedFrame = expanded ? panePageSource() : null;
-      slide.classList.toggle("embed-full-screen", Boolean(expandedFrame));
-      slide.querySelectorAll("figure.slide-embed").forEach((figure) => figure.classList.toggle("embed-stage-expanded", Boolean(expandedFrame) && figure.contains(expandedFrame)));
-      slide.style.zoom = state.fontSize / 100; // zoom, not font-size: the type scale is vw-clamped and ignores inherited %
-      if (active) applyFragments(slide);
+      entry.classList.toggle("embed-full-screen", Boolean(expandedFrame));
+      entry.querySelectorAll("figure.slide-embed").forEach((figure) => figure.classList.toggle("embed-stage-expanded", Boolean(expandedFrame) && figure.contains(expandedFrame)));
+      if (active) applyFragments(entry);
       // Container-mode renderings (ADR-0007): paint the Card Table / rail / strip on the active
       // slide for the current beat; strip any stale chrome off the rest. Skip the repaint when
       // neither the slide nor the beat's container signature changed since the last paint (a
       // font-size or lightbox re-render must not rebuild the overlay).
       if (active) {
         const bi = clampBeat(state.beat);
-        const paintKey = `${slide.dataset.id || index}|${bi}|${containerSignature(beats[bi])}`;
+        const paintKey = `${entry.dataset.id || state.index}|${bi}|${containerSignature(beats[bi])}`;
         if (paintKey !== lastContainerPaintKey) {
-          decorateContainer(slide, beats[bi], bi);
+          decorateContainer(entry, beats[bi], bi);
           lastContainerPaintKey = paintKey;
         }
       } else {
-        clearContainer(slide);
+        clearContainer(entry);
       }
       // Autoplay-on-enter (ADR-0028): a clip marked autoplay (e.g. a converted GIF) starts when its
       // slide becomes active and pauses when it leaves — so it loops in view, not silently on load.
@@ -3006,9 +3100,9 @@
       // live; leaving the slide stops every chip on it. The presenter and replays never play.
       // Only the live projector / plain deck display plays audio: never the presenter, a replay, or a
       // preview document (thumbnails, Slide Focus, Inspector carry body[data-tw-preview]).
-      if (active) audioChips.enter(slide, !isPresenter && !isReplay && !document.body.hasAttribute("data-tw-preview"));
-      else audioChips.leave(slide);
-      slide.querySelectorAll("video").forEach((v) => {
+      if (active) audioChips.enter(entry, !isPresenter && !isReplay && !document.body.hasAttribute("data-tw-preview"));
+      else audioChips.leave(entry);
+      entry.querySelectorAll("video").forEach((v) => {
         if (active && !isPresenter && !isReplay && !isEditorPreview && v.closest("figure.slide-video")) videoSeekControls.place(v);
         if (active && (isPresenter || !isPaired || (isAudience && !audienceFollowsVideo())) && v.autoplay && (!isPresenter || videoEntering)) {
           const p = v.play();
@@ -3020,10 +3114,10 @@
     });
     // Local pages: live on the current slide of a presenting window, idle everywhere else.
     syncLocalEmbeds();
-    document.querySelectorAll(".slide.active iframe[data-src]").forEach((frame) => {
+    slide.querySelectorAll("iframe[data-src]").forEach((frame) => {
       if (frame.src) return;
       // A live page is never loaded in a frame: the audience side gets the slot main's view covers.
-      if (livePageMode && livePageFrameOf(frame.closest(".slide")) === frame) { if (!isPresenter) mountLivePageSlot(frame); return; }
+      if (livePageMode && livePageFrameOf(slide) === frame) { if (!isPresenter) mountLivePageSlot(frame); return; }
       // A web page with saved views shows them instead (lib/live-page-captures.mjs): never loaded here.
       if (frame.parentElement && frame.parentElement.classList.contains("has-saved-views")) return;
       // Promote every embed to a live src. Remote sites that refuse framing simply show blank with
@@ -3034,7 +3128,6 @@
     });
     syncCountdown();
     syncSectionTimer();
-    const slide = currentSlide();
     if (editorVideoEnabled) paintEditorVideoControls(slide);
     viewed.add(state.index);
     // The counter is the slide's number out of the talk's slides, the number the editor, strip, grid and outline give it
@@ -4158,7 +4251,12 @@
       try {
         const slot = livePageSlotElement();
         livePageFreezeFollowSlide(slot);
-        if (!slot) { if (livePage.interact) setLivePageInteract(false); return null; }
+        if (!slot) {
+          if (livePage.interact) setLivePageInteract(false);
+          const { twPageActivity, twPageActivityBridge } = document.documentElement.dataset;
+          if (twPageActivityBridge && (twPageActivity === "plain" || twPageActivity === "embed")) return false;
+          return null;
+        }
         const r = slot.getBoundingClientRect();
         const slide = isPresenter ? currentSlide() : slot.closest(".slide");
         return {
@@ -4275,6 +4373,8 @@
   if (livePageMode) {
     window.__twPageFollowSavedSurface = () => followSavedSurface()?.node ?? null;
     window.__twPageFollowSlot = () => {
+      const { twPageActivity, twPageActivityBridge } = document.documentElement.dataset;
+      if (twPageActivityBridge && twPageActivity === "plain") return false;
       const saved = followSavedSurface();
       if (saved) return { key: saved.key, kind: "saved", width: saved.node.offsetWidth, height: saved.node.offsetHeight };
       if (isPresenter) {
@@ -4492,6 +4592,7 @@
   // swap-when-fitted rule and the input rule (the pane rule): compiler/assets/runtime/presenter-panes.js,
   // inlined below. Its interface comment names what it reads from here.
 <!--PRESENTER_PANES_RUNTIME-->
+<!--PRESENTER_LOOK_AHEAD_RUNTIME-->
   const { previewSlide, paneRequested, paneShown, paneInputPicture } = createPresenterPanes({
     isPresenter, els, slides, EMBED_LOCAL_FRAMES, previewFitSources, previewResizeObserver, fittedPanePictures,
     galleryIn, renderInteractiveSim, livePageMode, livePageFrameOf, renderLivePageSlot, renderLivePreviewEmbed, renderSavedViewPreview, releasePaneEmbeds,
@@ -4749,6 +4850,7 @@
     let current = 0;
     let wordsDone = 0;
     let paused = false;
+    let suspended = false;
     let raf = 0;
     let last = 0;
     let lastSet = -1;
@@ -4841,7 +4943,7 @@
     }
     function tick(ts) {
       raf = 0;
-      if (!autoOn() || paused) { last = 0; return; }
+      if (!autoOn() || paused || suspended) { last = 0; return; }
       const dt = last ? Math.min(250, ts - last) : 0;
       last = ts;
       wordsDone = advanceWords(wordsDone, dt, getSettings().wpm, total);
@@ -4851,7 +4953,7 @@
     }
     function stop() { if (raf) cancelAnimationFrame(raf); raf = 0; last = 0; }
     function start() {
-      if (!raf && autoOn() && !paused && wordsDone < total) { last = 0; raf = requestAnimationFrame(tick); }
+      if (!raf && autoOn() && !paused && !suspended && wordsDone < total) { last = 0; raf = requestAnimationFrame(tick); }
       syncAutoState();
     }
     body.addEventListener("scroll", () => {
@@ -4878,6 +4980,10 @@
     }
     if ("ResizeObserver" in window) new ResizeObserver(() => { layoutColumns(); syncMore(); }).observe(panel);
     const api = {
+      suspend(value) {
+        suspended = value;
+        if (suspended) stop(); else start();
+      },
       reset() {
         stop();
         collect();
@@ -4973,23 +5079,13 @@
   const instantCompose = document.getElementById('presenterInstantCompose');
   const instantPaste = document.getElementById('presenterInstantPaste');
   const instantStrip = document.getElementById('presenterInstantStrip');
-  // The talk's QR code (and its link, when the talk has a published handout) sits bottom-right of
-  // the clock and break slides on every surface in this window. Only the projector window, the
-  // room display, plays the end-of-break chime; the presenter's own preview never does.
-  function instantBreakQr() {
-    const link = talkQrLink();
-    if (!link || !link.svg) return null;
-    // The QR keeps the talk QR's content (the live join link while live); the written link is always the published handout, from the stamp.
-    const handout = document.getElementById("twTalkQr")?.getAttribute("data-url") || "";
-    return { svg: link.svg, url: link.url, link: Boolean(handout), linkUrl: handout };
-  }
-  const instantCurrent = isPresenter ? createInstantSlideSurface(els.currentPreview, { thumbnail: true, showQr: true, allowQrZoom: true, onQrZoom: () => openLightbox(0), qr: instantBreakQr }) : null;
+  const instantCurrent = isPresenter ? createInstantSlideSurface(els.currentPreview, { thumbnail: true, showQr: true, allowQrZoom: true, onQrZoom: () => openLightbox(0), qr: talkQrLink }) : null;
   // Only the audience (projector) window chimes: a plain presentation window open beside it must not double it.
   const instantChime = isAudience ? createBreakChime(window) : null;
   // The app's main process calls this from a user-gesture executeJavaScript so the chime's audio context starts without a click.
   window.__twUnlockChime = () => { instantChime?.unlock(); };
-  const instantProjector = !isPresenter ? createInstantSlideSurface(document.body, { qr: instantBreakQr, showQr: true, clickable: false, onQrZoom: () => openLightbox(0), ...(instantChime ? { chime: instantChime } : {}) }) : null;
-  const instantComposeThumb = createInstantSlideSurface(document.getElementById('instantComposeThumb'), { thumbnail: true, showQr: true, qr: instantBreakQr });
+  const instantProjector = !isPresenter ? createInstantSlideSurface(document.body, { qr: talkQrLink, showQr: true, clickable: false, onQrZoom: () => openLightbox(0), ...(instantChime ? { chime: instantChime } : {}) }) : null;
+  const instantComposeThumb = createInstantSlideSurface(document.getElementById('instantComposeThumb'), { thumbnail: true, showQr: true, qr: talkQrLink });
   const instantPasteThumb = createInstantSlideSurface(document.getElementById('instantPasteThumb'), { thumbnail: true, showQr: true });
   const instantSoundKey = 'html-presentations:instant-sound';
   // Remembered as the last choice. Older builds stored 'on' or 'off'.
@@ -5014,12 +5110,13 @@
   let instantImage = null;
   let instantImageError = '';
   let instantImageGeneration = 0;
-  function instantSummary(slide) { const written = slide?.link ? writtenInstantLink(slide.link) : null; return slide?.kind === 'text' ? (written ? `${slide.text} · ${written.host}${written.path}` : slide.text) : slide?.kind === 'link' ? slide.url : slide?.kind === 'image' ? `Image · ${slide.width} × ${slide.height}` : slide?.kind === 'countdown' ? `${slide.label || 'Countdown'} · ${Math.round(slide.durationMs / 60000)} minutes` : 'Current time'; }
+  function instantSummary(slide) { const written = slide?.link ? writtenInstantLink(slide.link) : null; return slide?.kind === 'text' ? (written ? `${slide.text} · ${displayWebAddress(slide.link)}` : slide.text) : slide?.kind === 'link' ? slide.url : slide?.kind === 'image' ? `Image · ${slide.width} × ${slide.height}` : slide?.kind === 'countdown' ? `${slide.label || 'Countdown'} · ${Math.round(slide.durationMs / 60000)} minutes` : 'Current time'; }
   function applyInstantSlide(slide, broadcast = false) {
     const previous = instantActive;
     const changed = Boolean(previous || slide) && (!previous || !slide || previous.shownAt !== slide.shownAt
       || previous.kind !== slide.kind || previous.url !== slide.url || previous.link !== slide.link);
     instantActive = slide;
+    lookAhead?.renderRoom();
     // A new or cleared quick slide dismisses its old gallery; an echo of the same slide keeps zoom open.
     if (changed && state.lightbox?.open) closeLightbox();
     if (isPresenter) {
@@ -5133,11 +5230,16 @@
       } else renderInstantDraft();
     }
   }
-  function sendInstant(action) {
+  function sendInstant(action, closeComposer = true) {
     if (instantPending) return;
     instantPending = true;
     const bridge = window.twLivePollBridge;
-    if (!bridge) { applyInstantSlide(action.type === 'instant.show' ? action.slide : null, true); instantPending = false; closeInstantPanels(); return; }
+    if (!bridge) {
+      applyInstantSlide(action.type === 'instant.show' ? action.slide : null, true);
+      instantPending = false;
+      if (closeComposer) closeInstantPanels();
+      return;
+    }
     Promise.resolve(bridge.action(action)).then((result) => {
       if (!result?.success) {
         instantPending = false;
@@ -5146,7 +5248,7 @@
         else window.alert(result?.error || 'Could not show the instant slide.');
       }
     }).catch(() => { instantPending = false; window.alert('Could not show the instant slide.'); });
-    closeInstantPanels();
+    if (closeComposer) closeInstantPanels();
   }
   function showInstantDraft() { if (instantDraft) sendInstant({ type: 'instant.show', slide: instantDraft }); }
   function clearInstant() { if (instantActive) sendInstant({ type: 'instant.clear' }); }
@@ -5183,13 +5285,14 @@
   // when that is open, otherwise to the "Show this?" preview; text or a link goes to the preview.
   // ⌘V (the paste event) and the Live menu's "Instant slide from clipboard" both come here.
   function instantFromClipboardContent(image, text) {
+    if (lookAhead?.active()) return false;
     if (image && (instantTab === 'image' && !instantCompose.hidden || instantCompose.hidden)) { receiveInstantImage(image, instantCompose.hidden); return true; }
     if (!text?.trim()) return false;
     openInstantPaste(text);
     return true;
   }
   window.addEventListener('paste', (event) => {
-    if (!isPresenter) return;
+    if (!isPresenter || lookAhead?.active()) return;
     const image = Array.from(event.clipboardData?.items || []).find((item) => item.type.startsWith('image/'))?.getAsFile();
     const typing = event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement || event.target?.isContentEditable;
     if (instantFromClipboardContent(image, typing ? '' : event.clipboardData?.getData('text/plain'))) event.preventDefault();
@@ -5266,6 +5369,10 @@
     const command = PRESENTER_COMMAND_KEYS.find(item => item.id === id);
     return Boolean(chord && command?.codes.some(code => presenterCodeChord(code, presenterModIsMeta) === chord));
   }
+  function matchesLookAheadShortcut(event) {
+    const id = "presenter.look-ahead";
+    return presenterShortcuts?.match(event)?.id === id || presenterShortcutMatches(event, id);
+  }
   function paletteKeyEvent(code) {
     const parts = code.split('-');
     const base = parts.pop();
@@ -5284,6 +5391,7 @@
   }
   // How an entry runs now, or null when it does not apply.
   function paletteAction(entry) {
+    if (lookAhead?.active() && entry.id !== 'look-ahead') return null;
     if (entry.needs && !document.querySelector(entry.needs)) return null;
     const own = PRESENTER_PALETTE_RUN[entry.id];
     if (own) return own.enabled && !own.enabled() ? null : own.run;
@@ -5755,7 +5863,12 @@
   try {
     if (window.twLivePollBridge) {
       window.twLivePollBridge.onState(applyPresenterPollState);
-      window.twLivePollBridge.onStatus((status) => { talkQrLiveStatus = status; applyPresenterLiveStatus(status); syncAudienceSwitchesOnStatus(status); });
+      window.twLivePollBridge.onStatus((status) => {
+        talkQrLiveStatus = status;
+        applyPresenterLiveStatus(status);
+        syncAudienceSwitchesOnStatus(status);
+        lookAhead?.renderRoom();
+      });
       window.twLivePollBridge.onJoin?.((value) => { talkQrLiveJoin = value; pollProjection.setJoin(value); });
       window.twLivePollBridge.onOperation?.(applyPollOperation);
     }
@@ -6028,11 +6141,12 @@
   let lastNotesSlide = null;
   function renderPresenter() {
     if (!isPresenter) return;
+    lookAhead?.renderRoom();
     // The questions tray marks the question about the slide on screen, so it follows the slide
     // (`var`: it may run before the tray's state is declared, at start-up).
     if (questionsTray && questionsTray.open) renderQuestionsTray();
     const slide = currentSlide();
-    els.presenterTitle.textContent = deckTitle;
+    if (!els.presenterTitle.hidden) els.presenterTitle.textContent = deckTitle;
     // The slide's number out of the slides (R7), as the editor says it; not the beat's position (see slideCount above).
     els.presenterCount.textContent = `${slideNumberOfBeat(state.beat)} / ${slides.length}`;
     const currentBeatIndex = clampBeat(state.beat);
@@ -6087,8 +6201,12 @@
     renderPresenterPoll();
   }
 
-  function applyState(nextState) {
-    if (!nextState) return;
+  function applyState(nextState, heldSnapshot = false) {
+    if (lookAhead?.active()) {
+      repairLookRoomState(nextState);
+      return;
+    }
+    if (!nextState || (!heldSnapshot && audienceLookRoomLocked())) return;
     const updatedAt = Number(nextState.updatedAt) || 0;
     const seq = Number(nextState.seq) || 0;
     if (seq < (Number(state.seq) || 0)) return;
@@ -6105,6 +6223,7 @@
       || Math.max(0, Number(nextState.reveal) || 0) !== state.reveal
       || (nextMode.kind || null) !== (state.mode?.kind || null) || (Number(nextMode.step) || 0) !== (Number(state.mode?.step) || 0)) slideFit.leavePrint();
     const slideChanged = nextIndex !== state.index;
+    if (slideChanged) pageFollowSize = null;
     if (slideChanged && lightboxVideo) lightboxVideo.el.pause();
     // B3: navigating to another slide or carousel card changes which embed is on screen, so any
     // active embed interaction is ended — its frame is about to be hidden or replaced.
@@ -6153,6 +6272,7 @@
       // The full-screen page belongs to its slide: any other slide's id is dropped, so leaving ends it.
       embedFullScreen: typeof nextState.embedFullScreen === "string" && nextState.embedFullScreen && nextState.embedFullScreen === slides[nextIndex]?.dataset.id ? nextState.embedFullScreen : null,
       talkQr,
+      quickPollId: typeof nextState.quickPollId === "string" ? nextState.quickPollId : null,
       sim,
       simType,
       mode,
@@ -6167,6 +6287,7 @@
       : "";
     document.documentElement.dataset.twLiveLightbox = JSON.stringify(state.lightbox);
     document.documentElement.dataset.twLiveTalkQr = state.talkQr.open ? "1" : "";
+    document.documentElement.dataset.twLiveQuickPollId = state.quickPollId || "";
     // Presenter QoL: record this slide as shown (jumped-over gaps register as skipped via
     // slideStatus's maxShown rule) and refresh the overview if it is open so markers stay live.
     if (isPresenter) {
@@ -6175,6 +6296,12 @@
       if (overview?.isOpen()) overview.render();
     }
     renderAudience();
+    if (livePageMode && (slideChanged || !document.documentElement.dataset.twPageActivity)) {
+      const slide = currentSlide();
+      const activity = livePageFrameOf(slide) ? "live" :
+        slide?.querySelector('figure.slide-embed > iframe:not([data-embed-video])') ? "embed" : "plain";
+      if (document.documentElement.dataset.twPageActivity !== activity) document.documentElement.dataset.twPageActivity = activity;
+    }
     // A slide whose emphasis steps is projected from its painted units (the card on show in a
     // carousel), so its entry is written once the slide is rendered.
     if (flatStepSlide(currentSlide())) document.documentElement.dataset.twLiveFocus = liveFocusProjection();
@@ -7650,12 +7777,66 @@
     renderModeControls();
   }
 
-  function publish(patch) {
-    const nextState = { ...state, ...patch, seq: (Number(state.seq) || 0) + 1, updatedAt: Date.now() };
-    if (isPaired) {
-      localStorage.setItem(storageKey, JSON.stringify(nextState));
-      sendToPeer({ type: messageType, state: nextState });
+  function writeRoomState(nextState, releaseLookAhead = false) {
+    localStorage.setItem(storageKey, JSON.stringify(nextState));
+    // A Show writes the chosen slide before releasing the hold. It broadcasts the slide
+    // after release so the paired window accepts it even when storage is unavailable there.
+    if (releaseLookAhead) setLookRoomHold(false);
+    sendToPeer({ type: messageType, state: nextState });
+  }
+
+  // Lock the sender synchronously through the session's shared storage. The command also
+  // carries the lock to peers that are reached through the paired window instead.
+  function sendLookCommand(message) {
+    if (channel) channel.postMessage(message);
+    else if (peerWindow && !peerWindow.closed) peerWindow.postMessage(message, PEER_TARGET_ORIGIN);
+  }
+  function setLookRoomHold(held) {
+    clearInterval(lookRoomHeartbeatTimer);
+    lookRoomHeartbeatTimer = null;
+    if (!held) {
+      localStorage.removeItem(lookRoomLockKey);
+      localStorage.removeItem(lookRoomSnapshotKey);
+      sendLookCommand({ type: commandType, command: "look-room-lock", heartbeat: 0 });
+      return;
     }
+    const snapshot = JSON.stringify(state);
+    localStorage.setItem(lookRoomSnapshotKey, snapshot);
+    if (!localStorage.getItem(storageKey)) localStorage.setItem(storageKey, snapshot);
+    function heartbeat() {
+      const now = Date.now();
+      localStorage.setItem(lookRoomLockKey, String(now));
+      sendLookCommand({ type: commandType, command: "look-room-lock", heartbeat: now });
+    }
+    heartbeat();
+    lookRoomHeartbeatTimer = setInterval(heartbeat, 2000);
+  }
+  function audienceLookRoomLocked() {
+    if (!isAudience || recordingSource) return false;
+    const storedHeartbeat = localStorage.getItem(lookRoomLockKey);
+    if (storedHeartbeat !== null) lookRoomSharesStorage = true;
+    // Shared storage shows a release immediately, even if its broadcast was missed. The
+    // command heartbeat is a fallback for paired windows with separate storage.
+    const heartbeat = lookRoomSharesStorage ? Number(storedHeartbeat) || 0 : lookRoomHeartbeat;
+    return heartbeat > Date.now() - 6500;
+  }
+  function repairLookRoomState(nextState) {
+    if (!nextState) return;
+    const seq = Number(nextState.seq) || 0;
+    if (seq < state.seq || (seq === state.seq && (Number(nextState.updatedAt) || 0) <= state.updatedAt)) return;
+    // Preserve the exact held reveal/zoom/overlay and supersede the peer's write in every window.
+    state = { ...state, seq: seq + 1, updatedAt: Date.now() };
+    writeRoomState(state);
+  }
+
+  function reconcileLookRoomState() {
+    try { repairLookRoomState(JSON.parse(localStorage.getItem(storageKey))); } catch { /* malformed peer state */ }
+  }
+
+  function publish(patch, releaseLookAhead = false) {
+    if (lookAhead?.active() || audienceLookRoomLocked()) return;
+    const nextState = { ...state, ...patch, seq: (Number(state.seq) || 0) + 1, updatedAt: Date.now() };
+    if (isPaired) writeRoomState(nextState, releaseLookAhead);
     applyState(nextState);
   }
 
@@ -7821,16 +8002,22 @@
     if (index >= 0) { state.index = index; state.beat = firstBeatForSlideIndex(index); }
   }
 
-  function restoreStoredState() {
-    if (!isPaired) return false;
-    const stored = localStorage.getItem(storageKey);
+  let lastStoredState = null;
+  function applyStoredState(stored, heldSnapshot) {
     if (!stored) return false;
+    if (stored === lastStoredState) return true;
     try {
-      applyState(JSON.parse(stored));
+      applyState(JSON.parse(stored), heldSnapshot);
+      lastStoredState = stored;
       return true;
     } catch {
       return false;
     }
+  }
+  function restoreStoredState() {
+    if (!isPaired) return false;
+    const held = audienceLookRoomLocked();
+    return applyStoredState(localStorage.getItem(held ? lookRoomSnapshotKey : storageKey), held);
   }
 
   function updateFullscreenState() {
@@ -7870,8 +8057,13 @@
   }
   function handleKey(event) {
     if (isReplay) { event.preventDefault(); return; }
+    if (lookAhead?.active()) return;
     if (isPresenter && presenterShortcutMatches(event, 'presenter.command-palette')) { event.preventDefault(); togglePresenterCommands(); return; }
     if (isPresenter && !commandPalette.hidden) { paletteKey(event); return; }
+    if (isPresenter && !event.repeat && matchesLookAheadShortcut(event)
+        && !event.target?.closest?.("input, textarea, select, [contenteditable=true]")) {
+      event.preventDefault(); lookAhead?.start(); return;
+    }
     if (isPresenter && event.key === "Escape" && notesMenuOpen()) { event.preventDefault(); toggleNotesMenu(false); return; }
     if (isPresenter && event.key === "Escape" && questionsTray.open && instantCompose.hidden && instantPaste.hidden && !(els.presenterQuickPollCompose && !els.presenterQuickPollCompose.hidden)) { event.preventDefault(); event.stopPropagation(); openQuestionsTray(false); return; }
     if (isPresenter && presenterShortcutMatches(event, 'presenter.instant-compose')) { event.preventDefault(); openInstantCompose(); return; }
@@ -7947,6 +8139,18 @@
     const previousCodes = new Set(["ArrowLeft", "ArrowUp", "PageUp", "Backspace", "MediaTrackPrevious"]);
     const isNextKey = nextKeys.has(key) || nextCodes.has(code);
     const isPreviousKey = previousKeys.has(key) || previousCodes.has(code);
+    if (audienceLookRoomLocked()) {
+      const move = key === "Home" ? "first" : key === "End" ? "last" : isNextKey ? "next" : isPreviousKey ? "previous" : null;
+      // Full screen can still be toggled on the projector. Other deck keys (including zoom)
+      // cannot change its content. Only navigation has a private equivalent.
+      if (key !== "f" && key !== "F" && key !== "Tab") {
+        event.preventDefault();
+        if (move && !event.metaKey && !event.ctrlKey && !event.altKey) {
+          sendLookCommand({ type: commandType, command: "look-private-page", move });
+        }
+        return;
+      }
+    }
     // Ticket 04: while the talk's QR overlay is up, Esc (any window) or U (presenter) returns to
     // the slide it left; slide navigation is swallowed so the return lands on that same slide.
     if (state.talkQr?.open) {
@@ -8484,6 +8688,11 @@
     else window.addEventListener("load", predrawDiagrams, { once: true });
   }
   function showSlideFromHash() {
+    if (lookAhead?.active()) {
+      const current = hashIdForBeat(beats[clampBeat(state.beat)], currentSlide().dataset.id || "");
+      if (location.hash !== '#' + current) history.replaceState(null, "", "#" + current);
+      return;
+    }
     const id = location.hash.replace("#", "");
     if (!id) return;
     const beatIndex = beatIndexForHash(id, beats);
@@ -8502,7 +8711,24 @@
     try { window.parent?.postMessage({ type: "tw-replay-ready" }, "*"); } catch {}
   }
   if (isPaired) {
+    function receiveLookCommand(message) {
+      if (message?.type !== commandType) return;
+      if (isAudience && message.command === "look-room-lock" && Number.isFinite(message.heartbeat)) {
+        lookRoomHeartbeat = message.heartbeat;
+        if (!lookRoomHeartbeat) restoreStoredState();
+      }
+      if (isPresenter && message.command === "look-private-page") lookAhead?.page(message.move);
+      receiveLookAudience(message);
+    }
+    function receiveLookAudience(message) {
+      if (!isPresenter || message?.type !== commandType || message.command !== "look-audience"
+          || typeof message.audienceId !== "string" || message.audienceId.length > 96) return;
+      if (message.present) lookAudienceWindows.set(message.audienceId, Date.now());
+      else lookAudienceWindows.delete(message.audienceId);
+      lookAhead?.renderRoom();
+    }
     channel?.addEventListener("message", (event) => {
+      receiveLookCommand(event.data);
       pollProjection.receivePeer(event.data);
       if (event.data?.type === messageType) applyState(event.data.state);
       if (event.data?.type === commandType && event.data.command === "print") slideFit.print();
@@ -8522,6 +8748,7 @@
     window.addEventListener("message", (event) => {
       // Only the peer this deck established (acceptsPeerMessage). The peer is never taken from a message.
       if (!acceptsPeerMessage(event)) return;
+      receiveLookCommand(event.data);
       pollProjection.receivePeer(event.data);
       if (event.data?.type === messageType) applyState(event.data.state);
       if (event.data?.type === commandType && event.data.command === "print") slideFit.print();
@@ -8540,19 +8767,39 @@
     });
     window.addEventListener("storage", (event) => {
       if (event.key === instantStorageKey) { try { applyInstantSlide(JSON.parse(event.newValue)); } catch {} return; }
-      if (event.key !== storageKey || !event.newValue) return;
-      try { applyState(JSON.parse(event.newValue)); } catch {}
+      if (event.key !== storageKey && !(isAudience && event.key === lookRoomLockKey && event.newValue === null)) return;
+      restoreStoredState();
     });
-    setInterval(() => {
-      const stored = localStorage.getItem(storageKey);
-      if (!stored) return;
-      try { applyState(JSON.parse(stored)); } catch {}
-    }, 300);
+    // Current browsers deliver the state through the channel, the peer window or a
+    // storage event. Recover from lost delivery with a slow check of the stored
+    // value, only parsing it when it changed. Older browsers keep the faster poll.
+    if (channel) {
+      window.addEventListener("pageshow", restoreStoredState);
+      document.addEventListener("visibilitychange", () => { if (!document.hidden) restoreStoredState(); });
+    }
+    setInterval(restoreStoredState, channel ? 2000 : 300);
+    if (isPresenter) {
+      // A new presenter owns this session. Clear an abandoned hold immediately.
+      setLookRoomHold(false);
+      window.addEventListener("pagehide", () => {
+        if (lookRoomHeartbeatTimer !== null) setLookRoomHold(false);
+      });
+      window.addEventListener("pageshow", event => {
+        if (event.persisted && lookAhead?.active()) setLookRoomHold(true);
+      });
+    }
     if (isAudience) { try { applyInstantSlide(JSON.parse(localStorage.getItem(instantStorageKey))); } catch {} }
     // A projector that opens or reloads asks the presenter for the drawing on screen (ticket 08).
     if (isAudience) {
       sendToPeer({ type: commandType, command: "ink-ready" });
       sendToPeer({ type: commandType, command: "video-playback", ready: true });
+      if (!recordingSource) {
+        const audienceId = createSessionId();
+        const announce = (present) => sendToPeer({ type: commandType, command: "look-audience", audienceId, present });
+        announce(true);
+        const heartbeat = setInterval(() => announce(true), 2000);
+        window.addEventListener("pagehide", () => { clearInterval(heartbeat); announce(false); }, { once: true });
+      }
     }
   }
   // === Presenter timer family (2026-06-30, presenter QoL) ===
@@ -8984,6 +9231,7 @@
     pollMenuBoardPopout: { run: popOutBoard, enabled: () => boardMenuEnabled("popout") },
     notesPlacementBtn: { run: () => toggleNotesMenu(true), keepFocus: true },
     viewOutline: { run: () => overview.toggle() },
+    viewLookAhead: { run: () => lookAhead?.start() },
     viewFontDown: { run: () => publish({ fontSize: state.fontSize - 10 }), stayOpen: true },
     viewFontUp: { run: () => publish({ fontSize: state.fontSize + 10 }), stayOpen: true },
     viewReveal: { run: () => toggleMode("reveal"), checked: () => state.mode?.kind === "reveal" },
@@ -9686,11 +9934,11 @@
   }
 
   // The side groups grow evenly while there is room to centre navigation. When the three groups
-  // can no longer fit with a 6px gap, n2 makes Focus and the marking tools icon-only, then n3 does
-  // the same for Quick poll and Instant slide. See compiler/assets/styles/presenter-bottom-bar.css.
+  // can no longer fit with a 6px gap, n1 compacts Look ahead and the side-group padding. At n2 the
+  // mode buttons lose their labels, then at n3 Quick poll and Instant slide do the same.
   // Re-run when the window resizes or what the bar shows changes (Return, media or gallery
   // controls, the edit pencil arriving).
-  const BOTTOMBAR_STEPS = ["n2", "n3"];
+  const BOTTOMBAR_STEPS = ["n1", "n2", "n3"];
   function bottomBarFits(bar) {
     const box = bar.getBoundingClientRect();
     const extents = [...bar.children].map(barExtent).filter(Boolean);
@@ -9861,6 +10109,131 @@
       reminder.fired = true;
       showPresenterBanner(reminder.text);
     }
+  }
+
+  let lookInstantPicture = null;
+  let lookInstantSource = null;
+  let lookDrafts = [];
+  function renderLookAudience(target) {
+    const liveQr = normaliseTalkQr(state.talkQr);
+    const zoom = state.lightbox.open ? slideImages()[state.lightbox.index] : null;
+    const kind = liveQr.open ? "qr" : zoom ? "zoom" : instantActive ? "instant" : "slide";
+    if (kind !== target.dataset.lookContent) {
+      lookInstantPicture?.destroy();
+      lookInstantPicture = lookInstantSource = null;
+      target.replaceChildren();
+      delete target.dataset.previewKey;
+      target.dataset.lookContent = kind;
+    }
+    const deckPosition = " · deck on slide " + (state.index + 1);
+    if (kind === "qr") {
+      if (target.dataset.lookUrl !== liveQr.url || !target.firstChild) {
+        const picture = buildQrOverlay(liveQr.svg, liveQr.url).querySelector(".qr-fs-code");
+        target.dataset.lookUrl = liveQr.url;
+        target.replaceChildren(...picture.childNodes);
+      }
+      return { title: "Talk QR code", detail: displayWebAddress(liveQr.url) + deckPosition, cancel: "Back to talk QR" };
+    }
+    if (kind === "zoom") {
+      const src = zoom.kind === "video" ? zoom.el.getAttribute("poster") : zoom.src;
+      if (src && target.firstElementChild?.getAttribute("src") !== src) {
+        const image = document.createElement("img");
+        image.src = src;
+        image.alt = zoom.alt || "";
+        target.replaceChildren(image);
+      }
+      return { title: "Zoomed picture", detail: (zoom.caption || zoom.alt || "Holding the crop") + deckPosition, cancel: "Back to zoomed picture" };
+    }
+    if (kind === "instant") {
+      lookInstantPicture ||= createInstantSlideSurface(target, { thumbnail: true, showQr: true, clickable: false });
+      if (lookInstantSource !== instantActive) {
+        lookInstantSource = instantActive;
+        lookInstantPicture.show(instantActive);
+      }
+      return { title: "Instant slide", detail: instantSummary(instantActive) + deckPosition, cancel: "Back to instant slide" };
+    }
+    const beat = clampBeat(state.beat);
+    previewSlide(target, currentSlide(), state.reveal, state.mode, beats[beat], beat, false, "room");
+    const poll = pollProjection.quick();
+    return poll.visible && pollProjection.info(poll.pollId).started
+      ? { title: "Quick poll", detail: (presenterPollStates.get(poll.pollId)?.open ? "Voting open" : "Voting closed") + deckPosition, cancel: "Back to poll" }
+      : null;
+  }
+
+  if (isPresenter) {
+    const nextInputs = PRESENTER_COMMAND_KEYS.find(entry => entry.id === "presenter.next").codes;
+    const previousInputs = PRESENTER_COMMAND_KEYS.find(entry => entry.id === "presenter.previous").codes;
+    lookAhead = createPresenterLookAhead({
+      document, root: els.presenterRoot, slides,
+      index: () => state.index,
+      title: index => navTitleForSlideId(slides[index].dataset.id),
+      section: index => sectionTitleById.get(slides[index].dataset.section) || slides[index].dataset.section,
+      status: slideStatus,
+      hasAudience: () => {
+        for (const [id, seen] of lookAudienceWindows) if (Date.now() - seen > 6500) lookAudienceWindows.delete(id);
+        return Boolean((peerWindow && !peerWindow.closed) || lookAudienceWindows.size
+          || audienceSessionUp(talkQrLiveStatus) || talkQrLiveStatus === "ending");
+      },
+      audienceContent: renderLookAudience,
+      picture: (target, index) => {
+        const first = index < slides.length ? firstBeatForSlideIndex(index) : -1;
+        previewSlide(target, slides[index], 999, null, beats[first], first, false, "private");
+        previewResizeObserver?.observe(target);
+      },
+      shortcut: matchesLookAheadShortcut,
+      notesKey: event => presenterShortcutMatches(event, "presenter.notes-scroll"),
+      direction: event => {
+        const key = event.key === " " ? "Space" : event.key;
+        return nextInputs.includes(key) ? 1 : previousInputs.includes(key) ? -1 : 0;
+      },
+      onEnter: () => {
+        setLookRoomHold(true);
+        overview.close();
+        closePresenterCommands();
+        topBarMenus?.close();
+        moreMenu?.close();
+        lookDrafts = [instantCompose, instantPaste, els.presenterQuickPollCompose].filter(panel => panel && !panel.hidden);
+        for (const panel of lookDrafts) panel.hidden = true;
+        openDurationSetter(false);
+        toggleNotesMenu(false);
+        if (penArmed) setPenArmed(false);
+        if (pointerArmed) setPointerArmed(false);
+        if (highlightArmed) setHighlightArmed(false);
+        els.presenterMenus.inert = true;
+        notesScroller?.suspend(true);
+        previewResizeObserver?.observe(document.getElementById("presenterLookAudience"));
+      },
+      onLeave: (showing) => {
+        reconcileLookRoomState();
+        if (!showing) setLookRoomHold(false);
+        for (const panel of lookDrafts) panel.hidden = false;
+        lookDrafts = [];
+        els.presenterMenus.inert = false;
+        notesScroller?.suspend(false);
+        lookInstantPicture?.destroy();
+        lookInstantPicture = lookInstantSource = null;
+        delete document.getElementById("presenterLookAudience").dataset.lookContent;
+        if (state.talkQr.open) talkQrEl?.focus({ preventScroll: true });
+      },
+      show: (index, send) => {
+        try {
+          jumpOrigin = Math.abs(index - state.index) > 1 ? state.index : null;
+          updateReturnBtn();
+          const quick = pollProjection.quick();
+          const quickPollId = send && quick.visible && presenterPollStates.get(quick.pollId)?.open ? quick.pollId : state.quickPollId;
+          goToBeat(firstBeatForSlideIndex(index), { lookAheadArrival: true, quickPollId });
+          // Publish the new live slide first, so removing a room overlay cannot expose the old slide.
+          if (send) window.dispatchEvent(new Event("tw-look-ahead-show"));
+          if (quick.visible) pollProjection.showQuick(quick.pollId, false);
+          if (instantActive) {
+            applyInstantSlide(null, true);
+            if (send && audienceSessionUp(talkQrLiveStatus)) sendInstant({ type: "instant.clear" }, false);
+          }
+        } finally {
+          if (lookRoomHeartbeatTimer !== null) setLookRoomHold(false);
+        }
+      }
+    });
   }
 
   // F2: apply the remembered preview size as soon as the presenter window opens.

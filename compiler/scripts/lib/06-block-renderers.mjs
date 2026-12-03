@@ -6,8 +6,11 @@ import { referenceFileName, shownReference } from "./shown-reference.mjs";
 import { imageAspect, takesScreenshotRow } from "./screenshot-row.mjs";
 import { highlightCode } from "../highlight.mjs";
 import { slugify, chooseBalancedColumns, escapeHtml, makeQrSvg } from "./01-cli-utils.mjs";
-import { displayWebAddress } from "./address-display.mjs";
+import { addressLinkLabel, renderLinkedPlainText } from "./00-inline-render.mjs";
+import { bareUrlAt } from "./00-inline-protection.mjs";
+import { displayQrAddress, displayWebAddress } from "./address-display.mjs";
 import { parseConceptRelations, spineFontScale, timelineDateOf, timelineBlockFields, timelineStopsFromGroups, timelineGroupsForRender, timelineEntriesFromStops, autoTimelineMode, renderInline, TRACE_ROLES, autoSpeakerClass } from "./02-triggers-layout.mjs";
+import { hasListContent } from "./03-markdown-lexer-core.mjs";
 import { withoutScripts } from "./04-html-extraction.mjs";
 import { resolveIconOverrides, decideFeatureListStyle, iconSvg, normalizeIconOverrideKey } from "./05-icons.mjs";
 import { parseChartItems, renderChartBlock } from "./06-chart-renderer.mjs";
@@ -321,7 +324,7 @@ export function groupQrRows(blocks) {
 
 // Render a run of action buttons as a .slide-actions row. Each button is an accent button
 // (.slide-action). The URL uses the same scheme allowlist as inline markdown links; an
-// external (http/mailto) link opens in a new tab with rel="noopener". Relative/anchor links
+// external (http/mailto) link opens in a new tab with rel="noopener noreferrer". Relative/anchor links
 // (a sibling HTML file, `#id`, `./path`) stay in-tab and carry no target.
 function renderActionRow(actions) {
   const buttons = (actions || []).filter((a) => a && a.label).map((a) => {
@@ -332,27 +335,27 @@ function renderActionRow(actions) {
     // foreign scheme (a `scheme:` before the first `/`) — e.g. `javascript:` — for safety.
     const hasForeignScheme = /^[a-z][a-z0-9+.-]*:/i.test(raw) && !external;
     const safe = !raw || hasForeignScheme ? "#" : raw;
-    const rel = external ? ' target="_blank" rel="noopener"' : "";
-    return `<a class="slide-action" href="${escapeHtml(safe)}"${rel}>${renderInline(a.label)}</a>`;
+    const rel = external ? ' target="_blank" rel="noopener noreferrer"' : "";
+    return `<a class="slide-action" href="${escapeHtml(safe)}"${rel}>${renderInline(addressLinkLabel(a.label, safe), { links: false })}</a>`;
   }).join("");
   return buttons ? `<div class="slide-actions">${buttons}</div>` : "";
 }
 
 function renderQr(block, className = "slide-figure slide-qr slide-qr-corner") {
   const url = String(block.url || "");
-  const cleaned = displayWebAddress(url, { qr: true });
+  const cleaned = displayWebAddress(url, 64);
   const svg = makeQrSvg(url);
-  const safe = /^(https?|mailto):/i.test(url) ? url : null;
+  const candidate = url.startsWith("//") ? "https:" + url : url;
+  const bare = bareUrlAt(candidate, 0);
+  const safe = /^(https?|mailto):/i.test(url) ? url : bare?.source === candidate ? bare.url : null;
   if (!svg) {
     // too long for a code at all: a plain link, drawn as before
-    const shortened = displayWebAddress(url, { linked: Boolean(safe), maxLength: 56 });
-    return `<figure class="${className} qr-too-long">${safe ? `<a href="${escapeHtml(safe)}" title="${escapeHtml(url)}" aria-label="${escapeHtml(url)}" target="_blank" rel="noopener">${escapeHtml(shortened)}</a>` : escapeHtml(shortened)}</figure>`;
+    return `<figure class="${className} qr-too-long">${safe ? `<a href="${escapeHtml(safe)}" title="${escapeHtml(url)}" aria-label="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(cleaned)}</a>` : escapeHtml(cleaned)}</figure>`;
   }
-  // The caption is the domain alone. Existing part fitting allows a very long domain to
-  // wrap at its dots or hyphens without losing any characters.
-  const shown = cleaned.split(/(?<=\/)(?=[^/])/).map((part) => `<span class="qr-part">${escapeHtml(part).replace(/([-_.?=]|&amp;)(?=.)/g, "$1<wbr>")}</span>`).join("<wbr>");
+  const captionText = displayQrAddress(url, block.domainOnOverflow);
+  const shown = captionText.split(/(?<=\/)(?=[^/])/).map((part) => `<span class="qr-part">${escapeHtml(part).replace(/([-_.?=]|&amp;)(?=.)/g, "$1<wbr>")}</span>`).join("<wbr>");
   const caption = safe
-    ? `<figcaption class="qr-caption"><a href="${escapeHtml(safe)}" title="${escapeHtml(url)}" aria-label="${escapeHtml(url)}" target="_blank" rel="noopener">${shown}</a></figcaption>`
+    ? `<figcaption class="qr-caption"><a href="${escapeHtml(safe)}" title="${escapeHtml(url)}" aria-label="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer">${shown}</a></figcaption>`
     : `<figcaption class="qr-caption" title="${escapeHtml(url)}" aria-label="${escapeHtml(url)}">${shown}</figcaption>`;
   return `<figure class="${className}">`
     + `<button type="button" class="qr-code" data-qr-url="${escapeHtml(url)}" title="${escapeHtml(url)}" aria-label="Show QR code for ${escapeHtml(url)} full screen">${svg}</button>`
@@ -602,7 +605,7 @@ export function renderBlock(block, deckUsed = null, frameIcons = "off") {
     if (remote && !isVideo) {
       let host = rawSrc;
       try { host = new URL(rawSrc).hostname.replace(/^www\./, ""); } catch { /* keep raw */ }
-      openLink = `<a class="embed-open-link" href="${src}" target="_blank" rel="noopener">Open ${escapeHtml(host)} ↗</a>`;
+      openLink = `<a class="embed-open-link" href="${src}" target="_blank" rel="noopener noreferrer">Open ${escapeHtml(host)} ↗</a>`;
     }
     // A remote web page (not a video player) runs in the remote sandbox (embed-frame.mjs, design 2.4):
     // its own origin, scripts and forms, but no pop-ups, no top-level navigation and no downloads.
@@ -876,7 +879,7 @@ export function renderBlock(block, deckUsed = null, frameIcons = "off") {
                 : "trace-speaker";
         const bodyHtml = isCall && fnMark
           ? `${escapeHtml(fnMark.before)}<span class="trace-fn">${escapeHtml(fnMark.name)}</span>${escapeHtml(body.slice(fnMark.before.length + fnMark.name.length))}`
-          : escapeHtml(body);
+          : renderLinkedPlainText(body);
         return `<div class="turn ${kind}"><div class="role ${escapeHtml(cls)}">${escapeHtml(label)}</div><div class="body">${bodyHtml}</div></div>`;
       }).join("");
       return `<div class="trace">${rows}</div>`;
@@ -1009,7 +1012,7 @@ export function renderBlock(block, deckUsed = null, frameIcons = "off") {
       return {
         line: `<line class="cm-edge" x1="${a.x.toFixed(1)}" y1="${a.y.toFixed(1)}" x2="${b.x.toFixed(1)}" y2="${b.y.toFixed(1)}" />`,
         label: `<g class="cm-edge"><rect class="cm-edge-label-bg" x="${(mx - labelW / 2).toFixed(1)}" y="${(my - 13).toFixed(1)}" width="${labelW.toFixed(1)}" height="22" rx="5" />`
-          + `<text class="cm-edge-label" x="${mx.toFixed(1)}" y="${(my + 3).toFixed(1)}" text-anchor="middle">${escapeHtml(e.label)}</text></g>`
+          + `<text class="cm-edge-label" x="${mx.toFixed(1)}" y="${(my + 3).toFixed(1)}" text-anchor="middle">${renderLinkedPlainText(e.label)}</text></g>`
       };
     }).filter(Boolean);
     const edgeLines = edgeSvg.map((e) => e.line).join("");
@@ -1017,7 +1020,7 @@ export function renderBlock(block, deckUsed = null, frameIcons = "off") {
     const nodeSvg = nodes.map((t, i) => {
       const p = pos[i], box = boxes[i];
       return `<g class="cm-node"><rect x="${(p.x - box.w / 2).toFixed(1)}" y="${(p.y - box.h / 2).toFixed(1)}" width="${box.w}" height="${box.h}" rx="0" />`
-        + `<text x="${p.x.toFixed(1)}" y="${(p.y + 5).toFixed(1)}" text-anchor="middle">${escapeHtml(t)}</text></g>`;
+        + `<text x="${p.x.toFixed(1)}" y="${(p.y + 5).toFixed(1)}" text-anchor="middle">${renderLinkedPlainText(t)}</text></g>`;
     }).join("");
     return `<div class="conceptmap"><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Concept map: ${escapeHtml(nodes.join(", "))}" preserveAspectRatio="xMidYMid meet">${edgeLines}${nodeSvg}${edgeLabels}</svg></div>`;
   }
@@ -1105,7 +1108,7 @@ export function renderBlock(block, deckUsed = null, frameIcons = "off") {
     const contactLinks = Array.isArray(d.contacts) ? d.contacts.flatMap(contact => {
       const url = typeof contact?.url === "string" ? contact.url.trim() : "";
       if (!/^(https?|mailto):/i.test(url)) return [];
-      return [`<a href="${escapeHtml(url)}" target="_blank" rel="noopener">${escapeHtml(contact.label || url)}</a>`];
+      return [`<a href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(addressLinkLabel(contact.label || url, url))}</a>`];
     }) : [];
     const contacts = contactLinks.length ? `<p class="tp-sub tp-contacts">${contactLinks.join(" · ")}</p>` : "";
     // ADR-0023 \u00a76: an AUTHORED {title}/{closing} slide keeps every block past its subtitle
@@ -1116,25 +1119,25 @@ export function renderBlock(block, deckUsed = null, frameIcons = "off") {
       ? `<div class="tp-body">${renderBlocks(mapBlocksToLayout(block.variant === "closing" ? "closing" : "title", bodyBlocks), "", deckUsed, frameIcons)}</div>`
       : "";
     const logo = d.logo ? `<img class="tp-logo" src="${escapeHtml(String(d.logo))}" alt="">` : "";
-    const qr = d.handoutUrl ? renderQr({ url: d.handoutUrl }, "tp-qr slide-qr") : "";
+    const qr = d.handoutUrl ? renderQr({ url: d.handoutUrl, domainOnOverflow: true }, "tp-qr slide-qr") : "";
     const bookendAssets = d.keepBookendAssets === true ? logo + qr : "";
     if (block.variant === "banner") {
       const side = bookendAssets ? `<div class="tp-side tp-bookend-assets">${bookendAssets}</div>` : "";
-      return `<div class="tp tp-banner"><div class="tp-main">${side}<div class="tp-inner">${meta1 ? `<div class="tp-series">${escapeHtml(meta1)}</div>` : ""}<h2 class="tp-title">${withTitleIcon(renderInline(String(d.title || "")), d.titleIcon, d.titleIconAt)}</h2>${sub}${contacts}${tpBody}</div></div><div class="tp-band"><span>${speaker}</span><span class="tp-mono">${escapeHtml(bottomRight)}</span></div></div>`;
+      return `<div class="tp tp-banner"><div class="tp-main">${side}<div class="tp-inner">${meta1 ? `<div class="tp-series">${renderLinkedPlainText(meta1)}</div>` : ""}<h2 class="tp-title">${withTitleIcon(renderInline(String(d.title || "")), d.titleIcon, d.titleIconAt)}</h2>${sub}${contacts}${tpBody}</div></div><div class="tp-band"><span>${speaker}</span><span class="tp-mono">${renderLinkedPlainText(bottomRight)}</span></div></div>`;
     }
     if (block.variant === "split") {
       const sideClass = bookendAssets ? " tp-bookend-assets" : "";
-      return `<div class="tp tp-split"><div class="tp-side${sideClass}">${d.series ? `<div class="tp-series">${escapeHtml(String(d.series))}</div>` : ""}${bookendAssets}<div class="tp-event">${[d.event, d.date].filter(Boolean).map((x) => escapeHtml(String(x))).join("<br>")}</div></div><div class="tp-main-col"><h2 class="tp-title">${withTitleIcon(renderInline(String(d.title || "")), d.titleIcon, d.titleIconAt)}</h2>${sub}${contacts}<p class="tp-author">${speaker}${d.web ? ` \u00b7 <span class="tp-web">${escapeHtml(String(d.web))}</span>` : ""}</p>${tpBody}</div></div>`;
+      return `<div class="tp tp-split"><div class="tp-side${sideClass}">${d.series ? `<div class="tp-series">${renderLinkedPlainText(d.series)}</div>` : ""}${bookendAssets}<div class="tp-event">${[d.event, d.date].filter(Boolean).map((x) => escapeHtml(String(x))).join("<br>")}</div></div><div class="tp-main-col"><h2 class="tp-title">${withTitleIcon(renderInline(String(d.title || "")), d.titleIcon, d.titleIconAt)}</h2>${sub}${contacts}<p class="tp-author">${speaker}${d.web ? ` \u00b7 <span class="tp-web">${renderLinkedPlainText(d.web)}</span>` : ""}</p>${tpBody}</div></div>`;
     }
     const closingClass = block.variant === "closing" ? " tp-closing" : "";
     const subtitle = d.subtitle
       ? `<p class="${block.variant === "closing" ? "tp-cta" : "tp-sub"}">${renderInline(String(d.subtitle))}</p>`
       : "";
     const rightMeta = [
-      d.web ? `<span class="tp-web">${escapeHtml(String(d.web))}</span>` : "",
+      d.web ? `<span class="tp-web">${renderLinkedPlainText(d.web)}</span>` : "",
       d.date ? escapeHtml(String(d.date)) : ""
     ].filter(Boolean).join("<br>");
-    return `<div class="tp tp-poster${closingClass}"><div class="tp-side">${logo}${qr}</div><div class="tp-main">${meta1 ? `<div class="tp-kicker">${escapeHtml(meta1)}</div>` : "<div></div>"}<div class="tp-mid"><h2 class="tp-title">${withTitleIcon(renderInline(String(d.title || "")), d.titleIcon, d.titleIconAt)}</h2>${subtitle}${contacts}</div><div class="tp-foot"><div class="tp-who">${speaker}</div><div class="tp-whenweb">${rightMeta}</div></div>${tpBody}</div></div>`;
+    return `<div class="tp tp-poster${closingClass}"><div class="tp-side">${logo}${qr}</div><div class="tp-main">${meta1 ? `<div class="tp-kicker">${renderLinkedPlainText(meta1)}</div>` : "<div></div>"}<div class="tp-mid"><h2 class="tp-title">${withTitleIcon(renderInline(String(d.title || "")), d.titleIcon, d.titleIconAt)}</h2>${subtitle}${contacts}</div><div class="tp-foot"><div class="tp-who">${speaker}</div><div class="tp-whenweb">${rightMeta}</div></div>${tpBody}</div></div>`;
   }
   if (block.type === "stats") {
     // Big-number row. Each cell: huge accent value, label beneath, optional small caption from
@@ -1186,7 +1189,7 @@ export function renderBlock(block, deckUsed = null, frameIcons = "off") {
       const ly = above ? cy - 20 : cy + 30;
       return `<g class="sigmoid-point"><line class="sigmoid-stem" x1="${cx.toFixed(1)}" y1="${Y1}" x2="${cx.toFixed(1)}" y2="${cy.toFixed(1)}"/>`
         + `<circle class="sigmoid-dot" cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="10"/>`
-        + `<text class="sigmoid-label" x="${cx.toFixed(1)}" y="${ly.toFixed(1)}" text-anchor="middle">${escapeHtml(p.label || "")}</text></g>`;
+        + `<text class="sigmoid-label" x="${cx.toFixed(1)}" y="${ly.toFixed(1)}" text-anchor="middle">${renderLinkedPlainText(p.label || "")}</text></g>`;
     }).join("");
     return `<div class="sigmoid-curve"><svg viewBox="0 0 ${VB_W} ${VB_H}" role="img" aria-label="S-curve">${baseline}<path class="sigmoid-path" d="${path}"/>${marks}</svg></div>`;
   }
@@ -1321,45 +1324,37 @@ export function renderBlock(block, deckUsed = null, frameIcons = "off") {
     return `<div class="steps-diagram count-${n}">${colHtml}</div>`;
   }
   if (block.type === "iconrow") {
-    // Horizontal icon + label + description row. Icons are ALWAYS on for this layout (that is
-    // its point); they resolve through the same pipeline as {iconlist} — per-item {icon=…}
-    // overrides and the deck `icons:` map win over the algorithmic vocabulary pick.
-    const nodes = (block.nodes || []).filter((n) => n && n.text);
+    // Per-item {icon=…} overrides and the deck `icons:` map feed the same resolver as {iconlist}.
+    const nodes = (block.nodes || []).map((node, index) => ({ ...node, icon: block.iconOverrides?.[index] }))
+      .filter((node) => node.text || node.icon || node.children?.length);
     if (!nodes.length) return "";
-    const items = nodes.map((n) => n.text);
-    const overrides = resolveIconOverrides(items, block.iconOverrides, deckUsed && deckUsed.iconMap);
-    // The icon decider NEVER half-icons a list (any unresolvable slot → icons:null). An iconrow
-    // without icons falls back to NUMBERED DISCS so the row keeps its anchor device — same
-    // icon-or-number contract feature-lists follow, never a blank slot.
-    const { icons } = decideFeatureListStyle(items, false, deckUsed, "icons", overrides);
+    const iconsFor = (entries) => {
+      // An unlabelled parent groups its details without choosing an anchor. Keep a pinned-only
+      // glyph when semantic icon assignment falls back, since it is the item's content.
+      const slots = entries.filter((node) => node.text || node.icon);
+      const labels = slots.map((node) => node.text);
+      const overrides = resolveIconOverrides(labels, slots.map((node) => node.icon), deckUsed?.iconMap);
+      const { icons } = decideFeatureListStyle(labels, false, deckUsed, "icons", overrides);
+      return new Map(slots.map((node, i) => [node, icons?.[i] ?? (node.text ? null : node.icon)]));
+    };
+    const headIcons = iconsFor(nodes);
     // ADR-0039 / 0.41 ticket 06: a column is a mono head over an accent rule, then one subtle box per line,
-    // one icon each (decided per column, never half-iconed), joined by a link from border to border.
-    const irRows = Math.max(1, ...nodes.map((n) => (n.children || []).filter((c) => c && c.text).length));
-    // One decision for every line on the slide: all boxes carry an icon or none does (never half-iconed).
-    const allLines = nodes.flatMap((n) => (n.children || []).filter((c) => c && c.text).map((c) => c.text));
-    const decidedLines = allLines.length
-      ? decideFeatureListStyle(allLines, false, deckUsed, "icons", resolveIconOverrides(allLines, null, deckUsed && deckUsed.iconMap)).icons
-      : null;
-    let lineAt = 0;
-    const lineIcons = nodes.map((n) => {
-      const count = (n.children || []).filter((c) => c && c.text).length;
-      const slice = decidedLines ? decidedLines.slice(lineAt, lineAt + count) : null;
-      lineAt += count;
-      return slice;
-    });
+    // joined by a link from border to border. Decide semantic icons for all details as a group.
+    const irRows = Math.max(1, ...nodes.map((n) => n.children?.length ?? 0));
+    const lineIcons = iconsFor(nodes.flatMap((n) => n.children || []));
     const itemHtml = nodes.map((n, i) => {
-      const kids = (n.children || []).filter((c) => c && c.text);
-      const kidIcons = lineIcons ? lineIcons[i] : null;
+      const kids = n.children || [];
       const desc = kids.length
         ? `<ul class="ir-desc">${kids.map((c, k) => {
-            const kidIcon = kidIcons ? `<span class="ir-li-icon">${iconSvg(kidIcons[k])}</span>` : "";
+            const key = lineIcons.get(c);
+            const kidIcon = key ? `<span class="ir-li-icon">${iconSvg(key)}</span>` : "";
             const link = k < kids.length - 1 ? `<i class="ir-link" aria-hidden="true"></i>` : "";
             return `<li class="subtle-box">${kidIcon}<span class="ir-li-text">${renderInline(c.text)}</span>${link}</li>`;
           }).join("")}</ul>`
         : "";
-      const anchor = icons
-        ? `<span class="ir-icon">${iconSvg(icons[i])}</span>`
-        : `<span class="ir-icon ir-num">${i + 1}</span>`;
+      const key = headIcons.get(n);
+      const numbered = n.text && !key;
+      const anchor = `<span class="ir-icon${numbered ? " ir-num" : ""}">${numbered ? i + 1 : iconSvg(key)}</span>`;
       const hue = i % 3 === 1 ? " hue-2" : i % 3 === 2 ? " hue-3" : "";
       return `<div class="ir-item${hue}">${anchor}<span class="ir-label">${renderInline(n.text)}</span>${desc}</div>`;
     }).join("");
@@ -1480,7 +1475,7 @@ export function renderBlock(block, deckUsed = null, frameIcons = "off") {
     // shows the slide title as a header above the grid and has no title card / no fragments.
     const stepped = !!block.stepped;
     const titleCard = stepped && block.title
-      ? `<article class="card card-title"><div class="card-title-inner">${block.kicker ? `<p class="card-title-kicker">${escapeHtml(block.kicker)}</p>` : ""}<h2 class="card-title-h">${renderInline(block.title)}</h2></div></article>`
+      ? `<article class="card card-title"><div class="card-title-inner">${block.kicker ? `<p class="card-title-kicker">${renderLinkedPlainText(block.kicker)}</p>` : ""}<h2 class="card-title-h">${renderInline(block.title)}</h2></div></article>`
       : "";
     const offset = titleCard ? 1 : 0;
     // D7: a card carrying BOTH media (image/embed/video) and text (quote/paragraph/list) lays
@@ -1570,7 +1565,7 @@ export function renderBlock(block, deckUsed = null, frameIcons = "off") {
     // roomy card with a BIG primary label, and its children render as a quiet annotation
     // column on the RIGHT of the card (no bullets), not as an indented sub-list below.
     // Declared BEFORE wide/hasKids so those can suppress themselves for the annotated path.
-    const annotated = block.sublist === "aside" && anyChildren;
+    const annotated = block.sublist === "aside" && (anyChildren || block.hasNotePlaceholders);
     const annotatedClass = annotated ? " fl-annotated" : "";
     // fl-wide interplay (judged visually): a list with nested children reads better as a
     // full-width single column so each parent card has room for its sub-list; otherwise the
@@ -1618,7 +1613,7 @@ export function renderBlock(block, deckUsed = null, frameIcons = "off") {
       if (!key || style === "icons") return "";
       // Keep crossed-out marks in every layout that already showed them.
       const crossed = iconIsCrossed(key);
-      if (!crossed && !(style === "plain" && block.showPinnedListIcons)) return "";
+      if (block.items[index] && !crossed && !(style === "plain" && block.showPinnedListIcons)) return "";
       const svg = iconSvg(key);
       return svg ? `<span class="${crossed ? "fl-inline-cross" : "fl-inline-icon"}">${svg}</span>` : "";
     };
@@ -1693,11 +1688,15 @@ export function renderBlock(block, deckUsed = null, frameIcons = "off") {
       const lis = nodes.map((n, si) => {
         const kids = Array.isArray(n.children) && n.children.length ? renderSubList(n.children, depth + 1, resolveSubIcons) : "";
         let subIconHtml = "";
-        if (subIcons && subIcons[si]) {
+        if (subIcons?.[si] && !n.icon) {
           const subSvg = iconSvg(subIcons[si]);
           if (subSvg) subIconHtml = `<span class="fl-sub-icon">${subSvg}</span>`;
         }
-        return `<li>${subIconHtml}<span class="fl-subtext">${renderInline(n.text)}</span>${kids}</li>`;
+        // Boxed lists hide decorative sub-bullet icons. An authored icon-only
+        // point uses the inline content slot so the box still draws that point.
+        const ownSvg = n.icon ? iconSvg(n.icon) : "";
+        const ownIcon = ownSvg ? `<span class="fl-inline-icon">${ownSvg}</span>` : "";
+        return `<li>${subIconHtml}<span class="fl-subtext">${ownIcon}${renderInline(n.text)}</span>${kids}</li>`;
       }).join("");
       return `<ul class="fl-sublist${subIcons ? " fl-sublist-icons" : ""}" data-depth="${depth}">${lis}</ul>`;
     };
@@ -1735,7 +1734,8 @@ export function renderBlock(block, deckUsed = null, frameIcons = "off") {
         let annHtml = "";
         if (childNodes.length === 1) {
           // Single child: keep the existing inline annotation look
-          annHtml = `<span class="fl-ann">${renderInline(childNodes[0].text || "")}</span>`;
+          const subSvg = childNodes[0].icon ? iconSvg(childNodes[0].icon) : "";
+          annHtml = `<span class="fl-ann">${subSvg ? `<span class="fl-inline-icon">${subSvg}</span>` : ""}${renderInline(childNodes[0].text || "")}</span>`;
         } else if (childNodes.length > 1) {
           // Multiple children: render as a proper stepped sub-list in col 2
           annHtml = renderSubList(childNodes, 1, resolveSubIcons);
@@ -1936,10 +1936,15 @@ export function mapBlocksToLayout(layout, blocks, attrs = {}) {
     // Ticket 05: a practice quotation stays AFTER the list it refers to ("Four stalls … Try it:
     // move a slide"); every other block keeps the list layout's order (list last).
     const practice = blocks.filter((b) => b.type === "quote" && b.practice);
-    if (practice.length) {
-      return featurizeRemainingLists([...rest([firstList, ...practice]), { type: "feature-list", items: firstList.items, ordered: firstList.ordered, children: firstList.children, ...(firstList.iconOverrides ? { iconOverrides: firstList.iconOverrides } : {}) }, ...practice]);
-    }
-    return featurizeRemainingLists([...rest([firstList]), { type: "feature-list", items: firstList.items, ordered: firstList.ordered, children: firstList.children, ...(firstList.iconOverrides ? { iconOverrides: firstList.iconOverrides } : {}) }]);
+    const list = {
+      type: "feature-list", items: firstList.items, ordered: firstList.ordered, children: firstList.children,
+      ...(firstList.iconOverrides ? { iconOverrides: firstList.iconOverrides } : {}),
+      // “Add notes to points” adds empty indented lines. They hold the design
+      // in place while the author types, without emitting empty sub-bullets.
+      ...(attrs.sublist === "aside" && !firstList.children?.some(children => children.length) &&
+        firstList.rawTableColumns?.some(column => column.length > 1) ? { hasNotePlaceholders: true } : {})
+    };
+    return featurizeRemainingLists([...rest([firstList, ...practice]), list, ...practice]);
   }
   if (layout === "grid" && firstList) return featurizeRemainingLists([...rest([firstList]), { type: "tiles", items: firstList.items }]);
   if (layout === "system-map" && firstList) {
@@ -2046,9 +2051,16 @@ export function mapBlocksToLayout(layout, blocks, attrs = {}) {
   // can resolve icons through the SAME vocabulary feature-lists use (deck icons: map included).
   if (layout === "iconrow" && firstList) {
     const childTrees = Array.isArray(firstList.children) ? firstList.children : [];
+    // The row lays out one level of details. A blank detail keeps its descendants in
+    // their own column without taking a box of its own.
+    const details = (children) => (children || []).flatMap((child) => {
+      if (hasListContent(child.text)) return [{ text: child.text }];
+      const nested = details(child.children);
+      return child.icon ? [{ text: "", icon: child.icon }, ...nested] : nested;
+    });
     const nodes = firstList.items.map((text, i) => ({
-      text,
-      children: (Array.isArray(childTrees[i]) ? childTrees[i] : []).filter((c) => c && c.text).map((c) => ({ text: c.text }))
+      text: hasListContent(text) ? text : "",
+      children: details(childTrees[i])
     }));
     return featurizeRemainingLists([...rest([firstList]), {
       type: "iconrow", nodes,

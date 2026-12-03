@@ -2,7 +2,7 @@ import type { TableCommandId } from '../../../shared/objects/table-commands'
 import { markerCountLabel } from '../../../shared/video-marker-edits'
 import { VideoMarkerPage, type VideoMarkerPanel } from './VideoMarkerPage'
 import { offlinePageCandidates, type OfflinePageSelection } from '../lib/offlinePage'
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { AlertTriangle, Check, ChevronDown, ChevronUp, LayoutGrid, Undo2 } from 'lucide-react'
 import type { ProjectionRow, TalkInfo } from '../../../preload/index'
@@ -34,6 +34,7 @@ import TalkActivity from './TalkActivity'
 import { DESIGN_PAGES, designsFor, option, OWN_LABELS, pageForBinding, type Design } from './rightPanelDesigns'
 import { AdjustRows, ColourPage, DesignsBlock, IconRows, IconsPage, PageHead, PicturePage, PointsPage, sectionDesigns, TablePage, TitlePage, useCheckedDesignPictures, type PanelPage, type PanelSurface } from './RightPanelPages'
 import LayoutGallery from './LayoutGallery'
+import { observePreviewVisibility } from './previewVisibility'
 import RightPanelPictures, { type PanelTry } from './RightPanelPictures'
 import './rightPanel.css'
 import { plainViewFactsOf } from '../../../shared/plain-view-icon-items'
@@ -51,6 +52,7 @@ interface Props {
   compiledSlides: ProjectionRow[] | null
   outlineContent: string
   currentPicture?: string
+  currentPicturePending?: boolean
   triggerFindings: readonly LayoutDoctorFinding[]
   activeIndex: number
   headingLine: number | null
@@ -116,7 +118,7 @@ function triggerLineOf(outline: string, headingLine: number | null): string {
 }
 
 export default function Inspector({
-  talk, compiledSlides, outlineContent, currentPicture, triggerFindings, activeIndex, headingLine,
+  talk, compiledSlides, outlineContent, currentPicture, currentPicturePending, triggerFindings, activeIndex, headingLine,
   onPrev, onNext, navigationShortcuts, onEdit, onExplain, onOpenLayoutDoctor, onCaptureEmbed, onSaveOffline, offlineSaving, onRemoveSavedView, videoMarkers, onCommitOption, onBoardEdit, picker = null,
   long = false, centrePreview = false, layoutGallery, multiCount = 0, gridSelection = false, preview, applied, onTry, onKeep, onTableCommand, onUndo, onTalk, onCopy, onIcon, onMarkdown, structure,
   onCropPicture, onReplacePicture, onRemovePicture, page, onPageChange
@@ -450,13 +452,25 @@ export default function Inspector({
     if (!pictureSlide || !row || model.unresolved || titleSlide) return []
     try {
       return section && structure ? sectionDesigns({ modes: true, carousel: structure.carousel, childCount: structure.childCount, trigger: triggerLine })
-        : designsFor(outlineContent, pictureSlide, row, {...model, layoutName: layout}, hasBrands, pictureSide, triggerLine)
+        : designsFor(outlineContent, pictureSlide, row, {...model, layoutName: layout}, hasBrands, pictureSide, triggerLine, read)
     } catch { return [] }
-  }, [outlineContent, slideKey, row, model, block, section, structure?.carousel, structure?.childCount, titleSlide, triggerLine, hasBrands, layout, pictureSide]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [outlineContent, slideKey, row, model, block, section, structure?.carousel, structure?.childCount, titleSlide, triggerLine, hasBrands, layout, pictureSide, read]) // eslint-disable-line react-hooks/exhaustive-deps
   const showDesigns = !picker && multiCount <= 1 && (long || !pageInfo)
+  const [designsSection, setDesignsSection] = useState<HTMLElement | null>(null)
+  const [designsVisible, setDesignsVisible] = useState(false)
+  const attachDesigns = useCallback((element: HTMLElement | null) => {
+    if (element) sectionRefs.current.set('designs', element)
+    else sectionRefs.current.delete('designs')
+    setDesignsSection(element)
+  }, [])
+  useEffect(() => {
+    setDesignsVisible(false)
+    if (designsSection) return observePreviewVisibility(designsSection, setDesignsVisible)
+  }, [designsSection])
   const designCount = section ? designs.length : (row?.bullet_count ?? 0) >= 4 ? 10 : 6
-  const ready = designs.filter(design => !design.unavailable && !design.check && !design.structure).length
-  const { marks: checkedPictures, pictures: retainedPictures } = useCheckedDesignPictures(surface, designs, showDesigns ? Math.max(0, designCount - ready) : 0, !!layoutGallery?.target)
+  const ready = designs.filter(design => !design.titlePlacement && !design.unavailable && !design.check && !design.structure).length
+  const { marks: checkedPictures, pictures: retainedPictures } = useCheckedDesignPictures(surface, designs,
+    showDesigns && designsVisible ? Math.max(0, designCount - ready) : 0, !!layoutGallery?.target)
   const pageGroups = (id: string, omit: readonly string[] = []): React.ReactNode =>
     bindings.filter(binding => pageForBinding(binding, own, table) === id && !omit.includes(binding.group.key))
       .map(binding => {
@@ -587,9 +601,8 @@ export default function Inspector({
           <button type="button" className="toolbar-btn" onClick={() => onTalk('details')}>Edit talk details</button><button type="button" className="toolbar-btn" onClick={() => onTalk('design')}>Talk design</button>
           <VaultOrigin key={talk.outlinePath} outlinePath={talk.outlinePath} outlineContent={outlineContent} />
         </> : surface && <>
-          {showDesigns && <section className="tw-inspector-section" data-section="designs"
-            ref={element => { if (element) sectionRefs.current.set('designs', element); else sectionRefs.current.delete('designs') }}>
-            <DesignsBlock key={slideKey} surface={surface} designs={designs} checkedPictures={checkedPictures}
+          {showDesigns && <section className="tw-inspector-section" data-section="designs" ref={attachDesigns}>
+            <DesignsBlock key={slideKey} surface={{ ...surface, currentPicturePending }} designs={designs} checkedPictures={checkedPictures}
               retainedPictures={retainedPictures} currentPicture={currentPicture}
               count={designCount} section={section} hasSubslides={!!structure?.hasSubslides} />
           </section>}
@@ -597,7 +610,7 @@ export default function Inspector({
             aria-expanded={layoutGallery.open} aria-controls={layoutGallery.open ? 'tw-layout-gallery' : undefined}
             onClick={event => layoutGallery.toggle(event.currentTarget)}><LayoutGrid size={14} />More layouts</button>}
           {layoutGallery?.open && layoutGallery.target && createPortal(
-            <LayoutGallery key={slideKey} surface={surface} designs={designs} marks={checkedPictures}
+            <LayoutGallery key={slideKey} surface={{ ...surface, currentPicturePending }} designs={designs} marks={checkedPictures}
               retainedPictures={retainedPictures} currentPicture={currentPicture}
               headingLine={headingLine} preview={preview} section={section} onClose={layoutGallery.close} />, layoutGallery.target)}
           {!long && !pageInfo && <AdjustRows pages={pages} choose={changePage} />}
@@ -606,7 +619,7 @@ export default function Inspector({
             className="tw-inspector-section tw-right-page" aria-label={item.label}>
             <PageHead label={item.label} aspect={item.id === 'own' ? item.label : item.id} back={long ? undefined : () => changePage('home')} onCopy={onCopy} />
             {item.id === 'title' && <TitlePage surface={surface} where={row?.title_layout ?? 'top'} trigger={triggerLine} pictureAbove={hasAbovePicture}
-              tokens={model.selectedTokens} pointCount={points.length} titleFillsSlide={titleFillsSlide}
+              titleFillsSlide={titleFillsSlide}
               inheritedLook={inheritedTitleLook} inheritedTone={inheritedTitleTone} onTalk={() => onTalk('design')} section={section} icon={titleIcon}>
               {bindings.filter(binding => binding.group.key === 'font-title').map(binding => renderGroup(binding))}
             </TitlePage>}

@@ -13,7 +13,6 @@ interface QuitApp {
 interface QuitStep {
   name: string
   stage: QuitStage
-  // Synchronous steps use zero. Only a returned promise can hold up the native event.
   timeoutMs: number
   run(): void | Promise<void>
   when?(): boolean
@@ -40,9 +39,10 @@ export function createQuitSequence(
 
   function runStep(step: QuitStep): void | Promise<void> {
     let timer: ReturnType<typeof setTimeout> | undefined
+    const { timeoutMs } = step
     try {
       if (step.when && !step.when()) return
-      if (step.timeoutMs <= 0) {
+      if (timeoutMs <= 0) {
         const unexpected = step.run()
         if (unexpected) {
           // A synchronous replay must never take another hold, even with a misconfigured step.
@@ -53,7 +53,7 @@ export function createQuitSequence(
       }
       // Start the ceiling before invoking the service, which may set its own timer at the same limit.
       const ceiling = new Promise<never>((_resolve, reject) => {
-        timer = setTimeout(() => reject(new Error(`Timed out after ${step.timeoutMs} ms`)), step.timeoutMs)
+        timer = setTimeout(() => reject(new Error(`Timed out after ${timeoutMs} ms`)), timeoutMs)
       })
       const result = step.run()
       if (result) {

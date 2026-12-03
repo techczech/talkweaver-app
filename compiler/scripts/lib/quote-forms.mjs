@@ -255,7 +255,7 @@ export function shortenAddressLinks(html) {
     const full = href.replace(/&#39;/g, "'").replace(/&quot;/g, '"').replace(/&gt;/g, '>').replace(/&lt;/g, '<').replace(/&amp;/g, '&')
     const doi = doiTextOfAddress(full)
     const attributes = mid.replace(/\s(?:title|aria-label)="[^"]*"/g, '')
-    return `${open}${href}" title="${escapeAttr(full)}" aria-label="${escapeAttr(full)}${attributes}${escapeHtml(doi || displayWebAddress(full, { linked: true, maxLength: 56 }))}${close}`
+    return `${open}${href}" title="${escapeAttr(full)}" aria-label="${escapeAttr(full)}${attributes}${escapeHtml(doi || displayWebAddress(full))}${close}`
   })
 }
 

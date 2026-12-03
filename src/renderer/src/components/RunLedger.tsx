@@ -1,3 +1,5 @@
+import { copyLink, linkCopyMessage } from '../lib/copy-link'
+import { displayWebAddress } from '../../../../compiler/scripts/lib/address-display.mjs'
 // A Run's ledger (consistency batch 3, house rule R5): what History used to show for a delivered Run, now the
 // Run's detail in the one Runs view. The recording (length against the plan, upload, Studio, notes), the handout and
 // whether its page is still reachable, the polls, the feedback board, the instant slides, the questions and the
@@ -33,7 +35,7 @@ function normaliseUrl(url: string | null): string | null {
 }
 
 function displayUrl(url: string): string {
-  return url.replace(/^https?:\/\//i, '')
+  return displayWebAddress(url)
 }
 
 function fmtMins(ms: number): string {
@@ -125,19 +127,19 @@ function instantKind(entry: RunInstantSlide): { icon: JSX.Element; label: string
   if (entry.kind === 'link') return { icon: <Link2 className="lt-icon" />, label: 'Link', text: entry.url ?? '' }
   if (entry.kind === 'countdown') {
     const minutes = Math.round((entry.durationMs ?? 0) / 60_000)
-    return { icon: <Timer className="lt-icon" />, label: `Countdown · ${minutes >= 1 ? `${minutes} min` : `${Math.round((entry.durationMs ?? 0) / 1000)} s`}`, text: (entry.label || 'Countdown') + (entry.link ? ` · ${entry.link.replace(/^https?:\/\//, '')}` : '') }
+    return { icon: <Timer className="lt-icon" />, label: `Countdown · ${minutes >= 1 ? `${minutes} min` : `${Math.round((entry.durationMs ?? 0) / 1000)} s`}`, text: (entry.label || 'Countdown') + (entry.link ? ` · ${displayWebAddress(entry.link)}` : '') }
   }
   if (entry.kind === 'time') return { icon: <Clock className="lt-icon" />, label: 'Clock', text: 'Current time' }
   if (entry.kind === 'image') return { icon: <ImageIcon className="lt-icon" />, label: 'Image', text: `Image shown live · ${entry.width ?? '?'} × ${entry.height ?? '?'}` }
-  return { icon: <Type className="lt-icon" />, label: entry.link ? 'Text and link' : 'Text', text: entry.link ? `${entry.text ?? ''} · ${entry.link.replace(/^https?:\/\//, '')}` : entry.text ?? '' }
+  return { icon: <Type className="lt-icon" />, label: entry.link ? 'Text and link' : 'Text', text: entry.link ? `${entry.text ?? ''} · ${displayWebAddress(entry.link)}` : entry.text ?? '' }
 }
 
 function InstantThumb({ entry }: { entry: RunInstantSlide }): JSX.Element {
   if (entry.kind === 'image' && entry.dataUrl) return <img className="isl-th-img" src={entry.dataUrl} alt="" />
   if (entry.kind === 'countdown') return <span className="isl-th-clock"><small>{entry.label || 'Countdown'}</small>{countdownDigits(entry.durationMs ?? 0)}</span>
   if (entry.kind === 'time') return <span className="isl-th-clock">{clockTime(entry.shownAt)}</span>
-  if (entry.kind === 'link') return <span className="isl-th-link"><Link2 className="lt-icon" />{(entry.url ?? '').replace(/^https?:\/\//, '')}</span>
-  return <span className="isl-th-text">{entry.text}{entry.link ? ` · ${entry.link.replace(/^https?:\/\//, '')}` : ''}</span>
+  if (entry.kind === 'link') return <span className="isl-th-link"><Link2 className="lt-icon" />{displayWebAddress(entry.url)}</span>
+  return <span className="isl-th-text">{entry.text}{entry.link ? ` · ${displayWebAddress(entry.link)}` : ''}</span>
 }
 
 // Frame L6: the instant slides shown during the Run, inside the selected Run's card.
@@ -471,7 +473,7 @@ export function RunLedger({ source, version, onOpenStudio, onOpenNotes, onChange
               {handoutUrl ? (
                 <>
                   <button type="button" className="tw-btn tw-btn--text rl-url" data-run-open-handout title={`${handoutAddressLabel(handoutUrl)} (O)`} onClick={() => { void window.tw.shell.openExternal(handoutUrl); flash('Opening handout in your browser') }}>{displayUrl(handoutAddressLabel(handoutUrl))}</button>
-                  <button type="button" className="tw-btn tw-btn--quiet tw-btn--sm tw-btn--icon" data-run-copy-handout aria-label="Copy handout link" title="Copy handout link (C)" onClick={() => { void navigator.clipboard?.writeText(handoutUrl); flash('Handout link copied') }}><Copy aria-hidden /></button>
+                  <button type="button" className="tw-btn tw-btn--quiet tw-btn--sm" data-run-copy-handout aria-label="Copy handout link" title="Copy handout link (C)" onClick={() => { void copyLink(handoutUrl).then(copied => flash(linkCopyMessage(copied))) }}><Copy aria-hidden />Copy link</button>
                   <LiveBadge live={live} onRecheck={() => { void checkLive(handoutUrl, true).then((res) => flash(`Handout re-checked — ${res.status === 'live' ? 'still live' : 'offline'}`)) }} />
                 </>
               ) : (<><span className="rl-dim">No handout published</span><LiveBadge live={live} onRecheck={() => {}} /></>)}

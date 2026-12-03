@@ -9,6 +9,7 @@ import { chromium } from 'playwright'
 import { ensurePresenterTemplate } from './build-deck-styles.mjs'
 import { extractSlides, extractStyles } from '../compiler/scripts/lib/04-html-extraction.mjs'
 import { buildShareHtml } from '../compiler/scripts/lib/09-output-builders.mjs'
+import { displayWebAddress } from '../compiler/scripts/lib/address-display.mjs'
 import { readabilityProbe } from './lib/slide-readability.mjs'
 import { setLayoutOption } from '../src/shared/layout-verbs.ts'
 import { LAYOUTS } from '../src/shared/layout-registry/entries.ts'
@@ -156,7 +157,7 @@ try {
           await page.evaluate(() => { document.querySelector('.deck')?.classList.remove('is-dark'); location.hash = 'qr' })
           await page.waitForFunction(() => document.querySelector('.stage > .slide.active')?.dataset.id === 'qr')
           const link = page.locator('.stage > .slide.active .qr-caption a')
-          assert.equal(await link.textContent(), 'researchsnacks.semanticmachines.fyi')
+          assert.equal(await link.textContent(), displayWebAddress(url, 64))
           for (const attribute of ['href', 'title', 'aria-label']) assert.equal(await link.getAttribute(attribute), url)
           await page.locator('.stage > .slide.active .qr-code').click()
           const expanded = output === 'deck' ? page.locator('.qr-fullscreen .qr-fs-url') : page.locator('.lightbox.qr-focus .lightbox-caption')
@@ -192,7 +193,7 @@ try {
   if (!captureOnly) {
     assert.equal(await quick.locator('.instant-slide-text').evaluate(e => getComputedStyle(e).fontWeight), '400')
     const caption = quick.locator('.instant-slide-corner-link')
-    assert.equal(await caption.textContent(), 'researchsnacks.semanticmachines.fyi')
+    assert.equal(await caption.textContent(), baseline ? 'researchsnacks.semanticmachines.fyi' : displayWebAddress(url, 64))
     for (const attribute of ['title', 'aria-label']) assert.equal(await caption.getAttribute(attribute), url)
     await quick.locator('.instant-qr-enlarge').click()
     assert.equal(await quick.locator('.qr-fullscreen .qr-fs-url').textContent(), url)
@@ -205,7 +206,10 @@ try {
       window.quickProof = createInstantSlideSurface(document.body, { showQr: false, clickable: false })
       window.quickProof.show({ kind: 'link', url, qrSvg: '' })
     }, url)
-    assert.equal(await quick.locator('.instant-slide-link').textContent(), url, 'no QR and no live link: show the complete address')
+    const written = quick.locator('.instant-slide-link')
+    const completeLabel = baseline ? url : url.slice('https://'.length)
+    assert.equal(await written.textContent(), completeLabel, 'without a QR the address keeps its path, query and fragment')
+    assert.equal(await written.getAttribute('aria-label'), url)
     checks += 4
   }
   await quick.evaluate(() => window.quickProof.destroy())

@@ -1,3 +1,4 @@
+import { copyLink, linkCopyMessage } from '../lib/copy-link'
 import { useEffect, useRef, useState } from 'react'
 import { handoutAddressLabel } from '../../../shared/publish-status'
 import { publishStageLabel, type PublishHistoryAttempt, type PublishSiteCheck } from '../../../shared/publish-history'
@@ -39,7 +40,8 @@ export default function PublishHistoryPanel() {
       const result = await progress.run(id => window.tw.talk.retryHandoutPublish(attemptId, id))
       if (result.success) {
         setSelected(null)
-        setRetryNotice(result.warning ? `Published with a warning. ${result.warning}` : 'Handout published.')
+        const copied = result.url ? linkCopyMessage(result.linkCopied === true) : ''
+        setRetryNotice(['Handout published.', copied, result.warning].filter(Boolean).join(' '))
       } else {
         const diagnostic = result.diagnostic ?? interruptedPublishDiagnostic(result.error)
         if (result.notReady?.kind === 'media-warning' || result.notReady?.kind === 'media-ready') {
@@ -75,7 +77,8 @@ export default function PublishHistoryPanel() {
           onClick={() => setSelected({ diagnostic, retryId: row.canRetry ? row.id : undefined })}>Publish details</button>}
         <p style={{ marginTop: 8 }}>{row.site ?? 'No destination was authorised'} · TalkWeaver {row.appVersion}</p>
         {url && <p style={{ marginTop: 8, overflowWrap: 'anywhere' }}>
-          <a href={url} onClick={event => { event.preventDefault(); void window.tw.shell.openExternal(url) }}>{handoutAddressLabel(url)}</a>
+          <a href={url} onClick={event => { event.preventDefault(); void window.tw.shell.openExternal(url) }}>{handoutAddressLabel(url)}</a>{' '}
+          <button type="button" onClick={() => { void copyLink(url).then(copied => setRetryNotice(linkCopyMessage(copied))) }}>Copy link</button>
         </p>}
         <ol style={{ paddingLeft: 24, marginTop: 10 }}>
           {row.events.map((event, index) => <li key={index} style={{ margin: '7px 0', overflowWrap: 'anywhere' }}>

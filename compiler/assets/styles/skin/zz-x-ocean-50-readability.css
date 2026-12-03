@@ -11,7 +11,7 @@
 }
 /* a sentence in a band is running text, not a label: the reading step (36px) */
 .slide[data-look="ocean"][data-layout="list"] > .slide-content > .feature-list.fl-iconlist-list:not(.fl-numbered):not(.fl-annotated)[data-oc-fit="long"] > li > .fl-text {
-  font-size: max(var(--type-floor, 31px), 2.25cqw) !important;
+  font-size: max(var(--type-floor, 31px), calc(2.25cqw * var(--list-item-scale, 1))) !important;
 }
 .slide[data-look="ocean"] .slide-content > .feature-list.fl-cards { grid-auto-rows: minmax(min-content, 1fr) !important; }
 

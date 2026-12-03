@@ -18,6 +18,7 @@ export const WRITE_QUEUES = {
   'settings-overlay': 'preference writes main makes through readConfig / writeConfig (settings-overlay.ts)',
   'settings-store': 'the settings store’s own writes, Settings window changes included (@app-patterns/settings SettingsStore)',
   'talk-writer': 'talk writes main makes (tags, details, image changes, routed edits; talk-writer.ts)',
+  'outline-history': 'editor saves and ordered slide history writes (outline-history.ts)',
   'editor-journal': 'local drafts and undo history the editor keeps (editor-journal.ts)',
   'outline-recovery': 'recovery copies of text a refused save kept (outline-recovery.ts)',
   scratchpad: 'Slide Scratchpad changes (scratchpad-store.ts)',
@@ -42,6 +43,7 @@ export const QUEUE_SOURCES: Record<string, ReadonlyArray<WriteQueueName | NotAQu
   'src/main/index.ts': ['pathways'],
   'src/main/settings-overlay.ts': ['settings-overlay'],
   'src/main/talk-writer.ts': ['talk-writer', 'talk-writer'],
+  'src/main/outline-history.ts': ['outline-history'],
   'src/main/editor-journal.ts': ['editor-journal', 'editor-journal'],
   'src/main/outline-recovery.ts': ['outline-recovery'],
   'src/main/scratchpad-store.ts': ['scratchpad'],
@@ -85,6 +87,12 @@ export function trackWrite<T>(name: WriteQueueName, work: Promise<T>): Promise<T
   }
   work.then(() => done(false), () => done(true))
   return work
+}
+
+/** Wait for the named queue, including work it starts while settling. */
+export async function waitForWrites(name: WriteQueueName): Promise<void> {
+  const state = stateOf(name)
+  while (state.running > 0) await new Promise<void>(wake => state.waiters.push(wake))
 }
 
 /** A queue whose work is not a promise: whether it is idle now, and how to finish it (true when everything it held
@@ -141,10 +149,7 @@ export async function drainWriteQueues(timeoutMs: number, failedAtStart: WriteFa
     for (let round = 0; round < 50; round++) {
       const busy = WRITE_QUEUE_NAMES.filter((n) => stateOf(n).running > 0)
       if (busy.length === 0) return
-      await Promise.all(busy.map((n) => new Promise<void>((wake) => {
-        const s = stateOf(n)
-        if (s.running === 0) wake(); else s.waiters.push(wake)
-      })))
+      await Promise.all(busy.map(waitForWrites))
     }
   }
   const outcome = await Promise.race([settle().then(() => 'done' as const), deadline])

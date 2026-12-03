@@ -45,7 +45,7 @@ export function buildHandoffPrompt(aspect: string, source: HandoffSource, goal: 
   const file = `Talk file: ${path}`
   const instruction = [
     'Use the talkweaver skill. Before writing, run talkweaver talk status on the outline and check its Git history for edits in the last two hours.',
-    'If it is open, was recently edited, or either check fails, write the change to scratchpad/agent-proposal-<time>.md in the talk folder. Keep the outline untouched and tell me where to find the proposal.',
+    'If it is open, was recently edited, or either check fails, write the change to scratchpad/agent-proposal-<time>.md in the talk folder. Keep the outline untouched. Mark each proposed slide with ###, omit slide IDs and give its insertion point as <!-- after: slide-id-or-title -->. Tell me to open Scratchpad → Proposed.',
     'If both checks pass, apply the change to a fresh read of the outline and tell me what you changed.',
   ].join('\n')
   const wish = goal.trim() ? `What I want: ${goal.trim()}` : ''
@@ -57,7 +57,7 @@ export function buildHandoffPrompt(aspect: string, source: HandoffSource, goal: 
       aspect === 'split' ? 'Propose how to break this TalkWeaver sketch into slides.' : 'Improve this TalkWeaver sketch before it becomes slides.',
       file, `Sketch file: ${item.file}`,
       aspect === 'split'
-        ? 'Mark a section line with “## ” and a slide-title line with “### ”. Keep every line and word in its section. I will review this in As marked.'
+        ? 'Mark a section line with “## ” and a slide-title line with “### ”. Keep every line and word in its section. I can review marked slides in Scratchpad → Proposed, or use As marked for a mixed sketch.'
         : 'Tidy the order and grouping of the points. Keep my wording unless a line is unclear, and say which lines you changed.',
       wish, 'Edit only the named sketch file.', scope, finish
     ].filter(Boolean).join('\n')
@@ -67,7 +67,7 @@ export function buildHandoffPrompt(aspect: string, source: HandoffSource, goal: 
       item.after ? `Current insertion place: after “${item.after.title}”${item.after.id ? ` (id ${item.after.id})` : ''}.` : '',
       wish,
       item.kind === 'snapshot'
-        ? 'The item is a read-only snapshot. Write a new Markdown sketch in the Scratchpad folder with ### marking the slide title. Keep the original snapshot and scratchpad-state.json intact.'
+        ? 'The item is a read-only snapshot. Write a new Markdown sketch in the Scratchpad folder named agent-proposal-<time>.md. Mark each slide with ###, omit slide IDs and give its insertion point as <!-- after: slide-id-or-title -->. Tell me to open Scratchpad → Proposed. Keep the original snapshot and scratchpad-state.json intact.'
         : 'Edit only the named Scratchpad file. Keep its name and format.',
       scope, finish, item.markdown ? `Selected snapshot:\n${item.markdown}` : '',
     ].filter(Boolean).join('\n')

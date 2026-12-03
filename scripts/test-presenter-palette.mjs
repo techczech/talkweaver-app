@@ -115,7 +115,7 @@ let browser
 try {
   // ── Static: the table against the registry ──────────────────────────────────────────────────
   check(same(PRESENTER_PALETTE.map(([g]) => g), GROUPS), `palette groups are the drawn eight (${PRESENTER_PALETTE.map(([g]) => g).join(', ')})`)
-  const expectedCount = 84
+  const expectedCount = 85
   check(ENTRIES.length === expectedCount, `the palette lists ${expectedCount} commands (${ENTRIES.length})`)
   const template = readPresenterTemplate()
   const runMap = template.match(/const PRESENTER_PALETTE_RUN = \{([\s\S]*?)\n  \};/)?.[1] ?? ''

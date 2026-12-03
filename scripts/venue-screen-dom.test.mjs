@@ -5,15 +5,18 @@ import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { chromium } from 'playwright'
 import sharp from 'sharp'
+import { makeQrSvg } from '../compiler/scripts/lib/01-cli-utils.mjs'
 import { buildVenuePageHtml, buildUnavailableVenuePageHtml } from '../compiler/scripts/lib/venue-page.mjs'
 import { buildShareHtml } from '../compiler/scripts/lib/09-output-builders.mjs'
 
 const gallerySlide = '<section class="slide" data-id="gallery"><h1>Images</h1><figure class="slide-figure"><img src="data:image/svg+xml,%3Csvg xmlns=\'http://www.w3.org/2000/svg\'/%3E" alt="First"><figcaption>First</figcaption></figure><figure class="slide-figure"><img src="data:image/svg+xml,%3Csvg xmlns=\'http://www.w3.org/2000/svg\' viewBox=\'0 0 2 2\'/%3E" alt="Second"><figcaption>Second</figcaption></figure></section>'
+const venueAddress = 'https://handouts.fyi/k7m2'
+const venueQr = makeQrSvg(venueAddress)
 
 const html = buildVenuePageHtml({
   title: 'Venue test', slug: 'venue-test', liveTalkSlug: 'venue-test',
   workerBaseUrl: 'https://live.example.test', includeNotes: false, license: null,
-  styles: '', qr: '<svg aria-label="QR code"></svg>', handoutUrl: 'https://handouts.fyi/k7m2',
+  styles: '', qr: venueQr, handoutUrl: venueAddress,
   slides: [
     { html: '<section class="slide" data-id="title"><h1>Venue test</h1></section>', notes: '' },
     { html: '<section class="slide" data-id="content"><h1>Content</h1><ul class="feature-list"><li>One</li><li>Two</li><li>Three</li></ul></section>', notes: '' },
@@ -216,7 +219,10 @@ try {
     await page.evaluate(() => window.__sockets[1].emit({ type: 'instant.state',
       slide: { kind: 'countdown', startedAt: Date.now(), durationMs: 1000, label: 'Break', soundAtEnd: true, shownAt: Date.now() } }))
     await page.locator('.instant-slide-surface:visible .instant-slide-corner-qr img').waitFor()
-    assert.equal(await page.locator('.instant-slide-corner-link').textContent(), 'handouts.fyi')
+    assert.equal(await page.locator('.instant-slide-corner-link').textContent(), 'handouts.fyi/k7m2')
+    assert.equal(await page.locator('.instant-slide-corner-link').getAttribute('aria-label'), venueAddress)
+    assert.equal(await page.locator('.instant-slide-corner-qr img').getAttribute('src'),
+      'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(venueQr), 'the corner QR encodes the address shown below it')
     assert.equal(await page.locator('.instant-slide-corner-link a').count(), 0, 'the venue screen shows the handout link as plain text, not an anchor')
     await page.waitForFunction(() => window.__notes === 2)
     await page.waitForTimeout(500)
@@ -245,9 +251,15 @@ try {
     const talkQr = page.locator('#venueTalkQr')
     await talkQr.waitFor({ state: 'visible' })
     assert.equal(await page.locator('.slide.active').getAttribute('data-id'), 'content')
-    assert.equal(await talkQr.locator('.qr-fs-url').textContent(), 'https://handouts.fyi/k7m2')
+    assert.equal(await talkQr.locator('.qr-fs-url').textContent(), 'handouts.fyi/k7m2')
+    assert.equal(await talkQr.locator('.qr-fs-url a').getAttribute('href'), venueAddress)
     assert.equal(await talkQr.locator('.qr-fs-url strong').count(), 0, 'the full address uses regular reading weight without an automatically bold path')
-    assert.equal(await talkQr.locator('svg').count(), 1)
+    const expectedVenueQr = await page.evaluate(svg => {
+      const template = document.createElement('template')
+      template.innerHTML = svg
+      return template.content.firstElementChild.outerHTML
+    }, venueQr)
+    assert.equal(await talkQr.locator('svg').evaluate(svg => svg.outerHTML), expectedVenueQr, 'the overlay QR encodes the address shown beside it')
     assert.deepEqual(await talkQr.boundingBox().then(({ x, y, width, height }) => ({ x, y, width, height })),
       { x: 0, y: 0, width: 1280, height: 720 }, 'the QR overlay fills the venue screen')
     await page.evaluate(() => window.__sockets[1].emit({ type: 'slide.state', slideId: 'content', reveal: 0, focus: null, revision: 14 }))

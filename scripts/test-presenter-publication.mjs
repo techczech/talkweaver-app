@@ -266,7 +266,7 @@ await test('a delayed initial share-link reply cannot undo a newer publication p
   let push
   let reply
   const ipcRenderer = { on: (_name, listener) => { push = listener }, invoke: () => new Promise((resolve) => { reply = resolve }) }
-  new Function('ipcRenderer', 'document', 'stampPublishedLink', code)(ipcRenderer, document, stampPublishedLink)
+  new Function('ipcRenderer', 'document', 'stampPublishedLink', 'renderLinks', code)(ipcRenderer, document, stampPublishedLink, () => {})
   push({}, { url: URL_RUN, qrSvg: '<svg>new</svg>' })
   reply({ url: URL_A, qrSvg: '<svg>old</svg>' })
   await Promise.resolve()
@@ -280,7 +280,7 @@ await test('a delayed initial link cannot restore a Run link after an unpublish 
   const document = fakeDocument()
   stampPublishedLink(document, { url: URL_RUN, qrSvg: '<svg/>' })
   let push, reply
-  new Function('ipcRenderer', 'document', 'stampPublishedLink', code)({ on: (_name, listener) => { push = listener }, invoke: () => new Promise((resolve) => { reply = resolve }) }, document, stampPublishedLink)
+  new Function('ipcRenderer', 'document', 'stampPublishedLink', 'renderLinks', code)({ on: (_name, listener) => { push = listener }, invoke: () => new Promise((resolve) => { reply = resolve }) }, document, stampPublishedLink, () => {})
   push({}, null)
   reply({ url: URL_RUN, qrSvg: '<svg>old</svg>' })
   await Promise.resolve()

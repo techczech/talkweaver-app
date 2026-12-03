@@ -142,11 +142,11 @@ const VARIANTS = [
   ['Contrast, paired rows', 'rows'], ['Contrast, tinted', 'tint'], ['Contrast, crossed out', 'ledger']
 ] as const
 
-export function listLayoutCandidates(outline: string, ref: SlideRef, hasLogos = false, read?: OutlineSlides): ListLayoutCandidate[] | null {
+export function listLayoutCandidates(outline: string, ref: SlideRef, hasLogos = false, read = readOutlineSlides(outline)): ListLayoutCandidate[] | null {
   const words = listSlideWords(outline, ref, read)
   if (!words) return null
-  const shape = readSlideShape(outline, ref)
-  const fits = canTakeAllLayouts(outline, ref)
+  const shape = readSlideShape(outline, ref, read)
+  const fits = canTakeAllLayouts(outline, ref, read)
   const grouped = shape.points.some(point => point.subs > 0)
   const kinds = listPointKinds(shape.points.map(point => point.text))
   const contrast = shape.points.length === 2 || (!grouped && shape.points.length > 0 &&
@@ -186,10 +186,6 @@ export function listLayoutCandidates(outline: string, ref: SlideRef, hasLogos = 
   out.push({
     label: 'Icon list', layout: 'iconlist', options: [{ group: 'iconlist-variant', token: 'iconlist=list' }],
     check: { ...check('iconlist'), selector: '.fl-iconlist-list' }
-  }, {
-    label: 'Title at the side', layout: 'list',
-    options: [{ group: 'title-display', token: 'title=show' }, { group: 'title-placement', token: 'sidebar' }],
-    check: { ...check('list'), title: 'left' }
   }, {
     label: 'Card rows', layout: 'cards', options: [{ group: 'form', token: 'cards=rows' }],
     check: { ...check('cards'), selector: '.cards-rows' }

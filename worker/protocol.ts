@@ -24,6 +24,12 @@ export interface SlideState {
   lightbox?: SlideLightboxState
   /** The talk's QR overlay is up on the projector (venue screens mirror it; phones ignore it). */
   talkQr?: boolean
+  /** A Quick poll kept on phones after look-ahead replaces its room projection. */
+  quickPollId?: string
+}
+
+export function isQuickPollId(value: unknown): value is string {
+  return typeof value === 'string' && /^quick-[a-z0-9-]{1,95}$/.test(value)
 }
 
 export interface SlideStateMessage extends SlideState {
@@ -407,6 +413,7 @@ export function parsePresenterMessage(value: string): PresenterMessage | null {
     }
     const focus = message.focus == null ? null : parseSlideFocus(message.focus)
     const lightbox = message.lightbox === undefined ? undefined : parseSlideLightbox(message.lightbox)
+    const quickPollId = isQuickPollId(message.quickPollId) ? message.quickPollId : undefined
     if (
       message.type !== 'slide.publish'
       || !nonEmptyString(message.slideId)
@@ -416,9 +423,11 @@ export function parsePresenterMessage(value: string): PresenterMessage | null {
       || (message.focus != null && !focus)
       || (message.lightbox !== undefined && !lightbox)
       || (message.talkQr !== undefined && typeof message.talkQr !== 'boolean')
+      || (message.quickPollId !== undefined && !quickPollId)
     ) return null
     return { type: 'slide.publish', slideId: message.slideId, reveal: message.reveal, focus,
-      ...(lightbox ? { lightbox } : {}), ...(message.talkQr ? { talkQr: true } : {}) }
+      ...(lightbox ? { lightbox } : {}), ...(message.talkQr ? { talkQr: true } : {}),
+      ...(quickPollId ? { quickPollId } : {}) }
   } catch {
     return null
   }

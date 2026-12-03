@@ -1,3 +1,4 @@
+import { renderLinkedPlainText } from './00-inline-render.mjs';
 // AI chat and terminal simulation slides: {chat}, {chat-lanes}, {terminal}, {terminal-agent}.
 //
 // One deep module behind two calls (spec: docs/design/2026-10-08-ai-chat-and-terminal-simulation-
@@ -292,7 +293,7 @@ function makeIds(sim) {
 }
 
 const paragraphsHtml = (paragraphs, cls = "") =>
-  paragraphs.map((p) => `<p${cls ? ` class="${cls}"` : ""}>${escapeHtml(p)}</p>`).join("");
+  paragraphs.map((p) => `<p${cls ? ` class="${cls}"` : ""}>${renderLinkedPlainText(p)}</p>`).join("");
 const stepClass = (isStep) => (isStep ? " sim-step" : "");
 const joinLines = (lines) => escapeHtml(lines.join("\n"));
 const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
@@ -305,7 +306,7 @@ function resultsBlock(lines) {
   return `<div class="sim-results"><p class="sim-results-head">${icon("check")}Tool results</p><pre class="sim-results-lines">${joinLines(lines)}</pre></div>`;
 }
 function sourcesList(sources) {
-  return `<ul class="sim-sources">${sources.map((s) => `<li class="sim-source">${icon("doc")}<span>${escapeHtml(s)}</span></li>`).join("")}</ul>`;
+  return `<ul class="sim-sources">${sources.map((s) => `<li class="sim-source">${icon("doc")}<span>${renderLinkedPlainText(s)}</span></li>`).join("")}</ul>`;
 }
 const reasoningLabel = (part) => (part.duration ? `Thought for ${escapeHtml(part.duration)}` : "Reasoning");
 
@@ -323,7 +324,7 @@ function activityRow(row, nextId, anchor, options) {
   const detail = row.detail ? `<div class="sim-body" id="${id}"><pre class="sim-row-detail">${escapeHtml(row.detail)}</pre></div>` : '';
   const meta = ['id', 'ref', 'state'].filter((name) => row.options[name]).map((name) => ` data-turn-${name}="${escapeHtml(row.options[name])}"`).join('');
   const fallback = kind === 'unknown' ? `<p class="sim-row-warning">Unsupported row kind: ${escapeHtml(row.kind)}</p>` : '';
-  return `<div class="sim-part sim-row sim-row-${kind}${stepClass(!anchor)}${row.detail && !isOpen ? ' is-closed' : ''}"${['on', 'off'].includes(row.options.open) ? ` data-row-open="${escapeHtml(row.options.open)}"` : ''}${meta}>${head}${fallback}${row.options.state ? `<p class="sim-row-state">${escapeHtml(row.options.state)}</p>` : ''}<div class="sim-row-body${kind === 'thought' ? ' sim-reasoning-text' : kind === 'answer' ? ' sim-row-answer' : ''}">${escapeHtml(row.body)}</div>${detail}</div>`;
+  return `<div class="sim-part sim-row sim-row-${kind}${stepClass(!anchor)}${row.detail && !isOpen ? ' is-closed' : ''}"${['on', 'off'].includes(row.options.open) ? ` data-row-open="${escapeHtml(row.options.open)}"` : ''}${meta}>${head}${fallback}${row.options.state ? `<p class="sim-row-state">${escapeHtml(row.options.state)}</p>` : ''}<div class="sim-row-body${kind === 'thought' ? ' sim-reasoning-text' : kind === 'answer' ? ' sim-row-answer' : ''}">${renderLinkedPlainText(row.body)}</div>${detail}</div>`;
 }
 
 function rowsPart(part, nextId) {
@@ -376,7 +377,7 @@ function chatExchange(ex, index, sim, nextId) {
     const out = lanes && hasParts
       ? `<span class="sim-link sim-link-out${ex.bot ? "" : " sim-link-solo"}" aria-hidden="true"></span>`
       : "";
-    html += `<div class="sim-turn sim-user${stepClass(!anchor)}"><p class="sim-bubble">${ex.user.paragraphs.map(escapeHtml).join("<br><br>")}</p>${out}</div>`;
+    html += `<div class="sim-turn sim-user${stepClass(!anchor)}"><p class="sim-bubble">${ex.user.paragraphs.map(renderLinkedPlainText).join("<br><br>")}</p>${out}</div>`;
   }
   if (hasParts) {
     const render = lanes ? lanesPart : rowsPart;
@@ -407,7 +408,7 @@ function renderChat(sim) {
 }
 
 function transcriptHtml(sim) {
-  const entry = (kind, label, body, detail = '') => `<article><h3>${escapeHtml(label)} <small>(${escapeHtml(kind)})</small></h3><pre>${escapeHtml(body)}</pre>${detail ? `<h4>Detail</h4><pre>${escapeHtml(detail)}</pre>` : ''}</article>`;
+  const entry = (kind, label, body, detail = '') => `<article><h3>${escapeHtml(label)} <small>(${escapeHtml(kind)})</small></h3><pre>${renderLinkedPlainText(body)}</pre>${detail ? `<h4>Detail</h4><pre>${escapeHtml(detail)}</pre>` : ''}</article>`;
   const entries = sim.exchanges.map((ex) => {
     let out = ex.user ? entry('user', 'You', ex.user.paragraphs.join('\n\n')) : '';
     for (const part of ex.parts) {
@@ -435,7 +436,7 @@ export function simulationTranscript(html) {
 function agentExchange(ex, index, sim, nextId) {
   let html = '<section class="sim-exchange sim-agent-exchange">';
   if (ex.user) {
-    html += `<div class="sim-promptbox${stepClass(!(index === 0))}"><span class="sim-gt">&gt;</span>${escapeHtml(ex.user.paragraphs.join(" "))}</div>`;
+    html += `<div class="sim-promptbox${stepClass(!(index === 0))}"><span class="sim-gt">&gt;</span>${renderLinkedPlainText(ex.user.paragraphs.join(" "))}</div>`;
   }
   for (const part of ex.parts) {
     if (part.kind === "reasoning") {
@@ -453,7 +454,7 @@ function agentExchange(ex, index, sim, nextId) {
   }
   if (ex.bot) {
     const [first, ...more] = ex.bot.paragraphs;
-    html += `<div class="sim-agent-answer sim-step"><span class="sim-bullet">●</span>${escapeHtml(first)}${more.map((p) => `<span class="sim-para-more">${escapeHtml(p)}</span>`).join("")}</div>`;
+    html += `<div class="sim-agent-answer sim-step"><span class="sim-bullet">●</span>${renderLinkedPlainText(first)}${more.map((p) => `<span class="sim-para-more">${renderLinkedPlainText(p)}</span>`).join("")}</div>`;
   }
   return `${html}</section>`;
 }
@@ -486,7 +487,7 @@ function renderShell(sim) {
     const typed = cmd.command === null ? "" : cmd.command
       ? `<div class="sim-line"><span class="sim-prompt">${escapeHtml(cmd.prompt)}</span> <kbd class="sim-typed">${escapeHtml(cmd.command)}</kbd></div>`
       : `<div class="sim-line"><span class="sim-prompt">${escapeHtml(cmd.prompt)}</span></div>`;
-    const out = cmd.out.map((l) => `<div class="sim-line sim-out">${l ? escapeHtml(l) : "&nbsp;"}</div>`).join("");
+    const out = cmd.out.map((l) => `<div class="sim-line sim-out">${l ? renderLinkedPlainText(l, { links: false }) : "&nbsp;"}</div>`).join("");
     return `<div class="sim-cmd${stepClass(i > 0)}">${typed}${out}${last ? cursorLine : ""}</div>`;
   });
   // The closing cursor line rides the last command, so it is revealed with it; alone, it is the anchor.

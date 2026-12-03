@@ -249,6 +249,7 @@ export const SHORTCUT_REGISTRY: ShortcutEntry[] = [
     ['presenter.skip', 'S', ['s'], 'Skip next slide', 'Marks the next slide skipped and advances beyond it.', 'Navigation'],
     ['presenter.return', 'B', ['b'], 'Return from jump', 'Returns to the slide from which an overview jump began.', 'Navigation'],
     ['presenter.overview', 'O', ['o'], 'Outline', 'Opens the searchable presenter outline.', 'Overview & timer'],
+    ['presenter.look-ahead', '⇧O', ['Shift-o'], 'Look ahead', 'Browses the deck privately while the audience stays on the slide it is seeing.', 'Overview & timer'],
     ['presenter.timer', 'P', ['p'], 'Start or pause timer', 'Starts, pauses, or resumes the presentation timer.', 'Overview & timer'],
     ['presenter.duration', 'T', ['t'], 'Set duration', 'Opens the talk-duration and reminder controls.', 'Overview & timer'],
     // Recording (src/preload/present-rec-ui.ts; present in the presenter window TalkWeaver opens).

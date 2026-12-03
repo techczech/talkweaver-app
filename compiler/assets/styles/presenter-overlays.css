@@ -81,6 +81,7 @@
 .presenter-root .live-go-panel-url { color: #9cc3f5; font: 600 16px/1.2 ui-monospace, "SF Mono", "JetBrains Mono", Menlo, monospace; text-align: center; }
 .presenter-root .live-go-panel-venue { margin-top: 12px; padding-top: 10px; border-top-color: #ffffff1a; }
 .presenter-root .live-go-panel-venue-heading { color: #71849a; font: 600 13px/1.3 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", system-ui, sans-serif; }
+.presenter-root .live-go-panel [hidden] { display: none; }
 .presenter-root .live-go-panel-venue-row { gap: 8px; margin-top: 6px; }
 .presenter-root .live-go-panel-venue-url { color: #9cc3f5; font: 500 13px/1.3 ui-monospace, "SF Mono", "JetBrains Mono", Menlo, monospace; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .presenter-root .live-go-panel-copy {

@@ -43,7 +43,7 @@ try {
   assert.match(await pane.locator('.live-page-status').textContent(), /example\.org — Loading/)
   const link = pane.locator('.live-page-tools .embed-open-link')
   assert.equal(await link.getAttribute('href'), URL_A)
-  assert.equal(await link.getAttribute('rel'), 'noopener')
+  assert.equal(await link.getAttribute('rel'), 'noopener noreferrer')
   assert.ok(await pane.locator('.live-page-reload').isVisible())
   assert.ok(await pane.locator('.live-page-interact').isVisible())
   let r = await slot(p)
@@ -72,10 +72,12 @@ try {
   await p.evaluate(() => window.__twLivePageState('{"v":1,"state":"pwned"}'))
   assert.match(await pane.locator('.live-page-status').textContent(), /403/, 'an unknown state is ignored')
   // Occlusion: the command palette and the outline cover the slot.
-  await p.keyboard.press('Meta+Shift+KeyP'); await p.waitForTimeout(300)
-  const paletteOpen = await p.evaluate(() => !!document.querySelector('.tw-palette:not([hidden]), [role="dialog"]:not([hidden])'))
-  r = await slot(p); assert.equal(r.visible, false, `covered by the palette (palette open: ${paletteOpen})`)
-  await p.keyboard.press('Escape'); await p.waitForTimeout(300)
+  const palette = p.locator('#presenterCommandPalette')
+  await p.keyboard.press('ControlOrMeta+Shift+KeyP')
+  await palette.waitFor({ state: 'visible' })
+  r = await slot(p); assert.equal(r.visible, false, 'covered by the palette')
+  await p.keyboard.press('Escape')
+  await palette.waitFor({ state: 'hidden' })
   r = await slot(p); assert.equal(r.visible, true, 'uncovered again')
   // The outline is a side panel: the Current pane makes room for it, so the slot (and the view main
   // lays over it) shrinks clear of the panel rather than being covered.

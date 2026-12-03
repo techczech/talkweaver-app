@@ -547,6 +547,7 @@ window.showFixtureNotice = level => notify('Fixture ' + level, level, 'fixture-t
     await page.evaluate(() => { window.numberedFits = true })
     await more.click()
     const numbered = pictures.getByRole('button').filter({ has: page.getByText('Numbered', { exact: true }) })
+    await numbered.scrollIntoViewIfNeeded()
     await numbered.locator('img').waitFor()
     await page.evaluate(() => { window.deferNumberedPreview = true })
     await numbered.hover()
@@ -577,13 +578,47 @@ window.showFixtureNotice = level => notify('Fixture ' + level, level, 'fixture-t
       await heading.filter({ hasText: title }).waitFor()
       await stage.locator('.slide.active[data-id="' + slide + '"] ' + selector).waitFor()
       const currentCard = designs.locator('.tw-right-picture[aria-pressed=true]').filter({ has: page.getByText(current, { exact: true }) })
+      await currentCard.scrollIntoViewIfNeeded()
       await currentCard.locator('img').waitFor()
+      const tiles = designs.locator('.tw-right-picture')
+      for (let index = 0; index < await tiles.count() && await tiles.locator('img').count() < 6; index++) {
+        await tiles.nth(index).scrollIntoViewIfNeeded()
+        await page.waitForFunction(index => {
+          const tile = document.querySelectorAll('[data-section="designs"] .tw-right-picture')[index]
+          return !tile || tile.querySelector('img') || tile.getAttribute('aria-busy') !== 'true'
+        }, index)
+      }
       await page.waitForFunction(() => document.querySelectorAll('[data-section="designs"] .tw-right-picture img').length >= 6)
       assert.ok(await designs.locator('.tw-design-family').count() >= 3)
       if (slide === 'brand-tools') {
-        for (const choice of ['Title and points', 'Icon list', 'Icon boxes', 'Row of icons', 'Numbered', 'Title at the side']) {
-          await designs.getByRole('button').filter({ has: page.getByText(choice, { exact: true }) }).waitFor()
-        }
+        const titleChoices = designs.getByRole('region', { name: 'Title placement' })
+        const tile = (region, label) => region.getByRole('button').filter({ has: page.getByText(label, { exact: true }) })
+        const selected = label => tile(designs, label).and(designs.locator('[aria-pressed=true]'))
+        const variant = (place, selector) => stage.locator(`.slide.active[data-id="brand-tools"][data-title-layout="${place}"] ${selector} svg[data-brand="gmail"]`)
+        await tile(titleChoices, 'Title at the side').click()
+        await variant('left', '.fl-cards').waitFor()
+        await selected('Logo boxes').waitFor()
+        await tile(designs, 'Logo list').click()
+        await variant('left', '.fl-iconlist-list').waitFor()
+        await selected('Title at the side').waitFor()
+        await tile(titleChoices, 'Title on top').click()
+        await variant('top', '.fl-iconlist-list').waitFor()
+        await selected('Logo list').waitFor()
+        await tile(designs, 'Logo boxes').click()
+        await variant('top', '.fl-cards').waitFor()
+        await selected('Title on top').waitFor()
+        const ownOptions = () => page.evaluate(() => {
+          const text = window.editorView().state.doc.toString()
+          return text.split('### Brand tools')[1].split('### Plain six points')[0]
+        })
+        assert.doesNotMatch(await ownOptions(), /sidebar|titletop|title=show/, 'inherited top clears the placement override')
+        await tile(titleChoices, 'Title at the side').click()
+        await variant('left', '.fl-cards').waitFor()
+        await more.click()
+        await tile(gallery, 'Row of icons').click()
+        await stage.locator('.slide.active[data-id="brand-tools"][data-title-layout="top"] .icon-row').waitFor()
+        assert.doesNotMatch(await ownOptions(), /sidebar/, 'the row gets the full width')
+        await gallery.getByRole('button', { name: 'Close', exact: true }).click()
       }
       await more.click()
       assert.ok(await gallery.locator('.tw-design-family').count() >= 3)
@@ -2381,10 +2416,10 @@ window.showFixtureNotice = level => notify('Fixture ' + level, level, 'fixture-t
       const slide = text?.split('### Seedlings')[1]?.split('### Harvest counts')[0]
       return text === window.compiledFixture && /\{[^}]*\blist(?=[\s}])/.test(slide ?? '')
     })
-    await home.getByRole('button', { name: /^Title\b.*On top/ }).waitFor()
+    await home.getByRole('button', { name: /^Title\b.*At the side/ }).waitFor()
     const seedlings = readFileSync(outline, 'utf8').split('### Seedlings')[1].split('### Harvest counts')[0]
     assert.match(seedlings, /\{[^}]*\blist\b/)
-    assert.doesNotMatch(seedlings, /\b(?:titletop|sidebar|title=show)\b/)
+    assert.match(seedlings, /\b(?:sidebar|title=side)\b/)
     const originalList = await page.evaluate(() => window.editorView().state.doc.toString())
     const moreLayouts = inspector.getByRole('button', { name: 'More layouts', exact: true })
     const gallery = page.getByRole('region', { name: 'Layouts for this slide' })
@@ -2428,10 +2463,8 @@ window.showFixtureNotice = level => notify('Fixture ' + level, level, 'fixture-t
     await page.getByTestId('markdown-toggle').click()
     console.log('A structure tile previews the exact text it writes, and one Undo restores the outline.')
     await home.getByRole('button', { name: /^Title\b/ }).click()
-    await inspector.getByText(/Follows the talk: on top/).waitFor()
-    console.log('Switching from Row to Title and points clears the old sidebar and inherits the target section’s top title.')
+    console.log('Switching from Row to Title and points keeps the title at the side.')
     const placement = inspector.locator('[data-section="title"]')
-    await placement.getByRole('button', { name: /^At the side/ }).click()
     await placement.getByRole('button', { name: /Current.*At the side/ }).waitFor()
     await placement.getByRole('button', { name: /^On top/ }).click()
     await placement.getByRole('button', { name: /Current.*On top/ }).waitFor()
@@ -2649,7 +2682,11 @@ window.showFixtureNotice = level => notify('Fixture ' + level, level, 'fixture-t
       }
       const appliedOutline = () => page.evaluate(() => window.editorView().state.doc.toString())
       const sideTile = titlePage.locator('button.tw-right-picture').filter({ has: page.getByText('At the side', { exact: true }) })
-      assert.equal(await sideTile.isDisabled(), true, `${id}: a rail would change the body arrangement`)
+      if (id === 'title-list') {
+        assert.ok(await sideTile.isEnabled(), 'Icon boxes support the side title')
+      } else {
+        assert.ok(await sideTile.isDisabled(), `${id}: a rail would change the body arrangement`)
+      }
       for (const theme of ['light', 'dark']) {
         await page.emulateMedia({ colorScheme: theme })
         await page.waitForFunction(theme => document.documentElement.dataset.theme === theme, theme)

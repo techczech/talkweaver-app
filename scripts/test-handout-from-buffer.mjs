@@ -168,6 +168,7 @@ function publishDeps(siteDir, trace) {
     : null
   return {
     outlineIdentity, redactPublishText, redactPublishException,
+    copyPublishedHandoutLink: (url) => { trace.copiedLink = url; return true },
     unresolvedOutboundFailure, hasGitConflictMarkers, publicationMediaReview, publicationBuildWarnings,
     // The real outline guard, with the temp root as the vault (every talk here lives inside it).
     outlineRefused: (p) => outlineRefusal(root, p),
@@ -248,6 +249,8 @@ const handoutOf = (siteDir, path) => {
     assert.equal((await publish(sender(302), path, OUTLINE)).success, false, 'another window cannot use the loaded editor grant')
     const result = await publish(sender(301), path, OUTLINE)
     assert.equal(result.success, true, result.error)
+    assert.equal(result.linkCopied, true)
+    assert.equal(trace.copiedLink, result.url, 'the successful desktop publish copies its complete public URL')
     assert.match(handoutOf(site, path), /Latest editor text/)
     assert.deepEqual(builds.map(job => job.assetRoots), [[dirname(path)], [dirname(path)]], 'preflight and build use the loaded vault')
     assert.equal(editor.saves.length, 2, 'the editor performed the flush and link stamp')

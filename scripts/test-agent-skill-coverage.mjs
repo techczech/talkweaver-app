@@ -97,6 +97,18 @@ assert.match(inspectorReferences, /Change only the named aspect, keep the id lin
   const reference = readFileSync(join(built, 'references', 'sketches-and-scratchpad.md'), 'utf8')
   assert.match(reference, /A sketch request never edits the talk file/)
   assert.match(reference, /As marked/)
+  const skill = readFileSync(join(built, 'SKILL.md'), 'utf8')
+  assert.match(skill, /agent-proposal-<time>\.md.*keep the outline untouched.*Scratchpad → Proposed/)
+  assert.match(reference, /<!-- after: slide-id-or-title -->/)
+  assert.match(reference, /Omit `\{id=…\}` tags/)
+  assert.match(reference, /### Repair the beds\n\{iconlist\}/)
+  assert.match(skill, /Never author a “Thank you” slide, a `\{closing\}` slide or any other ending slide/)
+  assert.match(skill, /Never set `auto_thanks_slide: false`.*`thanks:`.*`cta:`/)
+  const chooser = readFileSync(join(built, 'references', 'layout-and-object-chooser.md'), 'utf8')
+  const closing = chooser.split('### `closing`')[1].split('\n### ')[0]
+  assert.match(closing, /automatic closing slide.*never author.*`thanks:`.*`cta:`/)
+  assert.doesNotMatch(closing, /### Thank you|^\{closing\}/m)
+  assert.doesNotMatch(readFileSync(join(built, 'references', 'content-formats.md'), 'utf8'), /^auto_thanks_slide: false/m)
   const scratch = { kind: 'sketch', title: 'Garden sketch', file: '/example/scratchpad/garden.md', folder: '/example/scratchpad' }
   const handoff = { path: '/example/outline.md', scratch }
   for (const aspect of ['sketch', 'split', 'scratch']) {
@@ -108,9 +120,10 @@ assert.match(inspectorReferences, /Change only the named aspect, keep the id lin
   }
   const split = buildHandoffPrompt('split', handoff, '')
   assert.match(split, /## .*### /)
+  assert.match(split, /Scratchpad → Proposed/)
   const picked = buildHandoffPrompt('scratch', { ...handoff, scratch: { ...scratch, kind: 'snapshot',
     file: undefined, markdown: '### A picked slide' } }, '')
-  assert.match(picked, /Write a new Markdown sketch/)
+  assert.match(picked, /Write a new Markdown sketch.*agent-proposal-<time>\.md.*Scratchpad → Proposed/)
   assert.match(picked, /### A picked slide/)
 }
 {

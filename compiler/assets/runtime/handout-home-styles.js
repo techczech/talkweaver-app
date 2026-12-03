@@ -84,6 +84,7 @@ body.hh-mode .nav-panel:not(.open),body.hh-mode .notes-panel:not(.open),body.hh-
 .hh-qr svg{display:block;width:100%;height:100%}
 .hh-share-text{min-width:0;font-size:14px;line-height:1.4}
 .hh-share-text b{display:block;font-size:15px;font-weight:700;overflow-wrap:anywhere}
+.hh-share-text a{display:inline-flex;align-items:center;min-width:44px;min-height:44px;max-width:100%}
 .hh-share-text span{color:${T.soft}}
 
 .hh-live{display:flex;flex-direction:column;gap:14px;max-width:672px;margin:0 auto;padding:16px 16px 28px;min-width:0}

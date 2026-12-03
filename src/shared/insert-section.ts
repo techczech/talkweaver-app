@@ -38,6 +38,7 @@
 // open at its end (it would swallow the talk after it), and — checked on the result — any insert after
 // which the talk's own headings would no longer read as they did.
 
+import { blankHtmlComments } from '../../compiler/scripts/lib/html-comments.mjs'
 import { parseOutlineTree, type OutlineTreeNode } from '../../compiler/scripts/lib/14-outline-tree.mjs'
 import { reLevelHeadingLines } from './heading-relevel.ts'
 
@@ -113,7 +114,7 @@ function blankedBody(text: string): { body: string; bodyStart: number } {
       bodyStart = src.slice(0, end + 1).split('\n').length
     }
   }
-  return { body: body.replace(/<!--[\s\S]*?-->/g, (m) => m.replace(/[^\n]/g, '')), bodyStart }
+  return { body: blankHtmlComments(body), bodyStart }
 }
 
 /** One slide as the compiler's parser read it (parseOutlineTree), for comparing two readings of a talk. */

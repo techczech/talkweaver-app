@@ -32,12 +32,15 @@ await ensurePresenterTemplate()
 const FIXTURE = join(repo, 'scripts/fixtures/ocean-look/section-colours-outline.md')
 const SKIN = readFileSync(join(repo, 'compiler/assets/styles/skin/zz-x-ocean-70-section-colours.css'), 'utf8')
 
-async function compile(name, text, { withoutSkin = false } = {}) {
+const CLASSIC_SKIN_MEDIA = '(min-width: 0px) and (min-height: 0px)'
+
+async function compile(name, text, { toggleSkin = false } = {}) {
   const model = await prepareSource(FIXTURE, text, name, statSync(FIXTURE), undefined, { allowedAssetRoots: [dirname(FIXTURE)] })
   let html = String(model.fullHtml)
-  if (withoutSkin) {
+  if (toggleSkin) {
     assert.ok(html.includes(SKIN), 'the deck carries the section-colours stylesheet')
-    html = html.replace(SKIN, '')
+    // A media group gives the test a switch at the stylesheet's existing cascade position.
+    html = html.replace(SKIN, () => `@media ${CLASSIC_SKIN_MEDIA} {\n${SKIN}\n}`)
   }
   const path = join(work, `${name}.html`)
   writeFileSync(path, html, 'utf8')
@@ -195,38 +198,35 @@ await section('2. palette: bold leads every section in amber; a section’s own 
 // ---- 3. classic ------------------------------------------------------------------------------------------
 await section('3. palette: classic carries no lead and its pixels are the same without the section-colours stylesheet', async () => {
   const classicText = fixtureText.replace(/^title: .*$/m, (line) => `${line}\npalette: classic`)
-  const withSkin = await compile('classic', classicText)
-  const withoutSkin = await compile('classic-without', classicText, { withoutSkin: true })
-  assert.ok(!/<section class="slide"[^>]*data-lead=/.test(withSkin.html), 'no classic slide carries data-lead')
-  assert.ok(!/<section class="slide"[^>]*data-look=/.test(withSkin.html), 'no classic slide carries data-look')
-  const shots = async (path) => {
-    const out = []
-    const coverage = await walkSlides(path, async (page, state) => {
-      await page.evaluate(() => Promise.all(document.getAnimations().map((a) => { try { a.finish() } catch { /* infinite */ } return a.finished.catch(() => {}) })))
-      // the deck's own bar under the stage (counter, progress line, buttons) is not slide paint: masked
-      out.push([state.at, createHash('sha256').update(await page.screenshot({ mask: [page.locator('main.deck > footer.footer, .progress, .deck-progress')] })).digest('hex')])
-    })
-    assert.ok(coverage.complete, JSON.stringify(coverage.issues))
-    return out
-  }
-  // The same deck walked twice can differ at a state whose paint is still settling (the first rail slide, sc1-rail#0,
-  // under load); such a state says nothing about the stylesheet, so it is left out and counted, and must stay rare.
-  // Both decks are walked twice: a state that settled late in the one walk of the deck without the stylesheet was
-  // otherwise read as a difference (2 of 3 parallel DOM runs on the Studio, never alone). A state the stylesheet
-  // really changes is the same in both walks of each deck, so it is still caught.
-  const a = await shots(withSkin.path)
-  const again = await shots(withSkin.path)
-  const b = await shots(withoutSkin.path)
-  const bAgain = await shots(withoutSkin.path)
-  assert.equal(a.length, b.length)
-  assert.equal(a.length, again.length)
-  assert.equal(b.length, bAgain.length)
-  const differsAt = (one, two) => one.filter(([at, hash], i) => two[i][0] !== at || two[i][1] !== hash).map(([at]) => at)
-  const unstable = [...new Set([...differsAt(a, again), ...differsAt(b, bAgain)])]
-  assert.ok(unstable.length <= 3, `too many states differ between two walks of the same deck: ${unstable.join(', ')}`)
-  const differing = a.filter(([at, hash], i) => !unstable.includes(at) && (b[i][0] !== at || b[i][1] !== hash)).map(([at]) => at)
+  const { path, html } = await compile('classic', classicText, { toggleSkin: true })
+  assert.ok(!/<section class="slide"[^>]*data-lead=/.test(html), 'no classic slide carries data-lead')
+  assert.ok(!/<section class="slide"[^>]*data-look=/.test(html), 'no classic slide carries data-look')
+  const differing = []
+  const coverage = await walkSlides(path, async (page, state) => {
+    const settledShot = async (skinEnabled) => {
+      await page.evaluate(async ({ media, skinEnabled }) => {
+        const switchable = Array.from(document.querySelectorAll('style')).flatMap(style =>
+          Array.from(style.sheet?.cssRules ?? []))
+          .find(rule => rule instanceof CSSMediaRule && rule.cssRules[0]?.cssText.includes('--look-rail:'))
+        if (!switchable) throw new Error('section colours media group is missing')
+        switchable.media.mediaText = skinEnabled ? media : 'not all'
+        await document.fonts.ready
+        window.__autofitForTest()
+        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+      }, { media: CLASSIC_SKIN_MEDIA, skinEnabled })
+      // The deck's own counter, progress and controls are chrome.
+      const png = await page.screenshot({
+        animations: 'disabled', mask: [page.locator('main.deck > footer.footer, .progress, .deck-progress')]
+      })
+      return createHash('sha256').update(png).digest('hex')
+    }
+    // Compare the same fitted slide and reveal state so the first rail's paint cannot settle in just one walk.
+    const withSkin = await settledShot(true)
+    const withoutSkin = await settledShot(false)
+    if (withSkin !== withoutSkin) differing.push(state.at)
+  })
+  assert.ok(coverage.complete, JSON.stringify(coverage.issues))
   assert.deepEqual(differing, [], 'classic states whose pixels change with the section-colours stylesheet')
-  if (unstable.length) console.log(`  (classic: ${unstable.length} state(s) unsettled between two walks of the same deck, left out: ${unstable.join(', ')})`)
 })
 
 if (failures.length) {

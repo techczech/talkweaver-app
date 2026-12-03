@@ -4,6 +4,7 @@
 // hardening, and the host's lifecycle against fake windows and views. No Electron, no browser.
 import { READ_PAGE_SCROLL } from '../src/main/page-scroll-follow.ts'
 import assert from 'node:assert/strict'
+import { EventEmitter } from 'node:events'
 import {
   hostPortOf, livePageRequestScheme, livePageStateScript, livePageUserAgent, parseLivePageUrl, presenterZoom, slotToViewBounds,
   testLoopbackAllowance, validateSlotReport
@@ -289,6 +290,34 @@ function makeHost(deck, role, timers, views, sessions, capture) {
     ...(capture ? { capture } : {})
   })
 }
+
+await test('the presenter stops asking for idle pages and wakes while the audience keeps its schedule', async () => {
+  const timers = fakeTimers(); const views = []; const sessions = []
+  const pDeck = fakeDeck(90); const aDeck = fakeDeck(91)
+  for (const deck of [pDeck, aDeck]) {
+    Object.assign(deck.webContents, { mainFrame: {}, ipc: new EventEmitter() })
+    deck.report = false
+  }
+  const p = makeHost(pDeck, 'presenter', timers, views, sessions)
+  const a = makeHost(aDeck, 'audience', timers, views, sessions)
+  const unpair = pairLivePageHosts(p, a)
+  try {
+    await timers.tick(100)
+    assert.equal(timers.intervals.size, 1, 'only the audience slot poll remains')
+    for (const deck of [pDeck, aDeck]) deck.report = report()
+    pDeck.webContents.ipc.emit('present:page-activity', { senderFrame: {} })
+    assert.equal(timers.intervals.size, 1, 'an iframe cannot wake the presenter host')
+    for (const { webContents } of [pDeck, aDeck]) {
+      webContents.ipc.emit('present:page-activity', { senderFrame: webContents.mainFrame })
+    }
+    await timers.tick(100)
+    assert.equal(views.length, 2, 'both views are recreated')
+    for (const deck of [pDeck, aDeck]) deck.report = false
+    await timers.tick(100)
+    assert.ok(views.every(view => view.webContents.destroyed), 'leaving the page closes both views')
+    assert.equal(timers.intervals.size, 1)
+  } finally { unpair(); p.dispose(); a.dispose() }
+})
 
 await test('host lifecycle: create on a visible report, show after paint, hide when covered, close when the slide is left', async () => {
   const timers = fakeTimers(); const views = []; const sessions = []

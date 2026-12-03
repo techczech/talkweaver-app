@@ -1,5 +1,6 @@
+import { displayWebAddress } from "./address-display.mjs";
 import { escapeHtml } from "./00-html.mjs";
-import { keyCapRanges, keyCapsToText, protectInlineSegments, replaceInlineMarks } from "./00-inline-protection.mjs";
+import { keyCapRanges, keyCapsToText, protectInlineSegments, replaceInlineMarks, segmentInlineSource } from "./00-inline-protection.mjs";
 
 // The one rule for which link targets become real hrefs. Every renderer that builds an href
 // from outline text (this one, the phone text view in slide-script-render.mjs) calls it; a
@@ -46,17 +47,11 @@ export function keyCapHtml(content) {
 // Browser-safe extraction of the compiler's inline renderer. Keep compiler and RIVER object
 // renderers on this import instead of copying the markdown/escaping grammar into the app.
 //
-// Key caps (`<kbd>⌘K</kbd>`, the only inline HTML outline text may carry; the rule is
-// KEY_CAP_SOURCE and keyCapRanges in 00-inline-protection.mjs): each key cap is swapped for an
-// inert control token BEFORE escaping, the historical renderer runs unchanged over the rest, and
-// each token then becomes <kbd class="key-cap">. keyCapRanges returns nothing for a run that
-// carries link syntax, so tokens only ever exist on runs where no pass builds an attribute (the
-// link and bare-URL passes are the only ones that do); such runs, and runs with no key cap, take
-// the historical path byte for byte.
-export function renderInline(text) {
+// Keep key caps opaque while rendering the surrounding inline content.
+export function renderInline(text, { links = true } = {}) {
   const source = String(text ?? "");
   const caps = keyCapRanges(source);
-  if (!caps.length) return renderInlineEscaped(text);
+  if (!caps.length) return renderInlineEscaped(text, links);
   let open = "\u0003";
   while (source.includes(open)) open += "\u0003";
   const close = "\u0004";
@@ -68,43 +63,57 @@ export function renderInline(text) {
   });
   masked += source.slice(cursor);
   const token = new RegExp(`${open}([0-9a-z]+)${close}`, "g");
-  return renderInlineEscaped(masked).replace(token, (hit, index) => {
+  return renderInlineEscaped(masked, links).replace(token, (hit, index) => {
     const cap = caps[parseInt(index, 36)];
     return cap ? keyCapHtml(cap.content) : hit;
   });
 }
 
-function renderInlineEscaped(text) {
-  const renderLegacyEscaped = (source) => {
-    let out = renderEmphasisEscaped(source);
-    out = out.replace(/`([^`]+)`/g, "<code>$1</code>");
-    out = out.replace(/\[([^\]]+)\]\(\s*([^)\s]+)(?:\s+&quot;(.*?)&quot;)?\s*\)/g, (_, label, url, title) => {
-      // Research stubs remain private source files, so exports keep the label without a dead href.
-      if (/^Research:/i.test(label) && /^(?:\.\/)?research\/[^?#]+\.md$/i.test(url)) return label;
-      const safe = isSafeLinkUrl(url) ? url : "#";
-      const titleAttr = title ? ` title="${title}"` : "";
-      return `<a href="${safe}"${titleAttr} target="_blank" rel="noopener">${label}</a>`;
-    });
-    out = out.replace(/(^|[\s(])(https?:\/\/[^\s<]+?)([.,;:)\]]*)(?=\s|$|<)/g,
-      (_, lead, url, trail) => {
-        // The text is already escaped: a trailing ; that closes an entity (it's → it&#39;s) is not punctuation.
-        if (trail[0] === ";" && /&#?[a-z0-9]+$/i.test(url)) { url += ";"; trail = trail.slice(1); }
-        return `${lead}<a href="${url}" target="_blank" rel="noopener">${url}</a>${trail}`;
-      });
-    return out;
-  };
+/** The visible label of a link. A descriptive label stays as authored. */
+export function addressLinkLabel(label, url) {
+  const written = displayWebAddress(label);
+  if (label === url) return displayWebAddress(url);
+  return written === label.trim() ? label : written;
+}
 
-  const escaped = escapeHtml(text);
-  if (!/==|\+\+|~~/.test(escaped)) return renderLegacyEscaped(escaped);
+function privateResearchLink(label, url) {
+  return /^Research:/i.test(label) && /^(?:\.\/)?research\/[^?#]+\.md$/i.test(url);
+}
 
-  // Code, links and bare URLs stay opaque to the marks (==highlight==, ~~strike~~, ++underline++).
-  // Opaque control tokens isolate the mark pass, so a mark may span a link but never reach into
-  // one. The delimiter-free fast path above is the historical renderer byte-for-byte. On marked
-  // lines, whole-line emphasis sees inert placeholders, then protected segments regain their
-  // rendered forms without allowing mark matching inside them.
-  const { masked, restore } = protectInlineSegments(escaped, (segment) =>
-    segment.kind === "code"
-      ? `<code>${renderLegacyEscaped(segment.content)}</code>`
-      : renderLegacyEscaped(segment.source), { escaped: true });
-  return restore(renderLegacyEscaped(replaceInlineMarks(masked)));
+export const NEW_TAB = ' target="_blank" rel="noopener noreferrer"';
+
+/** For text fields that do not otherwise interpret inline Markdown, including SVG labels. */
+export function renderLinkedPlainText(text, { links = true } = {}) {
+  return segmentInlineSource(String(text ?? ""), { fuzzy: links }).map((segment) => {
+    if (segment.kind !== "link" && segment.kind !== "url") return escapeHtml(segment.source);
+    if (!isSafeLinkUrl(segment.url)) return escapeHtml(segment.source);
+    const label = segment.kind === "link" ? addressLinkLabel(segment.label, segment.url) : displayWebAddress(segment.source);
+    if (privateResearchLink(label, segment.url)) return escapeHtml(label);
+    return `<a href="${escapeHtml(segment.url)}"${NEW_TAB}>${escapeHtml(label)}</a>`;
+  }).join("");
+}
+
+function renderInlineEscaped(text, links) {
+  const source = String(text ?? "");
+  const marks = /==|\+\+|~~/.test(source);
+  const linkSyntax = /https?:\/\/|mailto:|\.[a-z]{2}|\]\(/i.test(source);
+  const legacyCode = (text) => renderEmphasisEscaped(escapeHtml(text)).replace(/`([^`]+)`/g, "<code>$1</code>");
+  if (!marks && (!linkSyntax || !segmentInlineSource(source).some(({ kind }) => kind === "url" || kind === "link"))) {
+    return legacyCode(source);
+  }
+  // Mask URLs, Markdown links and code before processing marks, so emphasis never rewrites
+  // a destination and link labels never get nested autolinks.
+  const { masked, restore } = protectInlineSegments(source, (segment) => {
+    if (segment.kind === "code") return marks ? `<code>${renderEmphasisEscaped(escapeHtml(segment.content))}</code>` : legacyCode(segment.source);
+    const { url } = segment;
+    const label = segment.kind === "link" ? addressLinkLabel(segment.label, url) : displayWebAddress(segment.source);
+    const labelHtml = label !== segment.label || label === displayWebAddress(url)
+      ? escapeHtml(label) : renderEmphasisEscaped(escapeHtml(label)).replace(/`([^`]+)`/g, "<code>$1</code>");
+    if (!links) return labelHtml;
+    if (segment.kind === "link" && privateResearchLink(label, url)) return labelHtml;
+    const href = isSafeLinkUrl(url) ? url : "#";
+    const title = segment.title ? ` title="${escapeHtml(segment.title)}"` : "";
+    return `<a href="${escapeHtml(href)}"${title}${NEW_TAB}>${labelHtml}</a>`;
+  });
+  return restore(renderEmphasisEscaped(replaceInlineMarks(escapeHtml(masked))));
 }

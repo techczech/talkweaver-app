@@ -44,7 +44,7 @@ export type TalkWriteOrigin =
 /** The whole new text, or a transformation of the talk's current text (the open buffer when an editor
  *  has the talk, else the file). A transformation that returns its input writes nothing. A thrown
  *  error is a refusal with that message. */
-export type TalkWriteNext = string | ((current: string) => string)
+export type TalkWriteNext = string | ((current: string) => string | Promise<string>)
 
 export type TalkWriteResult =
   | { ok: true; via: 'disk' | 'editor'; changed: boolean; text: string }
@@ -398,7 +398,10 @@ async function viaEditor(outlinePath: string, buffer: EditorBuffer, next: TalkWr
     let base: string
     try { base = await buffer.read() } catch (error) { return { ok: false, error: opts.flushUnsaved ? PUBLISH_EDITOR_UNREADABLE : message(error), untouched: true } }
     let text: string
-    try { text = typeof next === 'function' ? next(base) : next } catch (error) { return { ok: false, error: message(error), untouched: true } }
+    try {
+      const result = typeof next === 'function' ? next(base) : next
+      text = typeof result === 'string' ? result : await result
+    } catch (error) { return { ok: false, error: message(error), untouched: true } }
     if (typeof next === 'function' && text === base && opts.flushUnsaved) {
       if (base.trim() === '') return { ok: false, error: PUBLISH_EMPTY_TALK }
       let need: 'same' | 'save' | 'read-only'
@@ -440,9 +443,20 @@ async function viaDisk(outlinePath: string, next: TalkWriteNext, origin: TalkWri
   let text: string
   let current = ''
   let absent = false
+  let observedDisk = opts.observedDisk
   if (typeof next === 'function') {
     try { current = await readFile(realPath, 'utf8') } catch (error) { return { ok: false, error: message(error), untouched: true } }
-    try { text = next(current) } catch (error) { return { ok: false, error: message(error), untouched: true } }
+    try {
+      const result = next(current)
+      if (typeof result === 'string') text = result
+      else {
+        // An asynchronous transform can spend a whole ledger turn saving the previous version.
+        // Recheck its disk input at the point where the writer would otherwise truncate it.
+        const [transformed, source] = await Promise.all([result, stat(realPath)])
+        observedDisk = { key: held.key, mtime: source.mtimeMs, hash: createHash('sha256').update(current, 'utf8').digest('hex') }
+        text = transformed
+      }
+    } catch (error) { return { ok: false, error: message(error), untouched: true } }
     if (text === current && !opts.force) return { ok: true, via: 'disk', changed: false, text }
   } else {
     text = next
@@ -480,15 +494,15 @@ async function viaDisk(outlinePath: string, next: TalkWriteNext, origin: TalkWri
       // Exclusive creation below refuses any occupant that appeared after the guard's read.
       recreateRemoved: origin === 'create-talk' || guarded && absent && origin === 'editor' && guard!.canRecreate?.(realPath) === true,
       expectKey: held.key,
-      observedDisk: opts.observedDisk,
+      observedDisk,
       authorize: opts.authorize,
       ...(routes.afterTruncate ? { afterTruncate: () => routes.afterTruncate!(realPath) } : {}),
     })
   } catch (error) {
     const partialTemp = (error as Partial<PartialWriteError>)?.partialTemp
-    if (opts.observedDisk && !partialTemp && !(error as Partial<LandedWriteError>)?.landed &&
+    if (observedDisk && !partialTemp && !(error as Partial<LandedWriteError>)?.landed &&
         (error instanceof StaleOutlineDisk || (error as NodeJS.ErrnoException)?.code === 'ENOENT' ||
-          outlineIdentity(outlinePath).key !== opts.observedDisk.key)) {
+          outlineIdentity(outlinePath).key !== observedDisk.key)) {
       return { ok: false, error: new StaleOutlineDisk().message, untouched: true, staleDisk: true }
     }
     if (partialTemp && tracked) {

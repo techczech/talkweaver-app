@@ -121,7 +121,7 @@ assert.ok(!buildShareHtml({ ...shareArgs, homeHref: './', home: { slidesHref: 'a
   assert.ok(card)
   assert.ok(card.includes('<p class="hh-note">A &amp; B &lt;b&gt;<br>next</p>'))
   assert.ok(card.includes('href="https://example.org/?q=1&amp;r=2"') && card.includes('&lt;i&gt;Read&lt;/i&gt;'))
-  assert.ok(card.includes('<span class="hh-row-text">example.net</span>'), 'no name: the host')
+  assert.ok(card.includes('<span class="hh-row-text">www.example.net/x</span>'), 'no name: the written address')
   assert.equal((card.match(/class="hh-row"/g) || []).length, 2, 'only the two http(s) links are drawn')
   assert.equal(/javascript:|data:|onmouseover|evil\.test/.test(card), false)
   const introOnly = handoutHomeMarkup({ ...home, extras: { intro: 'Hi' } }, { title: 'Agents', slideCount: 1 })

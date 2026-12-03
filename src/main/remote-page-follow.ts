@@ -1,6 +1,7 @@
 // Resolve only the active slide's paired surfaces. The live view host uses the same
 // scroll protocol through its isolated-world executor.
-import type { WebContents } from 'electron'
+import type { IpcMainEvent, WebContents } from 'electron'
+import { PRESENT_PAGE_ACTIVITY } from '../shared/present-page-activity.ts'
 import { PAGE_FOLLOW_TIMEOUT_MS, pageScrollFollower } from './page-scroll-follow.ts'
 import { withDeadline, type DeadlineTimers } from './live-page-freeze.ts'
 import { parseLivePageUrl } from './live-page-policy.ts'
@@ -56,13 +57,25 @@ export function followPairedPageFrames(source: WebContents, target: WebContents,
   let epoch = 0
   let pending = false
   let stopped = false
+  let handle: unknown = null
   const navigated = (): void => { epoch++ }
   for (const deck of decks) for (const event of NAVIGATION_EVENTS) deck.on(event, navigated)
+
+  const sleep = (): void => {
+    if (handle === null) return
+    timers.clearInterval(handle)
+    handle = null
+    lastPresenterPage = null
+  }
 
   const stop = (): void => {
     if (stopped) return
     stopped = true
-    timers.clearInterval(handle)
+    sleep()
+    if (!source.isDestroyed()) {
+      source.ipc.removeListener(PRESENT_PAGE_ACTIVITY, activityChanged)
+      source.removeListener('did-finish-load', wake)
+    }
     for (const contents of decks) {
       if (contents.isDestroyed()) continue
       for (const event of NAVIGATION_EVENTS) contents.removeListener(event, navigated)
@@ -82,8 +95,12 @@ export function followPairedPageFrames(source: WebContents, target: WebContents,
         target.executeJavaScript(FOLLOW_SLOT_SCRIPT, false),
       ]), deadline, Date.now, timers)
       if (!reports.ok) return
+      if (!current()) return
+      // An explicit inactive reply comes from a desktop deck with a working wake-up
+      // bridge. A missing slot can also mean the current page is still mounting.
+      if (reports.value[0] === false) { sleep(); return }
       const [pane, audience] = reports.value.map(slot)
-      if (!current() || !pane || !audience || pane.key !== audience.key || pane.kind !== audience.kind) return
+      if (!pane || !audience || pane.key !== audience.key || pane.kind !== audience.kind) return
 
       const { key, kind, width, height } = audience
       if (pane.width !== width || pane.height !== height) {
@@ -132,6 +149,17 @@ export function followPairedPageFrames(source: WebContents, target: WebContents,
       // The deck or a frame may have been replaced while the pair was being read.
     } finally { pending = false }
   }
-  const handle = timers.setInterval(() => { void tick() }, FOLLOW_INTERVAL_MS)
+  const wake = (): void => {
+    if (!stopped && handle === null) handle = timers.setInterval(() => { void tick() }, FOLLOW_INTERVAL_MS)
+  }
+  const activityChanged = (event: IpcMainEvent): void => {
+    if (source.isDestroyed() || event.senderFrame !== source.mainFrame) return
+    // Reject a pending reply for the slide the deck just left.
+    navigated()
+    wake()
+  }
+  source.ipc.on(PRESENT_PAGE_ACTIVITY, activityChanged)
+  source.on('did-finish-load', wake)
+  wake()
   return stop
 }

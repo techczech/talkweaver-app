@@ -7,7 +7,7 @@ mkdirSync(new URL('../research/', import.meta.url), { recursive: true })
 const root=resolve(import.meta.dirname,'..'),dir=mkdtempSync(join(root,'research/.test-card-identity-'))
 let browser
 try {
-  const plugins=process.env.TW_GRID_DECODE_LIFECYCLE_BASELINE ? [{name:'known-decode-lifecycle-defect',setup(b){b.onLoad({filter:/components[\\/]GridView\.tsx$/},args=>({contents:readFileSync(args.path,'utf8').replace('[identity, thumbnailUrl]) // eslint','[identity, thumbnailUrl, previewsPending]) // eslint'),loader:'tsx'}))}}] : []
+  const plugins=process.env.TW_GRID_DECODE_LIFECYCLE_BASELINE ? [{name:'known-decode-lifecycle-defect',setup(b){b.onLoad({filter:/components[\\/]GridView\.tsx$/},args=>({contents:readFileSync(args.path,'utf8').replace('[identity, thumbnailUrl, visible]) // eslint','[identity, thumbnailUrl, visible, previewsPending]) // eslint'),loader:'tsx'}))}}] : []
   await build({plugins,stdin:{resolveDir:root,sourcefile:'grid-card-identity.tsx',loader:'tsx',contents:`
     import React from 'react'
     import {createRoot} from 'react-dom/client'
@@ -29,11 +29,36 @@ try {
   browser=await chromium.launch({headless:true})
   const page=await browser.newPage({viewport:{width:1100,height:800}})
   const errors=[];page.on('pageerror',e=>errors.push(e.message))
-  await page.setContent('<div id="root" style="height:650px;width:950px"></div>')
+  await page.setContent('<div id="root" style="display:flex;flex-direction:column;height:650px;width:950px"></div>')
   await page.addStyleTag({content:readFileSync(join(root,'src/renderer/src/styles.css'),'utf8')})
   await page.addScriptTag({content:readFileSync(join(dir,'bundle.js'),'utf8')})
   await page.evaluate(()=>{for(const img of document.querySelectorAll('img'))img.loading='eager'})
   await page.waitForFunction(()=>[...document.querySelectorAll('.grid-cell img')].every(i=>i.complete&&i.naturalWidth))
+  await page.evaluate(() => {
+    const grid = document.querySelector('.grid-view')
+    grid.scrollTop = 0
+    window.scrollTo(0, 0)
+    const image = [...document.querySelectorAll('.grid-cell img')].at(-1)
+    window.lastThumbnail = image
+    window.offscreenDecodes = 0
+    window.previousDecode = HTMLImageElement.prototype.decode
+    const replacement = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="64" height="36"><rect width="64" height="36" fill="teal"/></svg>')
+    HTMLImageElement.prototype.decode = function () {
+      if (this.src === replacement) window.offscreenDecodes++
+      return window.previousDecode.call(this)
+    }
+    window.pictures = { ...window.pictures, closing: replacement }
+    window.paint(window.rows)
+  })
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+  assert.equal(await page.evaluate(() => window.offscreenDecodes), 0, 'a new picture for an off-screen card is not eagerly decoded')
+  await page.evaluate(() => window.lastThumbnail.scrollIntoView())
+  await page.waitForFunction(() => window.offscreenDecodes === 1)
+  await page.evaluate(() => {
+    document.querySelector('.grid-view').scrollTop = 0
+    window.scrollTo(0, 0)
+    HTMLImageElement.prototype.decode = window.previousDecode
+  })
   const capture=()=>page.evaluate(()=>{window.before=new Map([...document.querySelectorAll('.grid-cell')].map(c=>[window.rows[Number(c.dataset.slideIndex)].slide_id,{node:c,img:c.querySelector('img'),src:c.querySelector('img').src}]))})
   const verify=async (lost=[])=>{
     const result=await page.evaluate(()=>{const current=new Map([...document.querySelectorAll('.grid-cell')].map(c=>[window.rows[Number(c.dataset.slideIndex)].slide_id,c]));return [...window.before].map(([id,b])=>({id,same:current.get(id)===b.node,img:current.get(id)?.querySelector('img')===b.img,src:current.get(id)?.querySelector('img')?.src===b.src}))})
@@ -44,6 +69,11 @@ try {
       'surviving cards display the ordinal of their current position')
   }
   // A completed request must not cancel/restart decoding of the same replacement image.
+  await page.evaluate(() => {
+    const index = window.rows.findIndex(row => row.slide_id === 's10')
+    document.querySelector(`.grid-cell[data-slide-index="${index}"]`).scrollIntoView({ block: 'center' })
+  })
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
   await capture()
   await page.evaluate(()=>{
     window.originalDecode=HTMLImageElement.prototype.decode
@@ -68,6 +98,10 @@ try {
   await page.evaluate(()=>{for(const release of window.releaseDecodes)release()})
   await page.waitForFunction(()=>[...document.querySelectorAll('.grid-cell img')].filter(i=>i.src===window.replacement).length===2)
   await page.evaluate(()=>{HTMLImageElement.prototype.decode=window.originalDecode})
+  await page.evaluate(() => {
+    const index = window.rows.findIndex(row => row.slide_id === 's13')
+    document.querySelector(`.grid-cell[data-slide-index="${index}"]`).scrollIntoView({ block: 'center' })
+  })
   await page.evaluate(()=>{
     const loadedFailure='data:image/svg+xml,'+encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="64" height="36"><rect width="64" height="36" fill="red"/></svg>')
     window.loadedFailure=loadedFailure

@@ -5,7 +5,7 @@
 // location comes from extractIdSlides, which already handles ids on the
 // heading or Trigger line).
 import { readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
-import { basename, join } from "node:path";
+import { basename, join, relative, sep } from "node:path";
 import { scanFencedLines } from "./03-object-token.mjs";
 import {
   extractIdSlides, normalizeDepth, listVersions,
@@ -40,14 +40,15 @@ function writeFileAtomic(path, data) {
 //   read(abs)                          → Promise<string>
 //   write(abs, transform, { beforeEditorApply? })
 //        → Promise<{ ok: true, changed, text } | { ok: false, error }>
-//     transform(current) returns the new text (its input → nothing written) or throws to refuse;
+//     transform(current) returns the new text (its input → nothing written), optionally async;
 //     beforeEditorApply(next) runs just before an editor buffer applies it (editor route only).
 export const fileOutlineIO = {
   async read(abs) { return readFileSync(abs, "utf8"); },
   async write(abs, transform) {
     try {
       const current = readFileSync(abs, "utf8");
-      const next = transform(current);
+      const result = transform(current);
+      const next = typeof result === "string" ? result : await result;
       if (next !== current) writeFileAtomic(abs, next);
       return { ok: true, changed: next !== current, text: next };
     } catch (err) {
@@ -185,25 +186,30 @@ export function lineDiff(a, b) {
 // Steps 1–3 run on the talk's CURRENT text as `io` has it (the open editor buffer in the app).
 // Per-target isolation: one failing target must not abort the rest.
 // `targetOutlines` are vault-relative paths, as returned by whereUsed/slideStatus.
-export async function adoptVersion(vaultRoot, id, versionMarkdown, targetOutlines, { now = Date.now(), io = fileOutlineIO } = {}) {
+export function prepareSlideAdoption(vaultRoot, outlinePath, current, id, versionMarkdown, now) {
+  const outline = relative(vaultRoot, outlinePath).split(sep).join("/");
+  const pre = recordOutlineSave(vaultRoot, outlinePath, current, { now });
+  if (pre.collisions.includes(id)) {
+    throw new Error(`duplicate {id=${id}} in ${outline}: current content cannot be versioned, not adopting`);
+  }
+  const next = replaceSlideBlock(current, id, versionMarkdown);
+  if (next === null) throw new Error(`{id=${id}} not found in ${outline}`);
+  sealSlideHead(vaultRoot, id, "replaced-by-adoption");
+  return next;
+}
+
+export async function adoptVersion(vaultRoot, id, versionMarkdown, targetOutlines, {
+  now = Date.now(), io = fileOutlineIO, prepare = prepareSlideAdoption, record = recordOutlineSave,
+} = {}) {
   const replaced = [];
   const failed = [];
   for (const outline of targetOutlines) {
     const talk = basename(outline).replace(/-outline\.md$/, "");
     try {
       const abs = join(vaultRoot, outline);
-      const written = await io.write(abs, (current) => {
-        const pre = recordOutlineSave(vaultRoot, abs, current, { now });
-        if (pre.collisions.includes(id)) {
-          throw new Error(`duplicate {id=${id}} in ${outline}: current content cannot be versioned, not adopting`);
-        }
-        const next = replaceSlideBlock(current, id, versionMarkdown);
-        if (next === null) throw new Error(`{id=${id}} not found in ${outline}`);
-        sealSlideHead(vaultRoot, id, "replaced-by-adoption");
-        return next;
-      });
+      const written = await io.write(abs, (current) => prepare(vaultRoot, abs, current, id, versionMarkdown, now));
       if (!written.ok) throw new Error(written.error);
-      recordOutlineSave(vaultRoot, abs, written.text, { now });
+      await record(vaultRoot, abs, written.text, { now });
       replaced.push({ talk, outline });
     } catch (err) {
       failed.push({ talk, outline, error: String(err?.message ?? err) });

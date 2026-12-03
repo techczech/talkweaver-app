@@ -62,6 +62,30 @@ try {
     assert.deepEqual(strays(path), [], 'no temp file left beside the talk')
   }
 
+  // Adoption waits for a history write before replacing its input. An outside
+  // writer can change the same inode during that wait.
+  {
+    const path = talk()
+    let entered
+    let release
+    const started = new Promise(resolve => { entered = resolve })
+    const hold = new Promise(resolve => { release = resolve })
+    const adoption = writeTalkOutline(path, async current => {
+      entered()
+      await hold
+      return current + '\n## Adopted\n'
+    }, 'ledger-adopt')
+    await started
+    const external = OUTLINE + '\n## External edit\n'
+    writeFileSync(path, external)
+    release()
+    const refused = await adoption
+    assert.equal(refused.ok, false)
+    assert.equal(refused.staleDisk, true)
+    assert.equal(readFileSync(path, 'utf8'), external)
+    assert.deepEqual(strays(path), [])
+  }
+
   // 2. The write goes into the EXISTING file (same inode; staged through a temp file beside it that is
   //    then removed): mode bits are kept, a hard-linked twin sees the new text, a symlinked outline
   //    writes its target and stays a link.

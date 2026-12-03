@@ -13,6 +13,10 @@ import {
 } from '../src/shared/scratchpad-insert.ts'
 import { atCaretBlock, runScratchBatch, runScratchInsert, INSERT_TEXT } from '../src/renderer/src/lib/scratchpadInsert.ts'
 import { createScratchVisualImporter, slideSourceOutline, slideVisualFile } from '../src/main/scratchpad-visual-import.ts'
+import { fileProposals } from '../src/shared/sketch-proposals.ts'
+import { planProposalInsert } from '../src/shared/proposal-insert.ts'
+import { prepareSource } from '../compiler/scripts/lib/08-source-adapters.mjs'
+import { readOutline, readSlides } from '../src/shared/insert-section.ts'
 import { registerScratchpadIpc } from '../src/main/scratchpad-ipc.ts'
 
 let checks = 0
@@ -62,6 +66,145 @@ await test('batch flow prepares every candidate before one exact-buffer apply an
   host.prepareSlide = async markdown => { talk = 'other'; return markdown }
   assert.equal((await runScratchBatch(host, ['a', 'b'], { kind: 'start' })).ok, false)
   assert.equal(applies, 1)
+})
+
+await test('file proposals share one insertion across named slides, the section end and the fallback', () => {
+  const proposal = fileProposals(`# Garden plans
+## Reading
+### First revision {id=helps}
+<!-- after: helps -->
+{id=helps} {iconlist} {from=agents}
+
+- A point
+
+### Later in Reading
+- Another point
+
+### Last in Reading
+- A third point
+
+## Unmatched group
+### Before the talk
+
+### In Writing
+<!-- after: Drafts -->
+
+`, 'agent-proposal-sample.md')
+  const original = readSlides(TALK).slides
+  const blocks = proposal.map(slide => slide.markdown)
+  const result = planProposalInsert(TALK, { kind: 'start' }, blocks, proposal)
+  assert.ok(result.ok, result.error)
+  const current = readSlides(result.text).slides
+  assert.deepEqual(current.map(slide => slide.title), [
+    'Before the talk', 'Reading', 'Where AI helps', 'First revision', 'Where it does not help',
+    'Later in Reading', 'Last in Reading', 'Writing', 'Drafts', 'In Writing',
+  ])
+  assert.deepEqual(result.lines.map(line => current.find(slide => slide.line + 1 === line)?.title), proposal.map(slide => slide.title))
+  assert.deepEqual(result.selectionLines.map(line => current.find(slide => slide.line + 1 === line)?.title),
+    ['Before the talk', 'First revision', 'Later in Reading', 'Last in Reading', 'In Writing'])
+  const newSlides = current.filter(slide => result.selectionLines.includes(slide.line + 1))
+  assert.equal(new Set(newSlides.map(slide => slide.id)).size, 5)
+  assert.ok(newSlides.every(slide => slide.id && !original.some(prior => prior.id === slide.id)))
+  assert.match(result.text, /\{iconlist\} \{from=agents\}/)
+  for (const prior of original) {
+    const after = current.find(slide => slide.title === prior.title)
+    assert.deepEqual([after.level, after.content, after.notes, after.id], [prior.level, prior.content, prior.notes, prior.id])
+    assert.deepEqual(after.ancestors.map(index => current[index].title), prior.ancestors.map(index => original[index].title))
+  }
+  for (const [talk, after] of [[TALK, 'Missing slide'], [TALK + '\n### Drafts\n', 'Drafts']]) {
+    const result = planProposalInsert(talk, { kind: 'start' }, [blocks[0]], [{ after }])
+    assert.ok(result.ok, result.error)
+    assert.equal(readSlides(result.text).slides[0].title, proposal[0].title)
+  }
+})
+
+await test('named proposals retain all last-slide content and ignore comments outside slides', () => {
+  const preamble = '# Draft\n\nA note to the author before the slide.\n\n<!--\n### A commented-out slide\n-->\n\n'
+  const cases = [
+    '- Present the evidence.\n\nUse the checklist before sending.',
+    'The first explanation.\n\nA second paragraph adds context.',
+    '> A short quotation.\n\nAttributed to the workshop facilitator.',
+    '![Garden bed](assets/bed.png)\n\nThe new beds in early spring.',
+    '{columns}\n\nThe left column.\n\n---\n\nThe right column.',
+  ]
+  for (const [index, body] of cases.entries()) {
+    const slide = `### Slide ${index}\n\n${body}`
+    const proposals = fileProposals(preamble + slide, 'agent-proposal-sample.md')
+    assert.deepEqual(proposals.map(proposal => proposal.markdown), [slide])
+    const result = planProposalInsert(TALK, { kind: 'start' }, [proposals[0].markdown], proposals)
+    assert.ok(result.ok, result.error)
+    assert.ok(result.text.includes(body))
+  }
+})
+
+await test('proposal layouts retain their child heading tree through insertion and compilation', async () => {
+  const front = '---\noutline_version: 2\ntitle: A garden plan\nauto_title_slide: false\nauto_thanks_slide: false\n---\n\n'
+  const outline = join(root, 'proposal-layout-outline.md')
+  for (const layout of ['columns', 'compare', 'contrast', 'timeline']) {
+    const children = '#### First part {id=prior}\n\nThe first part.\n\n#### Second part {id=prior}\n\nThe second part.'
+    const stops = layout === 'timeline' ? '- Spring\n  - Open the beds\n- Autumn\n  - Store the tools\n\n' : ''
+    const markdown = `### Plan {id=prior}\n{${layout}}\n\n${stops}${children}`
+    const [proposal, ...others] = fileProposals(markdown, 'agent-proposal-layout.md')
+    assert.equal(others.length, 0)
+    assert.match(proposal.markdown, /\n#### First part\n/)
+    assert.match(proposal.markdown, /\n#### Second part\n/)
+    assert.doesNotMatch(proposal.markdown, /\{id=prior\}/)
+    const destination = front + '### Existing {id=prior}\n\nAn existing slide.'
+    const inserted = planProposalInsert(destination, { kind: 'start' }, [proposal.markdown], [proposal])
+    assert.ok(inserted.ok, inserted.error)
+    const slides = readSlides(inserted.text).slides
+    assert.deepEqual(slides.map(slide => [slide.title, slide.ancestors]), [
+      ['Plan', []], ['First part', [0]], ['Second part', [0]], ['Existing', []],
+    ])
+    assert.equal(slides[3].id, 'prior')
+    assert.equal(new Set(slides.map(slide => slide.id)).size, 4)
+    assert.ok(slides.every(slide => slide.id))
+    const next = planProposalInsert(inserted.text, inserted.lastPlace, ['### A follow-up'], [{}])
+    assert.ok(next.ok, next.error)
+    assert.deepEqual(readSlides(next.text).slides.map(slide => [slide.title, slide.ancestors]), [
+      ['Plan', []], ['First part', [0]], ['Second part', [0]], ['A follow-up', []], ['Existing', []],
+    ])
+
+    // Compare the inserted layout with the same source hand-authored in the talk.
+    const direct = front + markdown.replaceAll(' {id=prior}', '')
+    writeFileSync(outline, direct)
+    const stat = statSync(outline)
+    const expected = await prepareSource(outline, direct, 'fixture', stat)
+    const actual = await prepareSource(outline, inserted.text, 'fixture', stat)
+    const summary = model => model.slides.filter(slide => slide.id !== 'prior')
+      .map(slide => [slide.title, slide.layout, slide.blocks.map(block => block.type)])
+    assert.deepEqual(summary(actual), summary(expected), layout)
+    assert.ok(actual.slides.some(slide => slide.layout === layout), layout)
+  }
+})
+
+await test('4 MB of unclosed comments does not block proposal discovery or outline reading', () => {
+  const prefix = '<!-- Closed comment -->\n### A slide\nBody\n'
+  const line = '<!--\n### Hidden heading\n'
+  const size = 4 * 1024 * 1024
+  const text = (prefix + line.repeat(Math.floor((size - prefix.length) / line.length))).padEnd(size)
+  assert.equal(Buffer.byteLength(text), size)
+  const start = performance.now()
+  assert.deepEqual(fileProposals(text, 'agent-proposal-large.md'), [])
+  const proposalTime = performance.now() - start
+  const sharedStart = performance.now()
+  assert.equal(readOutline(text).openComment, true)
+  const sharedTime = performance.now() - sharedStart
+  assert.ok(proposalTime < 800, `4 MB proposal scan took ${proposalTime.toFixed(0)} ms`)
+  assert.ok(sharedTime < 800, `4 MB outline read took ${sharedTime.toFixed(0)} ms`)
+  console.log(`4 MB of unclosed comments: ${proposalTime.toFixed(0)} ms proposal, ${sharedTime.toFixed(0)} ms outline`)
+})
+
+await test('4 MB of unclosed Markdown fences does not block proposal discovery', () => {
+  const line = '```markdown\n### Hidden heading\n'
+  const size = 4 * 1024 * 1024
+  const text = line.repeat(Math.floor(size / line.length)).padEnd(size)
+  assert.equal(Buffer.byteLength(text), size)
+  const start = performance.now()
+  assert.deepEqual(fileProposals(text, 'agent-proposal-large.md'), [])
+  const elapsed = performance.now() - start
+  assert.ok(elapsed < 800, `4 MB took ${elapsed.toFixed(0)} ms`)
+  console.log(`4 MB of unclosed fences: ${elapsed.toFixed(0)} ms`)
 })
 
 await test('batch planning preserves source order, section children and IDs without changing the buffer', () => {

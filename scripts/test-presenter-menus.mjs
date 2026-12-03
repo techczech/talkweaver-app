@@ -42,7 +42,7 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b)
 const MENUS = {
   presenterMenuLive: {
     name: 'Live menu', label: 'Live', sections: ['Session', 'On every screen'],
-    items: [['liveGoButton', 'Go live'], ['presenterAudienceApp', 'Open audience window'], ['liveShowJoin', 'Show join link and venue screen'], ['liveCopyVenueLink', 'Copy venue-screen link'],
+    items: [['liveGoButton', 'Go live'], ['presenterAudienceApp', 'Open audience window'], ['liveShowJoin', 'Show audience links'], ['liveCopyVenueLink', 'Copy venue-screen link'],
       ['liveTalkQr', 'Show talk QR code'], ['presenterInstantButton', 'Compose instant slide…'], ['liveInstantPaste', 'Instant slide from clipboard'], ['liveInstantBack', 'Back to slide']]
   },
   presenterMenuPoll: {
@@ -55,7 +55,7 @@ const MENUS = {
   },
   presenterMenuView: {
     name: 'View menu', label: 'View', sections: ['Layout', 'Slide on every screen'],
-    items: [['notesPlacementBtn', 'Notes placement and scrolling…'], ['viewOutline', 'Outline'], ['viewFontDown', 'Smaller'], ['viewFontUp', 'Larger'], ['viewReveal', 'Reveal mode'], ['viewFocus', 'Spotlight'],
+    items: [['notesPlacementBtn', 'Notes placement and scrolling…'], ['viewOutline', 'Outline'], ['viewLookAhead', 'Look ahead'], ['viewFontDown', 'Smaller'], ['viewFontUp', 'Larger'], ['viewReveal', 'Reveal mode'], ['viewFocus', 'Spotlight'],
       ['viewHighlight', 'Highlight text'], ['viewPointer', 'Pointer'], ['viewPen', 'Pen'], ['viewInkClear', 'Clear drawing on this slide'], ['viewInkClearAll', 'Clear all drawings'], ['viewHighlightClear', 'Clear highlights'], ['viewShortcuts', 'Keyboard shortcuts'], ['viewCommands', 'All commands…']]
   }
 }
@@ -384,7 +384,7 @@ if (window === window.top && window.twLivePollBridge) window.twLivePollBridge.on
   })
   await compare('Open audience window', { menu: 'presenterMenuLive', item: 'presenterAudienceApp', old: (p) => p.keyboard.press('F5'), fields: ['opened'] })
   await compare('Open audience window (the main process F5 script)', { menu: 'presenterMenuLive', item: 'presenterAudienceApp', old: (p) => p.evaluate(OPEN_AUDIENCE_SCRIPT), fields: ['opened'] })
-  await compare('Show join link and venue screen', {
+  await compare('Show audience links', {
     setup: async (p) => { await goLive(p); await p.keyboard.press('Escape') },
     // Before this ticket the join link showed only when going live: compare with that.
     oldSetup: null, menu: 'presenterMenuLive', item: 'liveShowJoin', old: (p) => goLive(p), fields: ['joinPanel', 'joinUrl']

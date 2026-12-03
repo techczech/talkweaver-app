@@ -13,10 +13,9 @@ export function frontmatterTitle(content: string | undefined): string {
 }
 
 /**
- * The talk's own title for the presenter and audience windows. The compiler is handed the file slug as
- * its fallback title, so a deck's `deck-title` meta (the presenter's title bar) carries the slug. The
- * authored title comes from the outline's frontmatter; the generated opening slide ('deck-title') is
- * only a fallback, because `auto_title_slide: false` or an explicit `{role=opening}` suppresses it.
+ * The talk's own title for the deck metadata and the presenter window. The compiler receives the
+ * file slug as its fallback title. The authored title comes from the outline's frontmatter.
+ * The generated opening slide ('deck-title') is a fallback that can be absent.
  */
 export function authoredTalkTitle(slides: ReadonlyArray<{ id?: unknown; title?: unknown }> | undefined, content?: string): string {
   const fromFrontmatter = frontmatterTitle(content)
@@ -25,6 +24,11 @@ export function authoredTalkTitle(slides: ReadonlyArray<{ id?: unknown; title?: 
   return typeof opening?.title === 'string' ? plainTalkTitle(opening.title) : ''
 }
 
+/** Native window and Window menu label. Keep the existing filename label for every role. */
+export function presentWindowTitle(mode: string | undefined, filename: string, talkTitle: string): string {
+  if (mode === 'presenter') return ['TalkWeaver Presenter', talkTitle, filename].filter(Boolean).join(' — ')
+  return `TalkWeaver ${mode === 'audience' ? 'Audience' : 'Presentation'} — ${filename}`
+}
 
 /** Returns the compiled HTML with the title replaced, or the HTML untouched when the talk has no authored title. */
 export function withTalkTitle(html: string, title: string): string {

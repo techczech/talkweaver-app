@@ -455,7 +455,8 @@ export function createLiveSessionManager(deps: {
       const runtime = runtimeForWindow(windowId)
       if (!runtime || runtime.record.endRequested || isTerminalLiveStatus(runtime.record.status)) return
       commit(runtime, { latest: slide })
-      runtime.client?.publish(slide.slideId, slide.reveal, slide.focus, slide.lightbox, slide.talkQr === true)
+      runtime.client?.publish(slide.slideId, slide.reveal, slide.focus, slide.lightbox, slide.talkQr === true,
+        ...(slide.quickPollId ? [slide.quickPollId] as const : []))
     },
     poll(windowId: number, action: PresenterPollMessage | PresenterInstantMessage | PresenterAudienceMessage | PresenterBoardMessage) {
       const runtime = runtimeForWindow(windowId)

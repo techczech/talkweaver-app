@@ -36,8 +36,8 @@ check('a code span keeps its characters exactly', () => {
 })
 check('a URL with underscores is one link, never emphasis', () => {
   const url = 'https://example.com/some_path/_x_/file_name.html'
-  assert.equal(r(`see ${url} here`), `see <a href="${url}" target="_blank" rel="noopener">${url}</a> here`)
-  assert.equal(r(`a [link](${url}) here`), `a <a href="${url}" target="_blank" rel="noopener">link</a> here`)
+  assert.equal(r(`see ${url} here`), `see <a href="${url}" target="_blank" rel="noopener noreferrer">example.com/some_path/_x_/file_name.html</a> here`)
+  assert.equal(r(`a [link](${url}) here`), `a <a href="${url}" target="_blank" rel="noopener noreferrer">link</a> here`)
 })
 check('{icon=star} inside or trailing a line is removed', () => {
   assert.equal(r('Stars {icon=star} inline'), 'Stars inline')
@@ -57,15 +57,15 @@ check('braces follow the lexer: only key=value tokens and a trailing list-item i
   assert.equal(r('template {{ value }} and {"a": 1}'), 'template {{ value }} and {&quot;a&quot;: 1}')
 })
 check('a brace token never alters a link target', () => {
-  assert.equal(r('[a](https://x/{w=1}/c)'), '<a href="https://x/{w=1}/c" target="_blank" rel="noopener">a</a>')
+  assert.equal(r('[a](https://x/{w=1}/c)'), '<a href="https://x/{w=1}/c" target="_blank" rel="noopener noreferrer">a</a>')
   assert.equal(r('see https://x/{a=b}/{star}', { listItem: true }),
-    'see <a href="https://x/{a=b}/{star}" target="_blank" rel="noopener">https://x/{a=b}/{star}</a>')
+    'see <a href="https://x/{a=b}/{star}" target="_blank" rel="noopener noreferrer">x/{a=b}/{star}</a>')
 })
 check('[QR: …] becomes a link to its target, never raw text', () => {
   assert.equal(r('Scan [qr:https://example.com/q_r] now'),
-    'Scan <a href="https://example.com/q_r" target="_blank" rel="noopener">https://example.com/q_r</a> now')
+    'Scan <a href="https://example.com/q_r" target="_blank" rel="noopener noreferrer">example.com/q_r</a> now')
   assert.equal(r('[QR: https://example.com/a | Scan me]'),
-    '<a href="https://example.com/a" target="_blank" rel="noopener">Scan me</a>')
+    '<a href="https://example.com/a" target="_blank" rel="noopener noreferrer">Scan me</a>')
 })
 check('an escaped \\* is a literal asterisk', () => {
   assert.equal(r('Escaped \\*not italic\\* here'), 'Escaped *not italic* here')
@@ -73,7 +73,7 @@ check('an escaped \\* is a literal asterisk', () => {
 })
 check('HTML in the source is escaped; unsafe link targets are neutralised', () => {
   assert.equal(r('<img src=x onerror=alert(1)> & co'), '&lt;img src=x onerror=alert(1)&gt; &amp; co')
-  assert.equal(r('[go](javascript:alert)'), '<a href="#" target="_blank" rel="noopener">go</a>')
+  assert.equal(r('[go](javascript:alert)'), '<a href="#" target="_blank" rel="noopener noreferrer">go</a>')
 })
 check('==mark== goes through the compiler renderer', () => {
   assert.equal(r('a ==marked== word'), 'a <mark class="ink-marker">marked</mark> word')
@@ -82,15 +82,15 @@ check('~~strike~~ and ++underline++ render, nest, span links and leave C++ and c
   assert.equal(r('a ~~gone~~ and ++added++ word'), 'a <s>gone</s> and <u>added</u> word')
   assert.equal(r('**++x++** ~~a~~ ==b=='), '<strong><u>x</u></strong> <s>a</s> <mark class="ink-marker">b</mark>')
   assert.equal(r('++see [x](https://ex.com/r)++'),
-    '<u>see <a href="https://ex.com/r" target="_blank" rel="noopener">x</a></u>')
+    '<u>see <a href="https://ex.com/r" target="_blank" rel="noopener noreferrer">x</a></u>')
   assert.equal(r('C++ and i++ and a ++ b ++ c'), 'C++ and i++ and a ++ b ++ c')
   assert.equal(r('`++a++` and https://ex.com/~~x~~'),
-    '<code>++a++</code> and <a href="https://ex.com/~~x~~" target="_blank" rel="noopener">https://ex.com/~~x~~</a>')
+    '<code>++a++</code> and <a href="https://ex.com/~~x~~" target="_blank" rel="noopener noreferrer">ex.com/~~x~~</a>')
   assert.equal(r('++open and ~~open'), '++open and ~~open')
 })
 check('emphasis spans a code span or link and never enters it', () => {
   assert.equal(r('**bold `a*b` [a *b* c](https://x/_y_/)**'),
-    '<strong>bold <code>a*b</code> <a href="https://x/_y_/" target="_blank" rel="noopener">a <em>b</em> c</a></strong>')
+    '<strong>bold <code>a*b</code> <a href="https://x/_y_/" target="_blank" rel="noopener noreferrer">a <em>b</em> c</a></strong>')
 })
 
 check('payload blocks carry rendered html; a whole-line QR is its own block', () => {
@@ -103,7 +103,7 @@ check('payload blocks carry rendered html; a whole-line QR is its own block', ()
   ])
   assert.deepEqual(blocks, [
     { type: 'list', items: [{ depth: 0, html: '<strong>One</strong>' }, { depth: 1, html: 'a :: b', pairHtml: '<em>two</em>' }] },
-    { type: 'qr', html: '<a href="https://example.com/x" target="_blank" rel="noopener">Handout</a>' },
+    { type: 'qr', html: '<a href="https://example.com/x" target="_blank" rel="noopener noreferrer">Handout</a>' },
     { type: 'quote', html: 'A <strong>strong</strong> quote' },
     { type: 'table', rows: [['<em>h</em>', 'k'], ['<code>v_1</code>', 'w']] },
     { type: 'code', text: '  x = a*b*c\n  {icon=star}' },
@@ -130,7 +130,7 @@ check('the nav title renders from the slide section attribute', () => {
 // token's raw target text. A QR held as a finished anchor inside a link target or bare URL once
 // closed the outer href and ran the author's text as event handlers.
 const TAG_RE = /<[^>]*>/g
-const OPEN_A_RE = /^<a href="([^"<>]*)" target="_blank" rel="noopener">$/
+const OPEN_A_RE = /^<a href="([^"<>]*)" target="_blank" rel="noopener noreferrer">$/
 const SIMPLE_TAGS = new Set(['<strong>', '</strong>', '<em>', '</em>', '<code>', '</code>', '<mark class="ink-marker">', '</mark>', '<s>', '</s>', '<u>', '</u>', '</a>'])
 const decode = (v) => v.replace(/&quot;/g, '"').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&')
 const SCRIPT_SCHEME_RE = /^[\s\u0000-\u001f]*(?:j\s*a\s*v\s*a\s*s\s*c\s*r\s*i\s*p\s*t|data|vbscript)\s*:/i
@@ -211,18 +211,19 @@ check('hostile input: only renderer-built tags, only validated hrefs, never more
 
 check('hostile input: a QR inside a link target or bare URL stays text, never an attribute', () => {
   assert.equal(r(`[a](https://x/[QR: ${QR_HANDLER}])`),
-    '[a](<a href="https://x/[QR" target="_blank" rel="noopener">https://x/[QR</a>: '
-    + '<a href="https://a" target="_blank" rel="noopener">https://a</a> onmouseover=alert(1) x])')
+    '[a](<a href="https://x/[QR" target="_blank" rel="noopener noreferrer">x/[QR</a>: '
+    + '<a href="https://a" target="_blank" rel="noopener noreferrer">a</a> onmouseover=alert(1) x])')
   assert.equal(r('see https://x/[QR: https://a onfocus=alert(1) autofocus x] now'),
-    'see <a href="https://x/[QR" target="_blank" rel="noopener">https://x/[QR</a>: '
-    + '<a href="https://a" target="_blank" rel="noopener">https://a</a> onfocus=alert(1) autofocus x] now')
-  assert.equal(r('[QR: https://a onfocus=alert(1) x | label]'), '<a href="#" target="_blank" rel="noopener">label</a>',
+    'see <a href="https://x/[QR" target="_blank" rel="noopener noreferrer">x/[QR</a>: '
+    + '<a href="https://a" target="_blank" rel="noopener noreferrer">a</a> onfocus=alert(1) autofocus x] now')
+  assert.equal(r('[QR: https://a onfocus=alert(1) x | label]'), '<a href="#" target="_blank" rel="noopener noreferrer">label</a>',
     'a QR target with spaces is not a URL')
   assert.equal(r('`[QR: https://a onfocus=alert(1) x]`'), '<code>[QR: https://a onfocus=alert(1) x]</code>')
   assert.equal(r('[QR: https://a | see [x](https://b)]'),
-    '<a href="https://a" target="_blank" rel="noopener">see [x</a>(<a href="https://b" target="_blank" rel="noopener">https://b</a>)]')
+    '<a href="https://b" target="_blank" rel="noopener noreferrer">QR: a | see [x</a>]',
+    'an overlapping inline QR and Markdown link follows the slide’s link boundary')
   assert.equal(r('[see https://b.example](https://a.example)'),
-    '<a href="https://a.example" target="_blank" rel="noopener">see https://b.example</a>', 'a link label never holds a link')
+    '<a href="https://a.example" target="_blank" rel="noopener noreferrer">see b.example</a>', 'a link label never holds a link')
 })
 
 check('isPhoneHref: the slide rule plus a character check', () => {
@@ -239,11 +240,11 @@ check('hostile titles: decoded once, then rendered; links disabled at source for
   const exploit = section('Title [t](https://x/[QR: https://a onfocus=window.__pwn=1 autofocus x]) end')
   for (const links of [true, false]) inspectFragment(renderSlideNavTitle(exploit, { links }), `exploit title links=${links}`)
   assert.equal(renderSlideNavTitle(section('A [link](https://a) and https://b **b**'), { links: false }),
-    'A link and https://b <strong>b</strong>')
+    'A link and b <strong>b</strong>')
   assert.equal(renderSlideNavTitle(section('[x](&amp;#106;avascript:alert(1))')),
-    '<a href="#" target="_blank" rel="noopener">x</a>)', 'an entity in the outline stays an entity, and fails the check')
+    '<a href="#" target="_blank" rel="noopener noreferrer">x</a>)', 'an entity in the outline stays an entity, and fails the check')
   assert.equal(renderSlideNavTitle(section('[x](&#106;avascript:alert(1))')),
-    '<a href="#" target="_blank" rel="noopener">x</a>)', 'an attribute entity is decoded before the check')
+    '<a href="#" target="_blank" rel="noopener noreferrer">x</a>)', 'an attribute entity is decoded before the check')
   assert.equal(renderSlideNavTitle(section('&lt;img src=x onerror=alert(1)&gt; &quot;q&quot;')),
     '&lt;img src=x onerror=alert(1)&gt; &quot;q&quot;')
 })
@@ -255,8 +256,8 @@ check('hostile own-line QR block: target validated, label escaped', () => {
     { type: 'list', items: [{ depth: 0, text: `[a](https://x/[QR: ${QR_HANDLER}])` }] },
     { type: 'table', rows: [[`[c](https://x/[QR: ${QR_HANDLER}])`]] },
   ])
-  assert.equal(blocks[0].html, '<a href="#" target="_blank" rel="noopener">l&quot;&gt;&lt;img src=x onerror=alert(1)&gt;</a>')
-  assert.equal(blocks[1].html, '<a href="#" target="_blank" rel="noopener">javascript:alert(1)</a>')
+  assert.equal(blocks[0].html, '<a href="#" target="_blank" rel="noopener noreferrer">l&quot;&gt;&lt;img src=x onerror=alert(1)&gt;</a>')
+  assert.equal(blocks[1].html, '<a href="#" target="_blank" rel="noopener noreferrer">javascript:alert(1)</a>')
   inspectFragment(blocks[2].items[0].html, 'list item')
   inspectFragment(blocks[3].rows[0][0], 'table cell')
 })

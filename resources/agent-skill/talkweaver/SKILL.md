@@ -60,6 +60,7 @@ What this skill does require of any plan:
 - Before building a custom HTML widget or diagram image, choose a native layout or object from the [layout and object chooser](references/layout-and-object-chooser.md): every registered trigger by content shape, with syntax and an example. Native slides stay editable by the author; a widget is for interaction a slide cannot show.
 - Sketch or Scratchpad request: follow [Sketches and the Slide Scratchpad](references/sketches-and-scratchpad.md). Work in the named Scratchpad file and leave the talk outline intact.
 - Put the subtitle in the `subtitle:` front-matter field (CLI: `--subtitle`), never as “Title: subtitle”.
+- The app adds the final slide automatically. Never author a “Thank you” slide, a `{closing}` slide or any other ending slide. Never set `auto_thanks_slide: false`. Change the automatic closing’s heading with frontmatter `thanks:` and its supporting line with `cta:`.
 - New content: a draft outline. Use registered layout and object syntax; do not invent triggers from their English names.
 - AI chat or terminal slide (a chat or shell transcript drawn as a slide): `{chat}`, `{chat-lanes}`, `{terminal}`, `{terminal-agent}` per [AI chat and terminal slides](references/talkweaver-ai-chat-and-terminal-slides.md). Strip secrets and personal data first.
 - Cross out an icon with `{icon=lucide:phone!}`. Keep `!` inside the braces, immediately after the icon name.
@@ -78,7 +79,7 @@ Use the current app contracts for these workflows. Do not create a new website o
 
 Before editing a Markdown outline, run `talkweaver talk status "<outline>"`. From the vault, check its Git history for edits in the last two hours (`git log -1 --since="2 hours ago" --follow -- "<outline>"`). The status command checks this computer. Use the Git history to check for recent edits on any computer.
 
-If the talk is open, the history shows a recent edit, or you cannot verify its status, put the changes in `<talk>/scratchpad/agent-proposal-<time>.md` and tell the owner where to find them. Keep the outline untouched in those cases. Otherwise apply authorised edits to a fresh read and preserve unrelated keys and bytes.
+If the talk is open, the history shows a recent edit, or you cannot verify its status, put the changes in `<talk>/scratchpad/agent-proposal-<time>.md` and keep the outline untouched. Mark every proposed slide with `### `, use registered layout syntax, omit slide IDs, and name each insertion point. Follow the [proposal format](references/sketches-and-scratchpad.md#proposed-slides). Tell the author to open **Scratchpad → Proposed**. Otherwise apply authorised edits to a fresh read and preserve unrelated keys and bytes.
 
 Do not edit the slide ledger or manufacture app-save receipts. External edits cannot be described as app-saved, ledgered or undoable without evidence from the app.
 

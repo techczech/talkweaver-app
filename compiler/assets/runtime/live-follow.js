@@ -153,9 +153,11 @@ export function parseServerMessage(value) {
       || (message.focus != null && !focus)
       || (message.lightbox !== undefined && !lightbox)
       || (message.talkQr !== undefined && typeof message.talkQr !== 'boolean')
+      || (message.quickPollId !== undefined && (typeof message.quickPollId !== 'string' || !/^quick-[a-z0-9-]{1,95}$/.test(message.quickPollId)))
     ) return null
     return { type: 'slide.state', slideId: message.slideId, reveal: message.reveal, focus, revision: message.revision,
-      ...(lightbox ? { lightbox } : {}), ...(message.talkQr ? { talkQr: true } : {}) }
+      ...(lightbox ? { lightbox } : {}), ...(message.talkQr ? { talkQr: true } : {}),
+      ...(message.quickPollId ? { quickPollId: message.quickPollId } : {}) }
   } catch { return null }
 }
 
@@ -288,6 +290,7 @@ export function createAudiencePollRuntime(options) {
   let sessionId = ''
   let current = null
   let selectedSlideId = null
+  let carriedQuickPollId = null
   let dismissedPollId = null // audience hid this poll to get back to the slides
   let hiddenForSlidePollId = null
   let extendedBallot = null
@@ -550,6 +553,7 @@ export function createAudiencePollRuntime(options) {
     synchronousStatuses.clear()
     current = null
     selectedSlideId = null
+    carriedQuickPollId = null
     dismissedPollId = null
     hiddenForSlidePollId = null
     render()
@@ -562,7 +566,7 @@ export function createAudiencePollRuntime(options) {
     pollStates.set(safe.pollId, safe)
     if (safeSlideId) pollIdsBySlide.set(safeSlideId, safe.pollId)
 
-    if (safeSlideId && safeSlideId !== selectedSlideId) {
+    if (safeSlideId && safeSlideId !== selectedSlideId && (options.venue || safe.pollId !== carriedQuickPollId)) {
       if (current?.pollId === safe.pollId) current = safe
       return
     }
@@ -595,13 +599,16 @@ export function createAudiencePollRuntime(options) {
     }
     render()
   }
-  function selectSlide(slideId) {
-    const changedSlide = selectedSlideId !== slideId
+  function selectSlide(slideId, quickPollId = null) {
+    const changedSlide = selectedSlideId !== slideId || carriedQuickPollId !== quickPollId
     selectedSlideId = typeof slideId === 'string' && slideId ? slideId : null
-    const pollId = selectedSlideId ? pollIdsBySlide.get(selectedSlideId) : null
-    current = pollId ? pollStates.get(pollId) || null : null
-    hiddenForSlidePollId = null
-    if (changedSlide) dismissedPollId = null
+    carriedQuickPollId = quickPollId
+    const authoredId = selectedSlideId ? pollIdsBySlide.get(selectedSlideId) : null
+    const carried = !options.venue && quickPollId ? pollStates.get(quickPollId) : null
+    const pollId = carried?.open ? carried.pollId : authoredId
+    current = pollId && (!options.venue || pollId !== quickPollId) ? pollStates.get(pollId) || null : null
+    hiddenForSlidePollId = options.venue ? quickPollId : null
+    if (changedSlide && dismissedPollId !== quickPollId) dismissedPollId = null
     render()
   }
   // Moving to another slide also clears the poll — the room should be looking at the new slide.
@@ -614,6 +621,7 @@ export function createAudiencePollRuntime(options) {
   function end() {
     current = null
     selectedSlideId = null
+    carriedQuickPollId = null
     pendingBySubmission.clear()
     pendingByPoll.clear()
     synchronousStatuses.clear()
@@ -674,6 +682,7 @@ export function createAudienceFollowRuntime(options) {
   const pollRuntime = pollMount ? createAudiencePollRuntime({
     mount: pollMount,
     storage,
+    venue: Boolean(options.venue),
     onAnswered: () => options.onPollAnswered?.(),
     sendVote: (pollId, choice) => client?.sendVote(pollId, choice) || false,
   }) : null
@@ -813,12 +822,15 @@ export function createAudienceFollowRuntime(options) {
     statusEl.hidden = false
   }
   let lastPollSlideId = null
+  let lastCarriedQuickPoll = null
   function receiveLiveState(message) {
     options.onLiveSlideState?.(message.slideId)
     // Presenter moved on → clear any poll card so the room sees the new slide.
-    if (message.slideId !== lastPollSlideId) {
+    const carried = message.quickPollId || null
+    if (message.slideId !== lastPollSlideId || carried !== lastCarriedQuickPoll) {
       lastPollSlideId = message.slideId
-      if (pollRuntime?.selectSlide) pollRuntime.selectSlide(message.slideId)
+      lastCarriedQuickPoll = carried
+      if (pollRuntime?.selectSlide) pollRuntime.selectSlide(message.slideId, carried)
       else pollRuntime?.hideForSlideChange()
     }
     if (latestState?.slideId !== message.slideId) {

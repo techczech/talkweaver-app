@@ -11,7 +11,7 @@
  },
  "hashes": {
   "docs/layout-sampler-outline.md": [
-   "40a0170a2be3b30de21d",
+   "49fc6992c17b5ab09158",
    "21253dac297f0e217f14",
    "bcb40f490615dfa90ed0",
    "8422c3d1f1042a80c295",
@@ -72,7 +72,7 @@
    "fb7c2c211d9e6fda26ea",
    "7c2945a0d5fdc18613f1",
    "ede62cd9eb41bbc02032",
-   "2fa63b50bf9855adaf7a",
+   "a8e7d63e4ccf785bf005",
    "28505dfe683f512cfee4",
    "e7d6f6af0291c4e4b49b",
    "ce9a1b21aa69888ba3f7",
@@ -92,7 +92,7 @@
    "ea39b7493cfdc8c4a208",
    "b514c1d5df5a8f661b2b",
    "15f82c58d18fc03c52f5",
-   "3a9ff575e92e348eedc3",
+   "6c1b19ccb769c74c1f6d",
    "f9394ac8e25573047654",
    "42734a37c4aa9eac388d",
    "5651fc5c627906fec37e",
@@ -122,7 +122,7 @@
    "6d22889ad1b9e35f542a",
    "2e1e0e4eba4017331d9a",
    "0f1f0fbd7ceca7ed046f",
-   "db8b3a0236098b5d12d2",
+   "9ae8194dfc69fe4c6259",
    "38fa49d1382315e126e1",
    "f2c92eb5f8c058011d7e",
    "3e6eadb5556e708b4e73",
@@ -130,10 +130,10 @@
    "28cf3b0130f2a22ce732",
    "c359b2f59d6b0e1de379",
    "f908925fb46c5d14882c",
-   "eb37cfdcd27b99330347",
-   "04085d732013feef3b33",
-   "9367526e75f9488d0803",
-   "db0c0e8bca7d869cf81e",
+   "381a678e010c3c0813aa",
+   "8665458882a653e6c67a",
+   "da6413f7dc32720f2b9b",
+   "75c8039350bbd3e18cd9",
    "7a468a0884ac9008f534",
    "9a3da6d7d25d24f8da62",
    "f7daafa2b552e0bdd41d",
@@ -184,7 +184,7 @@
    "e37de4d481740259f10c",
    "dd57a9357326fb39c269",
    "c69b67358b64b081c9c7",
-   "65d07cacc521bcf0cc63",
+   "214ef99440bcf5767f4a",
    "81c7ca8cfd4ef17081f6",
    "ca0b2c07003a3c3b0459",
    "c3f58509a146fc86f91b",
@@ -218,7 +218,7 @@
    "3062bb78a3c055aa4796",
    "08220c77d79e2ae2bd50",
    "1ea18d67d24c130c1b17",
-   "9b2b186b99cd35848434",
+   "a5655d8a9c178323de25",
    "69c9ecdf46f592b2e105",
    "ba4ea707268e6ab173f8",
    "83c73a6a8e7c52c6f704",
@@ -243,7 +243,7 @@
    "8a4a48e8a3192d49d7c9",
    "ac1574653aaa780de3c4",
    "28ff025c95eb8d21cf58",
-   "15bbb5cae753f8526d35",
+   "9f0e13caf83fec379541",
    "962cc78dc2bbef5a2fdf",
    "9df7806038162a9d59ab",
    "d663d52bbb157c1937bb",
@@ -268,8 +268,8 @@
    "42e5c2141037c9c9f085",
    "33717d1f60c138443742",
    "3ec046f6f11ac8dd8e36",
-   "2f62c18a4f0b53e34b71",
-   "b4518a63851399d81243"
+   "2eafcac50db6035044da",
+   "7662a8382a77f20d7f37"
   ],
   "scripts/fixtures/ocean-look/ten-kinds-outline.md": [
    "975350a9a4f06ca73788",
@@ -373,13 +373,13 @@
    "6e7fde0a7d93a40cfc1e",
    "1b65ceb2d0aa74417a60",
    "b3682df4b6c4082b9823",
-   "3247ef6beade070772c6",
-   "309474cb6f9f19ecff0c",
-   "96b9f5cadc609836ba56",
+   "175d071524b594a2aa4b",
+   "ed1ad36e5eda0b2a4bd5",
+   "97c7e498a5b032c35d47",
    "188e8dabd6f047dd5e45",
    "5d6dbe3f51a81f18f021",
    "b4911fcfb6344015e3ab",
-   "34588cb41922953b7dc4",
+   "59737888e3e93f675a54",
    "9d8f889f288302ee18c4",
    "cbbd3977bf9044895a7f",
    "2de60fbbde68770cd1ab",
@@ -459,6 +459,16 @@
    "date": "2026-11-29",
    "reason": "Table headers, rich cells and shared rendering for table editing",
    "changedSlides": 8
+  },
+  {
+   "date": "2026-12-01",
+   "reason": "Written slide addresses and external link attributes",
+   "changedSlides": 17
+  },
+  {
+   "date": "2026-12-02",
+   "reason": "Keep long stage link labels within 64 characters while preserving the full destination.",
+   "changedSlides": 3
   }
  ]
 }

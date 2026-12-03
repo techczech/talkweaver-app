@@ -400,9 +400,9 @@ test('regex matches in NFC and substitutes captures with the authored spelling',
   assert.strictEqual(prepared.search('slide'), literal)
 })
 
-test('www and email spellings that the slide compiler leaves as prose stay editable', () => {
+test('www and email links in the compiled slide stay editable in the outline', () => {
   const prose = 'See www.example.org or email a@example.org and <b@example.org>.'
-  assert.doesNotMatch(renderInline(prose), /<a href=/)
+  assert.equal((renderInline(prose).match(/<a href=/g) ?? []).length, 3)
   const prepared = createTalkSearchIndex().read('## Slide\n' + prose)
   assert.equal(prepared.planReplace(prepared.search('example').hits, 'test').count, 3)
 })

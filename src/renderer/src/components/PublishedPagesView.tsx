@@ -1,7 +1,7 @@
 import { handoutAddressLabel } from '../../../shared/publish-status'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { ArrowUpRight, CalendarCheck, CalendarDays, Copy, EyeOff, FileText, Globe, Link as LinkIcon, RotateCw, TriangleAlert } from 'lucide-react'
-import { LIST_LOAD_ERROR, publishedPages, shownLink, type PublishedPageRow, type PublishedPagesInput } from '../../../shared/published-pages'
+import { LIST_LOAD_ERROR, publishedPages, type PublishedPageRow, type PublishedPagesInput } from '../../../shared/published-pages'
 import { UnpublishRunConfirm } from './UnpublishRunConfirm'
 import { useToolsActions } from '../lib/toolsActions'
 import '../tools-rail.css'
@@ -158,8 +158,8 @@ function PageDetail({ row, notice, onCopy, onOpenRun }: { row: PublishedPageRow;
           {row.links.map((link) => (
             <div className="tw-pub-r1" key={link.kind} data-published-link={link.kind}>
               <LinkIcon className="soft" aria-hidden />
-              <div className="t"><b>{link.label}</b><small className="mono">{shownLink(handoutAddressLabel(link.url))}</small></div>
-              <button type="button" className="tw-btn tw-btn--sm" title="Copy link" onClick={() => onCopy(link.url)}><Copy aria-hidden />Copy</button>
+              <div className="t"><b>{link.label}</b><small className="mono">{handoutAddressLabel(link.url)}</small></div>
+              <button type="button" className="tw-btn tw-btn--sm" title="Copy link" onClick={() => onCopy(link.url)}><Copy aria-hidden />Copy link</button>
             </div>
           ))}
           <div className="tw-pub-r1" data-published-date>

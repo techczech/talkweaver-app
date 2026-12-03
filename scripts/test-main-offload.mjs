@@ -638,20 +638,38 @@ try {
     await writeFile(path, initial)
     const original = await lstat(path)
     const errors = []
-    const writer = createSearchIndexPersistence(() => path, () => rows, { intervalMs: 60, onError: error => errors.push(error) })
-    writer.loaded(initial)
-    writer.schedule()
-    await wait(120)
-    assert.equal((await lstat(path)).ino, original.ino, 'unchanged index is never replaced')
-    rows.set('talk.md', { rows: [{ title: 'Edits' }] })
-    writer.schedule()
-    await wait(15)
-    rows.set('talk.md', { rows: [{ title: 'Latest revision' }] })
-    writer.schedule()
-    await wait(120)
-    assert.deepEqual(JSON.parse(await readFile(path, 'utf8')), Object.fromEntries(rows))
-    assert.ok(!(await readdir(base)).some(name => name.startsWith('search-index.json.')), 'only the atomic destination survives')
-    assert.deepEqual(errors, [])
+    let onSnapshot
+    let snapshots = 0
+    const writer = createSearchIndexPersistence(() => path, () => {
+      snapshots += 1
+      onSnapshot?.()
+      return rows
+    }, { intervalMs: 60, onError: error => errors.push(error) })
+    try {
+      writer.loaded(initial)
+      writer.schedule()
+      await writer.flush()
+      assert.equal((await lstat(path)).ino, original.ino, 'unchanged index is never replaced')
+
+      // Wait for the scheduled write to take its snapshot, then join that write before
+      // checking the file. A fixed delay can leave a temporary file racing fixture cleanup.
+      const started = new Promise((resolve, reject) => {
+        const timeout = setTimeout(() => reject(new Error('the scheduled search index write did not start')), 5000)
+        onSnapshot = () => { clearTimeout(timeout); resolve() }
+      })
+      rows.set('talk.md', { rows: [{ title: 'Edits' }] })
+      writer.schedule()
+      rows.set('talk.md', { rows: [{ title: 'Latest revision' }] })
+      writer.schedule()
+      await started
+      await writer.flush()
+      assert.equal(snapshots, 2, 'both edits share one scheduled snapshot after the unchanged check')
+      assert.deepEqual(JSON.parse(await readFile(path, 'utf8')), Object.fromEntries(rows))
+      assert.ok(!(await readdir(base)).some(name => name.startsWith('search-index.json.')), 'only the atomic destination survives')
+      assert.deepEqual(errors, [])
+    } finally {
+      await writer.flush()
+    }
   }
   console.log('main offload: all checks passed')
 } finally {

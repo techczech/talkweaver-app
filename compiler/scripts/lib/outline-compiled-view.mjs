@@ -80,13 +80,13 @@ export function compileView(text) {
 
 // One slide as the compiler reads it: the lines the lexer sees (each with its 0-based source
 // line), the lexer's blocks, and everything else of the slide a writer must leave alone.
-export function readSlide(view, node) {
+export function readSlide(view, node, lexerOptions) {
   const indexes = view.tree.contentLineIndexes.get(node) || [];
   const classified = classifyContentLines(node.contentLines);
   const lexed = classified.filter((entry) => !entry.stray).map((entry) => ({ line: entry.line, source: indexes[entry.index] }));
   return {
     lexed,
-    blocks: lexMarkdownBlocks(lexed.map((entry) => entry.line)),
+    blocks: lexMarkdownBlocks(lexed.map((entry) => entry.line), lexerOptions),
     title: node.title,
     titleIcon: titleIconOfNode(node),
     rest: JSON.stringify([

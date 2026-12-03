@@ -29,6 +29,8 @@
  * backtick, damaging snake_case words and code.
  */
 import { escapeHtml } from './00-html.mjs'
+import { displayWebAddress } from './address-display.mjs'
+import { addressLinkLabel, NEW_TAB } from './00-inline-render.mjs'
 import { shortenAddressLinks } from './quote-forms.mjs'
 import { isSafeLinkUrl, keyCapHtml, renderEmphasisEscaped } from './00-inline-render.mjs'
 import {
@@ -67,12 +69,12 @@ export function isPhoneHref(url) {
 function anchor(url, labelHtml) {
   if (/^Research:/i.test(labelHtml) && /^(?:\.\/)?research\/[^?#]+\.md$/i.test(url)) return labelHtml
   const href = isPhoneHref(url) ? url : '#'
-  return `<a href="${escapeHtml(href)}" target="_blank" rel="noopener">${labelHtml}</a>`
+  return `<a href="${escapeHtml(href)}" ${NEW_TAB.trimStart()}>${labelHtml}</a>`
 }
 
 /**
  * Split one line into tokens in a single left-to-right pass. At each position the first
- * construct that starts there wins: escape, code span, QR directive, Markdown link, bare URL,
+ * construct that starts there wins: escape, code span, Markdown link, QR directive, bare URL,
  * authoring brace token; otherwise the character is text.
  */
 function tokenize(source, { listItem, keyCaps }) {
@@ -113,22 +115,23 @@ function tokenize(source, { listItem, keyCaps }) {
       }
     }
     if (ch === '[') {
-      const qr = source.slice(cursor).match(QR_AT_RE)
-      if (qr) {
-        push({ kind: 'qr', url: qr[1].trim(), label: (qr[2] || qr[1]).trim() })
-        cursor += qr[0].length
-        continue
-      }
+      // Match the slide's link boundary when a bracket is also a Markdown link opener.
       const link = markdownLinkAt(source, cursor)
       if (link) {
         push({ kind: 'link', url: link.url, label: link.label })
         cursor = link.to
         continue
       }
+      const qr = source.slice(cursor).match(QR_AT_RE)
+      if (qr) {
+        push({ kind: 'qr', url: qr[1].trim(), label: (qr[2] || qr[1]).trim() })
+        cursor += qr[0].length
+        continue
+      }
     }
     const url = bareUrlAt(source, cursor)
     if (url) {
-      push({ kind: 'url', url: url.url })
+      push({ kind: 'url', url: url.url, label: url.source })
       cursor = url.to
       continue
     }
@@ -176,12 +179,14 @@ function renderLine(text, { links = true, listItem = false, keyCaps } = {}) {
     else if (token.kind === 'code') atom(`<code>${escapeHtml(token.content)}</code>`)
     else if (token.kind === 'kbd') atom(keyCapHtml(token.content))
     else if (token.kind === 'link') {
-      const labelHtml = renderLine(token.label, { links: false, keyCaps: false })
+      const label = addressLinkLabel(token.label, token.url)
+      const labelHtml = label === displayWebAddress(token.url) ? escapeHtml(label) : renderLine(label, { links: false, keyCaps: false })
       atom(links ? anchor(token.url, labelHtml) : labelHtml)
     } else if (token.kind === 'url') {
-      atom(links ? anchor(token.url, escapeHtml(token.url)) : escapeHtml(token.url))
+      const label = escapeHtml(displayWebAddress(token.label))
+      atom(links ? anchor(token.url, label) : label)
     } else if (token.kind === 'qr') {
-      atom(links ? anchor(token.url, escapeHtml(token.label)) : escapeHtml(token.label))
+      atom(links ? anchor(token.url, escapeHtml(addressLinkLabel(token.label, token.url))) : escapeHtml(addressLinkLabel(token.label, token.url)))
     }
   }
   const marked = replaceInlineMarks(line.trim())
@@ -203,7 +208,7 @@ export function renderScriptInline(text, options) {
 }
 
 function renderQrLine(url, label) {
-  return anchor(url, escapeHtml(label))
+  return anchor(url, escapeHtml(addressLinkLabel(label, url)))
 }
 
 /**

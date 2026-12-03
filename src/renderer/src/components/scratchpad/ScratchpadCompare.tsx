@@ -1,6 +1,6 @@
 // Compare side by side (locked mockup state 6): 2 to 4 ticked items, large, in columns, each with its own
 // actions, so they can be decided one by one; one placement note for all of them at the bottom.
-import type { ScratchGroup, ScratchItem } from '../../../../shared/scratchpad'
+import { isFileProposal, type ScratchGroup, type ScratchItem } from '../../../../shared/scratchpad'
 import { ItemBadges, ItemThumb, slideTextLines } from './ScratchpadCard'
 
 /** The slide's text, shortened, without its heading and markup tokens: what the column shows under the title. */
@@ -38,7 +38,7 @@ export function ScratchpadCompare({ items, groupOf, onBack, onTakeOut, onOpen, a
           const group = groupOf(item.group)
           return (
             <div className="sp-compare-col" key={item.id} data-item-id={item.id}>
-              {item.kind !== 'proposed' && <ItemThumb item={item} big />}
+              {(item.kind !== 'proposed' || isFileProposal(item)) && <ItemThumb item={item} big />}
               <div className="sp-badges"><ItemBadges item={item} inTalk={inTalk(item)} />{group && <span className="sp-badge">{group.name}</span>}</div>
               <div className="sp-compare-title">{item.title}</div>
               {item.description && <div className="sp-compare-desc">{item.description}</div>}

@@ -550,7 +550,8 @@ function SlideCard({
         )}
         {thumbnailUrl ? (
           <div style={{ position: 'absolute' as const, inset: 0, overflow: 'hidden' }}>
-            <img src={thumbnailUrl} style={{ width: '100%', display: 'block', borderRadius: '2px' }} alt={title} />
+            <img src={thumbnailUrl} loading="lazy" decoding="async"
+              style={{ width: '100%', display: 'block', borderRadius: '2px' }} alt={title} />
           </div>
         ) : (
           <div style={{ position: 'absolute' as const, inset: 0, padding: '8px', overflow: 'hidden' }}>

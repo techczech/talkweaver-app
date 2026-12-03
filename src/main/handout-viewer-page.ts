@@ -1,3 +1,4 @@
+import { displayWebAddress } from '../../compiler/scripts/lib/address-display.mjs'
 import { join } from 'path'
 import { pathToFileURL } from 'url'
 import { escapeHtml } from '../shared/html-escape.ts'
@@ -20,7 +21,7 @@ async function inlineTitleHelpers(compilerDir: string): Promise<InlineTitleHelpe
 
 export async function viewerPageHtml(opts: { title: string; handoutFile: string; url: string; qr: string }, compilerDir: string | InlineTitleHelpers): Promise<string> {
   const inline = typeof compilerDir === 'string' ? await inlineTitleHelpers(compilerDir) : compilerDir
-  const display = opts.url.replace(/^https?:\/\//, '')
+  const display = displayWebAddress(opts.url)
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${escapeHtml(inline.plainInlineText(opts.title))} — handout</title>

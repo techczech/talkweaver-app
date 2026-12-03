@@ -30,6 +30,7 @@ import type { InkStroke } from '../../worker/protocol'
 import { recordedDeckInk } from './recorder-ink'
 import { mountEditBridge } from './present-edit-bridge'
 import { mountLiveBridge } from './present-live-bridge'
+import { mountPresentPageActivity } from './present-page-activity'
 import type { PresentationCloseOffer, LiveCloseAction } from './present-close-flow'
 import { shouldOfferRecordingStart } from './present-recording-offer'
 import { mountRecUi } from './present-rec-ui'
@@ -1214,6 +1215,7 @@ export function createRecorderController(ctx: RecContext): RecorderController {
 let controller: RecorderController | null = null
 
 async function init(): Promise<void> {
+  mountPresentPageActivity()
   const ctx = await loadContext()
   controller = createRecorderController(ctx)
   mountRecUi(controller, ctx.layered === true)

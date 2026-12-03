@@ -38,7 +38,7 @@ export type InlineSegment =
   | InlineUrlSegment
 
 /** `escaped`: the source is HTML-escaped, so a bare URL keeps an entity's closing `;`. */
-export type InlineSourceOptions = { escaped?: boolean }
+export type InlineSourceOptions = { escaped?: boolean; fuzzy?: boolean }
 export function segmentInlineSource(source: string, options?: InlineSourceOptions): InlineSegment[]
 export function replaceMarkSyntax(
   text: string,

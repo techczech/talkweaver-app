@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { linkDisplayDifference } from './release/link-display-signature.mjs'
 import { spawnSync } from 'node:child_process'
 import { copyFile, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -76,7 +77,7 @@ try {
   assert.equal(countsOnly.stderr, '')
   assert.equal(countsOnly.status, 1)
   const counts = JSON.parse(countsOnly.stdout)
-  assert.deepEqual(counts, {
+  for (const [key, expected] of Object.entries({
     baselineTalks: 1,
     candidateTalks: 1,
     baselineSections: 2,
@@ -89,14 +90,21 @@ try {
     unmatchedTalks: 0,
     unmatchedSections: 0,
     errors: 0,
-  })
+  })) assert.equal(counts[key], expected, key)
+
+  const linkOnly = compare('--signatures', '--counts-only', '--allow-link-display')
+  assert.equal(linkOnly.status, 1, 'a table element change is refused by the link allowance')
+  assert.equal(JSON.parse(linkOnly.stdout).otherChangedSections, 1)
+
 
   const detailed = compare('--signatures', '--allow-table-and-mindmap')
   assert.equal(detailed.status, 0, detailed.stderr)
   assert.equal(detailed.stderr, '')
   const [signature, summary, ...extra] = detailed.stdout.trim().split('\n').map(line => JSON.parse(line))
   assert.deepEqual(extra, [])
-  assert.deepEqual(summary, counts)
+  for (const [key, expected] of Object.entries(counts)) {
+    if (!['changedLayoutTransitions', 'tableChanges'].includes(key)) assert.deepEqual(summary[key], expected, key)
+  }
   assert.equal(signature.talk, 1)
   assert.equal(signature.section, 1)
   const { before, after } = signature
@@ -108,6 +116,29 @@ try {
   assert.deepEqual(await readdir(vault), ['fixture-private-talk'])
   assert.deepEqual(await readdir(talk), ['fixture-private-talk-outline.md'])
   assert.equal(await readFile(outlinePath, 'utf8'), outline)
+  const oldLink = '<section><h1>Join at handouts.fyi/workshop/</h1></section>'
+  const address = '<a href="https://handouts.fyi/workshop/" target="_blank" rel="noopener noreferrer">handouts.fyi/workshop</a>'
+  const newLink = '<section><h1>Join at ' + address + '</h1></section>'
+  assert.equal(linkDisplayDifference(oldLink, newLink), null, 'autolink markup and shortening are allowed')
+  assert.ok(linkDisplayDifference(newLink, newLink.replace('fyi/workshop/', 'fyi/different/')), 'existing destination changes still fail')
+  assert.ok(linkDisplayDifference(newLink, newLink.replace('Join at', 'Leave at')), 'ordinary slide text changes still fail')
+  const oldCitation = '<section><cite>Source handouts.fyi/workshop/</cite></section>'
+  const newCitation = '<section><cite><span class="cite-text">Source ' + address.replace('<a ', '<a aria-label="https://handouts.fyi/workshop/" title="https://handouts.fyi/workshop/" ') + '</span></cite></section>'
+  assert.equal(linkDisplayDifference(oldCitation, newCitation), null, 'citation wrappers created for a new link are allowed')
+  assert.ok(linkDisplayDifference(oldCitation, newCitation.replace('Source ', 'Other ')), 'citation text changes still fail')
+  const oldQr = '<section><figcaption class="qr-caption" title="handouts.fyi/workshop/" aria-label="handouts.fyi/workshop/"><span class="qr-part">handouts.fyi</span></figcaption></section>'
+  const newQr = '<section><figcaption class="qr-caption">' + address.replace('<a ', '<a aria-label="handouts.fyi/workshop/" title="handouts.fyi/workshop/" ') + '</figcaption></section>'
+  assert.equal(linkDisplayDifference(oldQr, newQr), null, 'QR captions can gain an anchor and show the address path')
+  assert.ok(linkDisplayDifference(newQr, oldQr), 'removing an existing QR link still fails')
+  const filename = '<section><p>Load data.db.</p></section>'
+  const invented = '<section><p>Load <a href="https://data.db" target="_blank" rel="noopener noreferrer">data.db</a>.</p></section>'
+  assert.equal(linkDisplayDifference(filename, invented), 'unwritten destination')
+  assert.equal(linkDisplayDifference(filename, invented, 'Load https://data.db.'), null, 'an explicitly written address is allowed')
+  const hill = join(talk, '_hill-climb', 'draft')
+  await mkdir(hill, { recursive: true })
+  await writeFile(join(hill, 'outline-round-1.md'), '### A draft\n\nA slide.\n')
+  const expanded = compare('--signatures', '--counts-only', '--all-outlines')
+  assert.equal(JSON.parse(expanded.stdout).baselineTalks, 2, 'include a nested draft outside the talk index')
   console.log('PASS  comparator keeps counts by default and emits only structural signatures on request')
 } finally {
   await rm(scratch, { recursive: true, force: true })

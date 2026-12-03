@@ -340,7 +340,9 @@ async function talkCombinationProblems(look, text, mutateHtml) {
     }
     const floorFailures = fellBack ? newFloorFailures(got.floor, floorReference.floors[look][state.at]) : got.floor
     if (fellBack && got.floor.length) assert.ok(got.floor.every(run => run.key), 'fallback runs have stable identities')
-    if (/^tc-long-/.test(state.id) && !fellBack) problems.push(`${look} ${state.at}: content too long for the look did not fall back to the safe drawing`)
+    if (/^tc-long-/.test(state.id) && state.id !== 'tc-long-items' && !fellBack) {
+      problems.push(`${look} ${state.at}: content too long for the look did not fall back to the safe drawing`)
+    }
     for (const run of got.unresolved) problems.push(`${look} ${state.at}: "${run.text}" sits on a background image or gradient (unresolved)`)
     // an icon-list band: the label (with its detail line, if any) centres on the icon, within 4px at 1600 x 900
     if (/^tc-(bands|iconlist-details)$/.test(state.id)) {
@@ -424,7 +426,13 @@ async function talkCombinationProblems(look, text, mutateHtml) {
 }
 // Reuse the full section-6 acceptance path: reintroducing a fallback waiver must make this test fail.
 await section('6a. fallback floor mutation is rejected', async () => {
-const mutantProblems = await talkCombinationProblems('ocean', talkText, html => html.replace('slide.dataset.look = "ocean-safe";', 'slide.dataset.look = "ocean-safe"; content.querySelectorAll("li").forEach(el => el.style.setProperty("font-size", "20px", "important"));'))
+// The long list now fits natively. Exercise the real fallback explicitly so
+// improved native fitting cannot make this floor mutation vacuous.
+const mutantProblems = await talkCombinationProblems('ocean', talkText, html => html
+  .replace('function oceanDecide(content) {', `function oceanDecide(content) {
+    const sample = content.closest('.slide[data-id="tc-long-items"][data-look="ocean"]');
+    if (sample) { toSafeDrawing(content, sample); fitSafe(content); return; }`)
+  .replace('slide.dataset.look = "ocean-safe";', 'slide.dataset.look = "ocean-safe"; content.querySelectorAll("li").forEach(el => el.style.setProperty("font-size", "20px", "important"));'))
 const mutantFloorFailures = mutantProblems.filter(problem => problem.includes('tc-long-items#') && problem.includes('is under the floor'))
 assert.ok(mutantFloorFailures.length > 0, 'R3: injected 20px fallback must fail the actual section-6 floor acceptance')
 console.log(`PASS fallback floor mutation: section 6 rejects injected 20px fallback in tc-long-items (${mutantFloorFailures.length} floor failures)`)

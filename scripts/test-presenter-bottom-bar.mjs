@@ -42,7 +42,7 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b)
 
 // The drawn bar (surfaces-drawn.md, "Bottom bar"; shots L1-*): group by group, in order.
 const BAR = {
-  left: ['outlineBtn'],
+  left: ['outlineBtn', 'presenterLookAhead'],
   mid: ['presenterPrev', 'presenterNext', 'skipNextBtn'],
   right: ['navQuickPoll', 'navInstant', 'presenterFocus', 'presenterPointer', 'presenterPen', 'presenterHighlight', 'presenterMore', 'twedit-btn']
 }
@@ -477,7 +477,11 @@ if (window === window.top && window.twLivePollBridge) window.twLivePollBridge.on
       check(m.floating.length === 0, `${at}: nothing floats over the window (${m.floating.join(', ')})`)
       check(m.fits === 'true', `${at}: the bar reports that it fits (${m.fits})`)
       check(m.topFits === 'true', `${at}: the top bar still fits (${m.topFits}, ${m.topCollapse})`)
-      check(m.collapse === '', `${at}: tools stay labelled (${m.collapse})`)
+      const compactLookAhead = m.collapse === 'n1'
+      check(m.collapse === '' || (size[0] === 1280 && compactLookAhead), `${at}: tools stay labelled (${m.collapse})`)
+      check(m.labels.presenterLookAhead === (compactLookAhead ? '' : 'Look ahead'), `${at}: Look ahead fits its available space`)
+      check(await page.locator('#presenterBottomBar').getByRole('button', { name: 'Look ahead', exact: true }).isVisible(), `${at}: Look ahead keeps its accessible name`)
+      check(await page.locator('#presenterLookAhead').getAttribute('data-tip') === 'Look ahead', `${at}: Look ahead keeps its hover name`)
       // 90, not 70: the right group's label is Spotlight (a word wider than Focus), which moves the centre group a few pixels left.
       if (size[0] >= 1600) check(Math.abs(m.nextCentre - (size[0] / 2 + 60)) <= 90, `${at}: the centre group is centred on the window (${m.nextCentre})`)
       // The More menu: opens upward from "…", inside the window, items unclipped, drawn order.

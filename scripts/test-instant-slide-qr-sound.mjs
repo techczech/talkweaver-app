@@ -107,35 +107,39 @@ const corner = (options, slide = countdown(1000, 60000)) => {
   surface.destroy()
   return found
 }
-let c = corner({ qr: () => ({ svg, url: 'https://handouts.fyi/k7m2', link: true }) })
+const talkQr = { qr: () => ({ svg, url: 'https://handouts.fyi/k7m2' }) }
+const liveQr = { qr: () => ({ svg, url: 'https://live.example/abc' }) }
+let c = corner(talkQr)
 assert.ok(c.box && c.img, 'QR present')
 assert.match(c.img.getAttribute('src'), /^data:image\/svg\+xml/)
-assert.equal(c.link.textContent, 'handouts.fyi', 'handout link written beside the QR')
+assert.equal(c.link.textContent, 'handouts.fyi/k7m2', 'the handout QR caption keeps the typeable address')
+assert.equal(c.link.querySelector('a').getAttribute('href'), 'https://handouts.fyi/k7m2')
 assert.equal(c.link.querySelector('strong'), null, 'QR captions do not embolden a path')
 assert.equal(c.inContent, null, 'corner sits outside the centred content, so it never pushes the countdown')
-c = corner({ qr: () => ({ svg, url: 'https://live.example/abc', link: false }) })
+c = corner(liveQr)
 assert.ok(c.img, 'QR without a handout')
-assert.equal(c.link, null, 'no link text when the talk has no published handout')
+assert.equal(c.link?.textContent, 'live.example/abc', 'the join address is shown even without a published handout')
+assert.equal(c.link.querySelector('a').getAttribute('href'), 'https://live.example/abc')
 c = corner({ qr: () => null })
 assert.equal(c.box, null, 'no QR available: nothing drawn')
 c = corner({})
 assert.equal(c.box, null, 'phones pass no QR provider: nothing drawn')
-c = corner({ qr: () => ({ svg, url: 'https://handouts.fyi/k7m2', link: true }) }, { kind: 'time', shownAt: 1000 })
+c = corner(talkQr, { kind: 'time', shownAt: 1000 })
 assert.ok(c.img, 'the clock slide carries it too')
-// With no link of its own, an instant slide shows the talk's QR and handout link; with one, that link's QR.
-const talkQr = { qr: () => ({ svg, url: 'https://handouts.fyi/k7m2', link: true }) }
+// An instant slide with its own link uses that link's QR. Otherwise it shows the talk QR and address.
 c = corner(talkQr, { kind: 'text', text: 'Hello', shownAt: 1000 })
 assert.ok(c.img, 'a text slide without a link shows the talk QR')
-assert.equal(c.link.textContent, 'handouts.fyi', 'and the handout link as text')
-c = corner({ qr: () => ({ svg, url: 'https://live.example/abc', link: false }) }, { kind: 'text', text: 'Hello', shownAt: 1000 })
-assert.ok(c.img && c.link === null, 'no published handout: the QR alone, no link text')
+assert.equal(c.link.textContent, 'handouts.fyi/k7m2', 'and the handout address as text')
+c = corner(liveQr, { kind: 'text', text: 'Hello', shownAt: 1000 })
+assert.ok(c.img, 'a text slide without a link shows the live join QR')
+assert.equal(c.link.textContent, 'live.example/abc', 'the written address follows the live join QR')
 c = corner(talkQr, { kind: 'text', text: 'Hello', link: 'https://example.com/form', linkQrSvg: svg, shownAt: 1000 })
 assert.equal(c.box, null, 'a text slide with its own link shows that link and QR, not the talk corner')
 c = corner(talkQr, { kind: 'countdown', startedAt: 1000, durationMs: 60000, shownAt: 1000, link: 'https://example.com/form', linkQrSvg: '<svg xmlns="http://www.w3.org/2000/svg"><title>own</title></svg>' })
 assert.match(decodeURIComponent(c.img.getAttribute('src')), /<title>own<\/title>/, 'a countdown with a link: that link\'s QR in the corner')
-assert.equal(c.link.textContent, 'example.com', 'and that link written, not the handout')
+assert.equal(c.link.textContent, 'example.com/form', 'the countdown QR caption keeps the path')
 c = corner(talkQr, { kind: 'countdown', startedAt: 1000, durationMs: 60000, shownAt: 1000 })
-assert.equal(c.link.textContent, 'handouts.fyi', 'a countdown with no link: the talk')
+assert.equal(c.link.textContent, 'handouts.fyi/k7m2', 'a countdown with no link: the handout address')
 // Phones opt in to no QR at all: not the talk's, not a link's; the clickable link and the text remain.
 const phoneOpts = { showQr: false }
 const ownSvg = '<svg xmlns="http://www.w3.org/2000/svg"><title>own</title></svg>'
@@ -145,11 +149,15 @@ for (const slide of [
   { kind: 'link', url: 'https://example.com/form', qrSvg: ownSvg, shownAt: 1 },
   { kind: 'text', text: 'Hi', shownAt: 1 }, { kind: 'time', shownAt: 1 },
 ]) {
-  const p = createInstantSlideSurface(document.body, { now: () => 1000, qr: () => ({ svg, url: 'https://handouts.fyi/k7m2', link: true }), ...phoneOpts })
+  const p = createInstantSlideSurface(document.body, { now: () => 1000, ...talkQr, ...phoneOpts })
   p.show(slide)
   assert.equal(p.element.querySelector('img'), null, slide.kind + ' on a phone: no QR of any kind')
   assert.equal(p.element.querySelector('.instant-slide-qr, .instant-slide-corner-qr'), null, 'not even an empty QR box')
-  if (slide.link || slide.url) assert.equal(p.element.querySelector('a').getAttribute('href'), 'https://example.com/form', 'the link stays clickable')
+  if (slide.link || slide.url) {
+    const link = p.element.querySelector('a')
+    assert.equal(link.getAttribute('href'), 'https://example.com/form', 'the link stays clickable')
+    assert.equal(link.textContent, 'example.com/form', 'a link without a QR keeps its path')
+  }
   p.destroy()
 }
 c = corner({}, { kind: 'text', text: 'Hello', shownAt: 1000 })
@@ -249,18 +257,18 @@ async function composer(stored) {
   linkInput.value = 'example.com/form'
   linkInput.dispatchEvent(new linked.dom.window.Event('input', { bubbles: true }))
   assert.equal(linked.doc.querySelector('#instantComposeThumb .instant-slide-corner-qr img'), null, 'this preview has no generated QR yet')
-  assert.equal(linked.doc.querySelector('#instantComposeThumb .instant-slide-corner-link').textContent, 'https://example.com/form', 'without a QR or live link the preview keeps the full typeable address')
+  assert.equal(linked.doc.querySelector('#instantComposeThumb .instant-slide-corner-link').textContent, 'example.com/form', 'the preview shows the written address')
   linked.doc.getElementById('instantShow').click()
   assert.equal(linked.actions.at(-1).slide.link, 'https://example.com/form')
   assert.equal(linked.actions.at(-1).slide.endSound, 'alarm')
   linked.dom.window.close()
   // the compiled deck's compose thumbnail carries the QR and handout link
   assert.ok(fresh.doc.querySelector('#instantComposeThumb .instant-slide-corner-qr img'), 'composer preview shows the corner QR')
-  assert.equal(fresh.doc.querySelector('#instantComposeThumb .instant-slide-corner-link').textContent, 'handouts.fyi')
+  assert.equal(fresh.doc.querySelector('#instantComposeThumb .instant-slide-corner-link').textContent, 'handouts.fyi/k7m2')
   fresh.dom.window.close(); next.dom.window.close(); none.dom.window.close(); legacy.dom.window.close(); legacyOn.dom.window.close()
 }
 
-// --- live session + published handout: QR = the live join link, written link = the handout
+// --- the corner QR and caption follow the live session and return to the handout when it ends
 {
   let join = () => {}; let status = () => {}
   const dom = new JSDOM(html, {
@@ -283,14 +291,17 @@ async function composer(stored) {
     text: doc.querySelector('#instantComposeThumb .instant-slide-corner-link').textContent })
   open()
   const handoutQr = thumb()
-  assert.equal(handoutQr.text, 'handouts.fyi', 'not live: QR and text are both the handout')
+  assert.equal(handoutQr.text, 'handouts.fyi/k7m2', 'the handout QR carries its typeable address')
   const joinSvg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1 1"><path d="M0 0h1v1H0z" fill="#123456"/></svg>'
   join({ shortUrl: 'https://handouts.fyi/live-abc', qrSvg: joinSvg })
   status('live')
   doc.querySelector('[data-instant-label]').click()
   const live = thumb()
   assert.equal(decodeURIComponent(live.src.split(',')[1]), joinSvg, 'live: the QR is the join link')
-  assert.equal(live.text, 'handouts.fyi', 'live: the written link is still the published handout')
+  assert.equal(live.text, 'handouts.fyi/live-abc', 'live: the written link is the join address encoded in the QR')
+  status('ended')
+  doc.querySelector('[data-instant-label]').click()
+  assert.deepEqual(thumb(), handoutQr, 'after the live session: the QR and written address return to the handout')
   // (left open: the deck's own timers throw if the window is closed under them; the script exits below)
 }
 console.log('instant-slide QR and sound tests passed')

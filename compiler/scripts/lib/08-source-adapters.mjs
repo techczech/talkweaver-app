@@ -1877,7 +1877,7 @@ export function adaptMarkdownOutlineV2(markdown, fallbackTitle, defaults, run = 
       const titlePoster = (s.blocks || []).find((block) => block.type === "title-poster" && (s.generatedClosing || block.variant === "poster" || block.variant === "closing"));
       if (titlePoster) titlePoster.data = { ...(titlePoster.data || {}), handoutUrl };
       else if (s.role === "opening" || s.role === "ending") {
-        (s.blocks = s.blocks || []).push({ type: "qr", url: handoutUrl, label: "Handout" });
+        (s.blocks = s.blocks || []).push({ type: "qr", url: handoutUrl, label: "Handout", domainOnOverflow: true });
       }
     }
   }

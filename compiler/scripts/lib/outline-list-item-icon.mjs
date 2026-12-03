@@ -78,7 +78,7 @@
 // A key that is not icon-shaped, and an `item` or `ref` of the wrong type, throw before any text
 // is read.
 
-import { listItemIconTokenSpanAt } from "./03-markdown-lexer-core.mjs";
+import { hasListContent, listItemIconTokenSpanAt } from "./03-markdown-lexer-core.mjs";
 import { normalizeIconOverrideKey } from "./05-icons.mjs";
 import { adaptMarkdownOutlineV2 } from "./08-source-adapters.mjs";
 import { contrastRowDrawsIcon } from "./vs-panels.mjs";
@@ -90,6 +90,12 @@ import {
 // The top-level list items of one slide (readSlide's answer), in document order: for each, its
 // block and position in that block, its line among the slide's lexed lines and in the source,
 // where its text starts on the line, its text and its icon ("" when none).
+export function readSlideForListItemIcons(view, node) {
+  // Keep the authored ordinal of icon-only or formatting-only rows so an
+  // existing index can never silently target the next visible item.
+  return readSlide(view, node, { keepDraftListItems: true });
+}
+
 export function slideListItems(slide) {
   const out = [];
   slide.blocks.forEach((block, blockIndex) => {
@@ -312,11 +318,12 @@ export function setListItemIcon(text, ref, item, iconKey) {
     if (!named.node) return refuse(named.reason);
     node = named.node;
   }
-  const was = readSlide(before, node);
+  const was = readSlideForListItemIcons(before, node);
   const items = slideListItems(was);
   const position = byLine ? items.findIndex((entry) => entry.source === item.line - 1) : item;
   const target = items[position];
   if (!target) return refuse("not-a-list-item");
+  if (!hasListContent(target.text, target.icon)) return refuse("cannot-place-here");
 
   // 2. Splice.
   const index = target.source;
@@ -357,7 +364,7 @@ export function setListItemIcon(text, ref, item, iconKey) {
   const after = compileView(result);
   const node2 = after?.nodes.find((other) => other.sourceLine === node.sourceLine);
   if (!node2 || after.nodes.length !== before.nodes.length) return refuse("cannot-place-here");
-  const now = readSlide(after, node2);
+  const now = readSlideForListItemIcons(after, node2);
   const items2 = slideListItems(now);
   const target2 = items2[position];
   if (items2.length !== items.length || !target2) return refuse("cannot-place-here");

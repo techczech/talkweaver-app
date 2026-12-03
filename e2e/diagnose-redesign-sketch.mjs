@@ -199,6 +199,9 @@ try {
     'the first two docked cards share a row')
   await shot('docked-all')
   await dock.getByRole('tab', { name: /^Proposed slides/ }).click()
+  // The separately marked sketch also proposes a slide with this title. Exercise the
+  // manually reviewed candidate, which names the source talk in its saved snapshot.
+  await dock.getByLabel('Search the Slide Scratchpad').fill('from:Community')
   await dock.getByRole('button', { name: 'What we grew', exact: true }).click()
   const card = await dock.locator('.sp-card').first().boundingBox()
   const list = await dock.locator('.sp-main').boundingBox()

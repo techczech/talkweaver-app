@@ -455,7 +455,7 @@ function createSlideFit(options = {}) {
     }
     return bottom > top ? { top, bottom } : null;
   }
-  // The card on show: a list in it spends the list ladder (leading, gaps, then type to the floor) in the card's band.
+  // The card on show: a list in it spends the list ladder (spacing, then type to the floor) in the card's band.
   // Where the dots go is one decision for the whole carousel, taken afresh at every fit (a fit before the slide's
   // fonts arrive must not settle it): if any card still needs the dots' band, the dots move into the slide's foot
   // padding for every card (data-carousel-dots="foot") and the list on show is fitted again in the larger band. To
@@ -729,12 +729,10 @@ function createSlideFit(options = {}) {
     }
   }
 
-  // Ticket 18 — long-list fitting (ADR-0005 floor, ADR-0023 §3). A list column that would overflow
-  // its band at the default type gives up LEADING first (--list-lh 1.35 → 1.18), then the air between
-  // items (--list-gap 1 → .64, i.e. row padding .55em → .35em), and only then type (--fs-body, never below the stage floor).
-  // Writes the same two custom properties the compile-time data-list-density presets set, inline on
-  // .slide-content, so CSS stays the single owner of what those tokens mean. Runs BEFORE autofitContent
-  // so the whole-slide zoom only ever sees a list that has already spent its own slack.
+  // Fit a list into its band by reducing inter-item gaps, then leading and type.
+  // Other layouts using the shared ladder keep their existing leading-first order.
+  // The CSS owns the spacing and the slide-level zoom sees the result only after
+  // the ladder has reached the type floor.
   const LIST_LH_MIN = 1.18;
   const LIST_GAP_MIN = 0.64;
   // ADR-0028 §5: icon lists, cards and icon rows fit by spacing before type, further than plain
@@ -808,7 +806,7 @@ function createSlideFit(options = {}) {
   }
   function fitListsAtNaturalHeight(content, band) {
     if (!content) return;
-    ["--list-lh", "--list-gap", "--fs-body"].forEach((prop) => content.style.removeProperty(prop));
+    ["--list-lh", "--list-gap", "--fs-body", "--list-item-scale"].forEach((prop) => content.style.removeProperty(prop));
     delete content.dataset.listFit;
     delete content.dataset.listWidthFit;
     // The poll frame (poll-frame.css) reads the same three tokens: its option rows ride the deck's
@@ -825,8 +823,9 @@ function createSlideFit(options = {}) {
     // ADR-0028 §5: an icon row joins the seam too — its item padding, heading-to-items gap and item
     // lines ride --list-gap / --list-lh and its type --fs-body (skin/icon-row.css), so it spends
     // spacing, then type, before autofitContent may zoom the whole slide.
-    const hasList = content.querySelector(":scope > .feature-list, :scope > .slot > .slot-copy .feature-list, :scope > ul:not(.timeline), :scope > ol:not(.timeline), :scope > .slide-table, :scope > .slot > .slot-copy .slide-table, :scope > .poll-frame ol.poll-frame-options, :scope > .poll-frame ol.poll-frame-matrix, :scope > .icon-row, :scope > .timeline-rail");
-    if (!hasList || content.querySelector(".card-gallery, .timeline:not(.timeline-rail)")) return;
+    const lists = content.querySelectorAll(":scope > .feature-list, :scope > .slot > .slot-copy .feature-list, :scope > .stmt-list .feature-list, :scope > ul:not(.timeline), :scope > ol:not(.timeline), :scope > .icon-row");
+    const otherFitBlock = content.querySelector(":scope > .slide-table, :scope > .slot > .slot-copy .slide-table, :scope > .poll-frame ol.poll-frame-options, :scope > .poll-frame ol.poll-frame-matrix, :scope > .timeline-rail");
+    if ((!lists.length && !otherFitBlock) || content.querySelector(".card-gallery, .timeline:not(.timeline-rail)")) return;
     // A rail timeline (ADR-0033 §8: entries at body size) is a stack of stops that can outgrow the
     // band. Its size is --fs-body only (skin/timeline.css @order 1446), so it skips the leading and
     // gap steps, which it does not read, and steps its type down toward the floor before any zoom.
@@ -849,6 +848,24 @@ function createSlideFit(options = {}) {
     const availH = band > 0 ? band : slide.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom)
       - (parseFloat(contentStyle.paddingTop) || 0) - (parseFloat(contentStyle.paddingBottom) || 0);
     if (availH <= 0) return;
+    const listRows = [...lists].flatMap(list => [...list.querySelectorAll(
+      ":scope > li, :scope > .ir-item, :scope > li > .fl-lead, :scope > li > .fl-ann"
+    )]);
+    // A caption inside an otherwise fixed-height list can overhang the list's
+    // row box. Its painted bounds also have to fit before we skip the title tab.
+    const listCaptions = listRows.length ? content.querySelectorAll("figcaption, .slide-caption, .slide-source") : [];
+    const paintedListBlocks = [...listRows, ...listCaptions];
+    const slideRect = content.parentElement === slide && !band && listRows.length
+      ? slide.getBoundingClientRect() : null;
+    const bottomLimit = slideRect ? slideRect.bottom - scale * Math.max(stageWidth * 0.035,
+      parseFloat(cs.paddingBottom) + parseFloat(contentStyle.paddingBottom)) : Infinity;
+    const topLimit = slideRect ? slideRect.top + scale *
+      (parseFloat(cs.paddingTop) + parseFloat(contentStyle.paddingTop)) : -Infinity;
+    const oceanBoxes = slide.dataset.look === "ocean" && [...lists].some(list =>
+      list.matches(".fl-cards, .fl-iconlist-list:not(.fl-numbered):not(.fl-annotated)"));
+    const onlyOceanList = oceanBoxes && slideRect && lists.length === 1 && [...content.children].every(child =>
+      child === lists[0] || child.matches(".slide-head, .notes, [hidden]"));
+
     // In the sidebar regime the visible .slide-head IS the tint rail: it spans the column's full
     // height by construction, so it can never be the thing that overflows and must not count.
     const railHead = slide.dataset.titleLayout === "left"
@@ -871,6 +888,15 @@ function createSlideFit(options = {}) {
         content.style.zoom = "";
         return pollFrame.getBoundingClientRect().height / scale > availH;
       }
+      // Ocean rows can outgrow a fixed-height flex/grid list. Read the painted
+      // rows so they cannot borrow the padding below the list's own box.
+      if (slideRect && paintedListBlocks.some(row => {
+        const rect = row.getBoundingClientRect();
+        return rect.height > 0 && (rect.bottom > bottomLimit + scale || rect.top < topLimit - scale);
+      })) return true;
+      // The title tab can be above the padded body band. When the list is the
+      // sole body block, its actual position (checked above) decides the fit.
+      if (onlyOceanList) return false;
       let top = Infinity;
       let bottom = -Infinity;
       for (const child of content.children) {
@@ -894,18 +920,37 @@ function createSlideFit(options = {}) {
     if (!overflows()) { content.dataset.listFit = "base"; return; }
     const startLh = parseFloat(getComputedStyle(content).getPropertyValue("--list-lh")) || 1.35;
     const startGap = parseFloat(getComputedStyle(content).getPropertyValue("--list-gap")) || 1;
-    let lh = railTimeline ? LIST_LH_MIN : startLh;
-    while (lh > LIST_LH_MIN + 1e-6 && overflows()) {
-      lh = Math.max(LIST_LH_MIN, Math.round((lh - 0.02) * 100) / 100);
-      content.style.setProperty("--list-lh", String(lh));
+    let lh = startLh;
+    let gap = startGap;
+    const tightenGap = () => {
+      while (gap > gapMin + 1e-6 && overflows()) {
+        gap = Math.max(gapMin, Math.round((gap - 0.06) * 100) / 100);
+        content.style.setProperty("--list-gap", String(gap));
+      }
+    };
+    if (!railTimeline) {
+      if (listRows.length) {
+        tightenGap();
+        if (!overflows()) { content.dataset.listFit = "gap"; return; }
+      }
+      while (lh > LIST_LH_MIN + 1e-6 && overflows()) {
+        lh = Math.max(LIST_LH_MIN, Math.round((lh - 0.02) * 100) / 100);
+        content.style.setProperty("--list-lh", String(lh));
+      }
+      if (!overflows()) { content.dataset.listFit = "leading"; return; }
+      if (!listRows.length) {
+        tightenGap();
+        if (!overflows()) { content.dataset.listFit = "gap"; return; }
+      }
     }
-    if (!railTimeline && !overflows()) { content.dataset.listFit = "leading"; return; }
-    let gap = railTimeline ? gapMin : startGap;
-    while (gap > gapMin + 1e-6 && overflows()) {
-      gap = Math.max(gapMin, Math.round((gap - 0.06) * 100) / 100);
-      content.style.setProperty("--list-gap", String(gap));
+    // Ocean boxes and bands have their own sizes. Compact them after the gap step,
+    // with the skin keeping their text at or above the shared type floor.
+    if (oceanBoxes) {
+      for (let percent = 95; percent >= 65 && overflows(); percent -= 5) {
+        content.style.setProperty("--list-item-scale", String(percent / 100));
+      }
+      if (!overflows()) { content.dataset.listFit = "type"; return; }
     }
-    if (!railTimeline && !overflows()) { content.dataset.listFit = "gap"; return; }
     const probe = document.createElement("span");
     probe.style.cssText = "position:absolute;visibility:hidden;font-size:var(--fs-body)";
     content.appendChild(probe);
@@ -2098,7 +2143,7 @@ function createSlideFit(options = {}) {
     // Fit the title to its column BEFORE the slide-level autofit, so the zoom factor is
     // computed from the already-fitted layout (a fitted title may remove the need to zoom).
     content.querySelectorAll("h1:not(.sr-only)").forEach((h1) => { h1.style.fontSize = ""; settleTitle(h1); fitTitle(h1); });
-    // A long list spends its own slack (leading, gaps, then type to the floor) before the
+    // A long list spends its own slack (gaps, leading, then type to the floor) before the
     // whole-slide zoom is allowed to touch it.
     fitLists(content);
     // ADR-0028 §10: a long statement steps its type down and its panel hugs its lines before the
@@ -2148,7 +2193,7 @@ function createSlideFit(options = {}) {
     content.style.removeProperty("--carousel-chrome-clear");
     content.style.zoom = "";
     content.querySelectorAll(":scope > .card-gallery.carousel > .card.carousel-subslide > .slide-content").forEach((card) => {
-      ["--list-lh", "--list-gap", "--fs-body"].forEach((prop) => card.style.removeProperty(prop));
+      ["--list-lh", "--list-gap", "--fs-body", "--list-item-scale"].forEach((prop) => card.style.removeProperty(prop));
       delete card.dataset.listFit;
       delete card.dataset.listWidthFit;
     });

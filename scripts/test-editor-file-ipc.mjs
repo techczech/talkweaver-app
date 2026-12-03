@@ -138,3 +138,33 @@ checkRegistration('talk', 'registerTalkIpc', registerTalkIpc, [
   assert.equal(await invoke('talk:verify-layout-repair', outlinePath, original, plan.text, target), null)
   console.log('layout Doctor IPC: token-scoped verify and save, normalised scan and cancellation')
 }
+
+{
+  const handlers = new Map()
+  const outline = '/example/talk-outline.md'
+  const sender = { id: 7 }
+  const requests = []
+  registerTalkIpc({
+    ipcMain: { handle: (name, fn) => handlers.set(name, fn), on() {} },
+    editorWindows: new Map([[sender.id, { outlinePath: outline }]]),
+    outlineRefused: () => null,
+    prepareTalk: async () => ({
+      model: { fullHtml: '<html><head></head><body><iframe data-embed-url="https://example.com/"></iframe><section data-embed-doc="private-widget"></section></body></html>' },
+      rows: [{ slide_id: 'sample', render_hash: 'render-1', content_hash: 'content-1', triggers: { layout: 'statement' } }],
+      slug: 'talk',
+    }),
+    thumbnailDocumentId: (_html, key) => key,
+    talkThumbCacheDir: () => '/example/thumbs',
+    vaultIdOf: () => 'test',
+    renderThumbnails: async request => { requests.push(request); return {} },
+  })
+  const thumbnail = handlers.get('talk:selected-thumbnail')
+  await thumbnail({ sender }, outline, '### Synthetic title', 'sample', true)
+  assert.equal(requests.length, 1)
+  assert.match(requests[0].fullHtml, /Web page preview unavailable/)
+  assert.doesNotMatch(requests[0].fullHtml, /https:\/\/example\.com|private-widget/)
+  assert.match(requests[0].markedAuthoringKey, /^[0-9a-f]{64}$/, 'the prepared document bypasses remote artwork capture')
+  await thumbnail({ sender }, '/example/another-outline.md', '### Synthetic title', 'sample', true)
+  assert.equal(requests.length, 1, 'automatic thumbnail requests are scoped to the open talk')
+  console.log('Scratchpad preview: automatic pictures use local pixels and embed posters')
+}

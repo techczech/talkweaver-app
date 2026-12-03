@@ -12,7 +12,7 @@ import type { ScratchHtmlPreview } from './scratchpad-html.ts'
 import { slideVisualFile, type VisualRequest } from './scratchpad-visual-import.ts'
 import { scratchVisuals, visualNeedsCopy } from '../shared/scratchpad-insert.ts'
 import { extractImageRefs, resolveImagePaths } from './slide-image-refs.ts'
-import { MAX_SKETCH_BYTES } from '../shared/scratchpad.ts'
+import { isFileProposal, MAX_SKETCH_BYTES } from '../shared/scratchpad.ts'
 import type { ScratchPreparedInsert, ScratchReply, ScratchSlide, ScratchSlideInput, ScratchSnapshot, ScratchStatus, ScratchVisualImport } from '../shared/scratchpad.ts'
 
 export interface ScratchpadIpcDeps {
@@ -301,7 +301,7 @@ export function registerScratchpadIpc(deps: ScratchpadIpcDeps): { closeAll(): vo
         if (item.kind !== 'file' && item.slide) {
           const source = item.kind === 'proposed' ? { outlinePath: outline } : deps.slideSource?.(item.slide, outline)
           if (!source) throw new Error(`The source talk for “${item.title}” is unavailable. Nothing was inserted.`)
-          entries.push({ id: item.id, title: item.title, markdown: item.slide.markdown, sourceOutlinePath: source.outlinePath })
+          entries.push({ id: item.id, title: item.title, markdown: item.slide.markdown, sourceOutlinePath: source.outlinePath, fileProposal: item.slide.fileProposal })
         } else {
           if (!deps.importVisual) throw new Error('Inserting is not available.')
           const file = await store.fileFor(item.id); check()
@@ -316,7 +316,12 @@ export function registerScratchpadIpc(deps: ScratchpadIpcDeps): { closeAll(): vo
       }
       // Imports yield to other windows: revalidate the complete selection after the last await.
       const current = await store.load(); check()
-      if (list.some(id => !current.items.some(item => item.id === id && !item.missing && item.status === 'active'))) {
+      const byId = new Map(current.items.map(item => [item.id, item]))
+      if (items.some(prior => {
+        const item = byId.get(prior!.id)
+        return !item || item.missing || item.status !== 'active' || (isFileProposal(prior) &&
+          (item.slide?.markdown !== prior.slide.markdown || JSON.stringify(item.slide?.fileProposal) !== JSON.stringify(prior.slide.fileProposal)))
+      })) {
         throw new Error('An item is no longer available. Nothing was inserted.')
       }
       return { entries }

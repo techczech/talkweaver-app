@@ -983,6 +983,7 @@ export function mountRecUi(controller: RecorderController, layered = false): voi
     else if (st === 'paused') controller.resume()
   }
   window.addEventListener('keydown', (e: KeyboardEvent) => {
+    if (document.documentElement.hasAttribute('data-tw-look-ahead')) return
     if (document.querySelector('.twrec-close-modal')) return
     const t = e.target
     if (t instanceof HTMLElement && t.matches('input, textarea, select, [contenteditable="true"]')) return

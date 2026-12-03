@@ -6,7 +6,7 @@
    pressed while on), "…" More, a divider and the edit pencil on the right. Controls are 32px
    high (Skip next 32px square), labels 14px, icons 16px (the chrome type scale, ADR-0031 §5). The More menu opens upward
    and takes the top-bar menus' card and item styles (presenter-top-menus.css).
-   When the row runs short, fitBottomBar() makes the mode buttons and then the tools icon-only. */
+   When the row runs short, fitBottomBar() compacts Look ahead before dropping mode and tool labels. */
 .presenter-root { padding-left: 12px; padding-right: 12px; }
 #presenterBottomBar {
   display: flex;
@@ -81,7 +81,10 @@
 #presenterBottomBar .tw-menu .tw-mi:has(.tw-mi-sub) { padding-top: 7px; padding-bottom: 7px; }
 #presenterBottomBar .tw-menu .tw-mi:disabled { cursor: default; }
 
-/* Collapse steps (fitBottomBar). */
+/* Collapse steps (fitBottomBar). Save space on Look ahead before hiding the right-hand labels. */
+#presenterBottomBar.n1 :where(#outlineBtn, .tw-nav-tool, .tw-nav-mode) { padding-inline: 9px; }
+#presenterBottomBar.n1 #presenterLookAhead { width: 32px; padding: 0; }
+#presenterBottomBar.n1 #presenterLookAhead > .tw-btn-label { display: none; }
 #presenterBottomBar.n2 .tw-nav-mode,
 #presenterBottomBar.n3 .tw-nav-tool { width: 32px; padding: 0; }
 #presenterBottomBar.n2 .tw-nav-mode > .tw-btn-label,

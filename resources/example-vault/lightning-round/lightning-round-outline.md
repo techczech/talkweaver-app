@@ -16,7 +16,7 @@ Open the presenter and audience from the start with <kbd>F5</kbd>, or from this 
 
 > **Try it.** In presenter view, <kbd>F5</kbd> opens the audience window, <kbd>⌘E</kbd> goes back to the slide in the editor, <kbd>⌘R</kbd> brings in edits. <kbd>⌘⇧P</kbd> opens All commands, which lists every presenter command, key or no key.
 
-> **Try it.** Press <kbd>→</kbd> for the next slide, <kbd>←</kbd> to go back, and <kbd>O</kbd> for the outline.
+> **Try it.** <kbd>→</kbd> next, <kbd>←</kbd> back, <kbd>O</kbd> Outline, <kbd>⇧O</kbd> Look ahead.
 
 :::notes
 Open the presenter, step through, then show the outline.
@@ -82,7 +82,7 @@ These notes are only for you. The audience never sees them. Read the first line,
 ## 07 Share
 {id=07-share}
 
-> **Try it.** In All commands (<kbd>⌘⇧P</kbd>): **Share: handout** and **Share: HTML presentation** make files and show them in Finder. **Share: publish to Cloudflare Pages…** puts the handout online; **Share: for comments…** opens a sheet to share the talk for comments. **Animated video…** prepares a recorded Run for video creation.
+> **Try it.** In All commands (<kbd>⌘⇧P</kbd>): **Share: handout** and **Share: HTML presentation** make files and show them in Finder. **Share: publish to Cloudflare Pages…** puts the handout online and copies its link. **Copy handout link** copies it again. **Share: for comments…** opens a sheet to share the talk for comments. **Animated video…** prepares a recorded Run for video creation.
 
 :::notes
 Thank the room and say where the handout is.

@@ -1,3 +1,4 @@
+import { displayWebAddress } from '../../compiler/scripts/lib/address-display.mjs'
 // The Published pages list as a pure model (work-files-and-sessions ticket 22; locked mockup S8).
 // Every open vault's published Runs and talk handouts go in, with the site folder's listing on this
 // computer and the time now; the rows come out, Run pages first, then Talk handouts. No Electron, no fs,
@@ -133,7 +134,7 @@ export const PAGE_NOT_HERE = 'The copy of the site on this computer does not hav
 
 /** The link as the list shows it: no scheme, no trailing slash. */
 export function shownLink(url: string): string {
-  return url.trim().replace(/^[a-z][a-z0-9+.-]*:\/\//i, '').replace(/\/+$/, '')
+  return displayWebAddress(url)
 }
 
 function siteState(folder: PageFolder, site: SiteListing): PageOnSite {

@@ -121,7 +121,8 @@ function slide(value: unknown): SlideState | null {
   const parsed = parsePresenterMessage(JSON.stringify({ ...value, type: 'slide.publish' }))
   if (parsed?.type !== 'slide.publish') return null
   return { slideId: parsed.slideId, reveal: parsed.reveal, focus: parsed.focus,
-    ...(parsed.lightbox ? { lightbox: parsed.lightbox } : {}), ...(parsed.talkQr ? { talkQr: true } : {}) }
+    ...(parsed.lightbox ? { lightbox: parsed.lightbox } : {}), ...(parsed.talkQr ? { talkQr: true } : {}),
+    ...(parsed.quickPollId ? { quickPollId: parsed.quickPollId } : {}) }
 }
 export function parseRecoveryClientMessage(value: string): RecoveryClientMessage | null {
   try {

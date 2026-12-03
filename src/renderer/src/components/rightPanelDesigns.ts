@@ -8,24 +8,25 @@ import { listLayoutCandidates, type LayoutPreviewCheck } from '../../../shared/l
 import type { ListLayoutStructure } from '../../../shared/list-layout-structure'
 import type { InspectorBindingModel, InspectorModel } from './inspectorModel'
 import { clearLineIcon, lineIconState } from '../../../shared/icon-verbs'
-import { readOutlineSlides } from '../../../shared/feedback-accept'
+import { readOutlineSlides, type OutlineSlides } from '../../../shared/feedback-accept'
 import { reportTriggerMergeWarnings } from '../../../shared/trigger-line'
 import { defaultTitlePlacementForLayout } from '../../../shared/deck-frame'
 import { parseHeadingAttrs } from '../../../../compiler/scripts/lib/02-triggers-layout.mjs'
 import { tableStyle } from '../../../../compiler/scripts/lib/table-markup.mjs'
 
 export type PanelEdit = { layout?: string; options?: readonly LayoutOptionChoice[]; reset?: readonly string[]; clearRow?: boolean; structure?: ListLayoutStructure }
-export type Design = PanelEdit & { label: string; why?: string; unavailable?: string; ariaDisabled?: boolean; current?: boolean; reapply?: boolean; check?: LayoutPreviewCheck; preferredQuote?: boolean }
+export type Design = PanelEdit & { label: string; why?: string; unavailable?: string; ariaDisabled?: boolean; current?: boolean; reapply?: boolean; check?: LayoutPreviewCheck; preferredQuote?: boolean; titlePlacement?: boolean }
 
-const LIST_VARIANTS = new Set(['Title and points', 'Numbered', 'Numbers in boxes', 'Title at the side', 'Name beside points'])
+const LIST_VARIANTS = new Set(['Title and points', 'Numbered', 'Numbers in boxes', 'Name beside points'])
 const ICON_VARIANTS = new Set(['Icon list', 'Icon boxes', 'Logo list', 'Logo boxes', 'Row of icons', 'Icon bands + picture'])
-const MAIN_POINT_DESIGNS = new Set(['Title and points', 'Numbered', 'Title at the side', 'Icon list', 'Icon boxes', 'Logo boxes', 'Row of icons'])
+const MAIN_POINT_DESIGNS = new Set(['Title and points', 'Numbered', 'Icon list', 'Icon boxes', 'Logo boxes', 'Row of icons'])
 const CARD_TYPES = new Set(['cards', 'grid', '2col', '3col', 'columns', 'smartart', 'contrast', 'compare'])
 const GRAPHIC_TYPES = new Set(['chart', 'barchart', 'piechart', 'linechart', 'equation', 'stats', 'sigmoid',
   'flow', 'process', 'steps', 'pyramid', 'cycle', 'orgchart', 'conceptmap', 'system-map', 'mindmap', 'timeline', 'timetable'])
 
 function designFamily(design: Design): string {
   const layout = design.layout
+  if (design.titlePlacement) return 'Title placement'
   if (design.label === 'Quote' || layout === 'quote' || layout === 'image-quote') return 'Quote'
   if (ICON_VARIANTS.has(design.label) || layout === 'iconrow') return 'Icons and logos'
   if (LIST_VARIANTS.has(design.label) || layout === 'list' || layout === 'stmt-list') return 'Lists'
@@ -169,7 +170,7 @@ export const OWN_LABELS: Readonly<Record<string, string>> = {
 }
 
 export function designsFor(text: string, slide: SlideRef, row: ProjectionRow, model: InspectorModel,
-  hasLogos: boolean, pictureSide: PictureSide | null, trigger: string): Design[] {
+  hasLogos: boolean, pictureSide: PictureSide | null, trigger: string, read: OutlineSlides): Design[] {
   const layout = row.has_table && !model.layoutName ? 'table' : model.layoutName ?? 'list'
   const tokens = model.selectedTokens
   const targetTitles = new Map<string, string>()
@@ -195,11 +196,11 @@ export function designsFor(text: string, slide: SlideRef, row: ProjectionRow, mo
     }]
   }
   const own = model.board ? 'Board' : tokens['poll-type']?.startsWith('poll=') ? 'Poll' : DESIGN_PAGES[layout]
-  const shape = layout === 'quote' ? undefined : readSlideShape(text, slide)
+  const shape = layout === 'quote' ? undefined : readSlideShape(text, slide, read)
   const quote: Design[] = shape?.quotes
     ? [{ label: 'Quote', layout: 'quote', why: 'This slide contains a quotation', preferredQuote: shape.fullQuotation }] : []
   const candidates = !model.board && !tokens['poll-type'] && layout !== 'carousel'
-    ? listLayoutCandidates(text, slide, hasLogos) : null
+    ? listLayoutCandidates(text, slide, hasLogos, read) : null
   if (own && !candidates && layout !== 'carousel') return [
     { label: own, why: 'What this slide is now', current: true },
     ...quote,
@@ -212,6 +213,27 @@ export function designsFor(text: string, slide: SlideRef, row: ProjectionRow, mo
   if (!(row.has_design_content ?? (row.bullet_count || row.image_count || row.has_table))) return []
 
   const hasPicture = row.image_count > 0
+  const keepPlacement = (target: string): LayoutOptionChoice[] => {
+    const where = row.title_layout
+    if (target === layout || tokens['title-placement'] || inheritedTitle(target) === where) return []
+    if (where === 'left') return titlePlace('side')
+    return where === 'top' || where === 'hidden' ? titlePlace(where) : []
+  }
+  const titleDesigns: Design[] = (candidates || (isPointListLayout(layout) && row.bullet_count > 0))
+    ? (['top', 'side'] as const).map(where => {
+      const requested = where === 'side' ? 'left' : 'top'
+      const inherits = inheritedTitle(layout) === requested
+      const unavailable = where === 'side' && layout === 'iconrow' && row.title_layout !== 'left'
+        ? 'The points need the full width to keep their arrangement' : undefined
+      return {
+        label: where === 'top' ? 'Title on top' : 'Title at the side',
+        titlePlacement: true,
+        current: row.title_layout === requested,
+        unavailable,
+        reapply: inherits && TITLE_PLACEMENT_GROUPS.some(group => tokens[group]),
+        ...(inherits ? { reset: TITLE_PLACEMENT_GROUPS } : { options: titlePlace(where) })
+      }
+    }) : []
   const pictureAbove: Design = {
     label: 'Picture above', why: 'A wide picture, points in a row',
     ...(layout === 'iconrow' ? {} : { layout: 'iconrow' }),
@@ -222,15 +244,14 @@ export function designsFor(text: string, slide: SlideRef, row: ProjectionRow, mo
   const form = tokens['iconlist-variant'] || (row.bullet_count > 3 ? 'iconlist=list' : 'iconlist=boxes')
   const unpinnedListStyle = (style: string): string => style === 'plainlist' && row.has_pinned_point_icons ? style
     : (style === 'plainlist' ? '' : style) === model.deckListStyle ? '' : style
-  const points = (style: string, variant = '', where: 'top' | 'side' = 'top', side = 'image=right'): PanelEdit => ({
+  const points = (style: string, variant = '', side = 'image=right'): PanelEdit => ({
     ...(layout !== 'list' ? { layout: 'list' } : {}),
-    options: [...placement(where, 'list'), option('list-style', unpinnedListStyle(style)), option('iconlist-variant', variant),
+    options: [...keepPlacement('list'), option('list-style', unpinnedListStyle(style)), option('iconlist-variant', variant),
       ...(hasPicture ? [option('media-placement', side)] : [])]
   })
-  const list = (label: string, why: string, style: string, variant = '', where: 'top' | 'side' = 'top', side = 'image=right'): Design => ({
-    label, why, ...points(style, variant, where, side),
+  const list = (label: string, why: string, style: string, variant = '', side = 'image=right'): Design => ({
+    label, why, ...points(style, variant, side),
     current: isPointListLayout(layout) &&
-      (where === 'side' ? row.title_layout === 'left' : row.title_layout === 'top') &&
       (listStyle === style || (style === 'plainlist' && !listStyle)) && (!variant || form === variant) &&
       (!hasPicture || (pictureSide !== null && `image=${pictureSide}` === side))
   })
@@ -245,41 +266,43 @@ export function designsFor(text: string, slide: SlideRef, row: ProjectionRow, mo
     ...(row.bullet_count > 1 || iconBoxes.current ? [iconBoxes] : []),
     list(POINT_DESIGN_NAMES.iconlist, 'An icon beside each point', 'iconlist', 'iconlist=list'),
     ...(hasPicture ? [
-      list('Picture on the left', 'Picture first, then points', 'iconlist', 'iconlist=list', 'top', 'image=left'),
+      list('Picture on the left', 'Picture first, then points', 'iconlist', 'iconlist=list', 'image=left'),
       ...(row.bullet_count > 0 || layout === 'iconrow' ? [pictureAbove] : [])
     ] : []),
     list(POINT_DESIGN_NAMES.numbered, 'When the order matters', 'numbered', 'iconlist=list'),
     list('Numbers in boxes', 'One numbered box per point', 'numbered', 'iconlist=boxes'),
-    ...(!hasPicture ? [{ label: 'Row of icons', why: 'Light, no boxes', layout: 'iconrow', current: layout === 'iconrow' }] : []),
-    list('Title at the side', 'A coloured panel for the title', 'plainlist', '', 'side')
+    ...(!hasPicture ? [{ label: 'Row of icons', why: 'Light, no boxes', layout: 'iconrow', options: placement('top', 'iconrow'), current: layout === 'iconrow' }] : [])
   ]
   if (candidates) {
     const byName = new Map(designs.map(design => [design.label, design]))
-    const pointChecks: Record<string, { layout: string; selector?: string; title?: 'top' | 'left' }> = {
-      'Title and points': { layout: 'list', selector: '.fl-plain', title: 'top' },
-      'Icon boxes': { layout: 'list', selector: '.fl-cards:not(.fl-numbered)', title: 'top' },
-      'Icon list': { layout: 'list', selector: '.fl-iconlist-list', title: 'top' },
-      'Icon bands + picture': { layout: 'list', selector: '.fl-cards:not(.fl-numbered)', title: 'top' },
-      'Picture on the left': { layout: 'list', selector: '.fl-iconlist-list', title: 'top' },
+    const pointChecks: Record<string, { layout: string; selector?: string }> = {
+      'Title and points': { layout: 'list', selector: '.fl-plain' },
+      'Icon boxes': { layout: 'list', selector: '.fl-cards:not(.fl-numbered)' },
+      'Icon list': { layout: 'list', selector: '.fl-iconlist-list' },
+      'Icon bands + picture': { layout: 'list', selector: '.fl-cards:not(.fl-numbered)' },
+      'Picture on the left': { layout: 'list', selector: '.fl-iconlist-list' },
       'Picture above': { layout: 'iconrow' },
-      'Logo list': { layout: 'list', selector: '.feature-list:not(.fl-plain)' },
+      'Logo list': { layout: 'list', selector: '.fl-iconlist-list:not(.fl-numbered)' },
       'Logo boxes': { layout: 'list', selector: '.fl-cards:not(.fl-numbered)' },
-      Numbered: { layout: 'list', selector: '.fl-numbered', title: 'top' },
-      'Numbers in boxes': { layout: 'list', selector: '.fl-numbered.fl-cards', title: 'top' },
-      'Title at the side': { layout: 'list', selector: '.fl-plain', title: 'left' }
+      Numbered: { layout: 'list', selector: '.fl-numbered' },
+      'Numbers in boxes': { layout: 'list', selector: '.fl-numbered.fl-cards' }
     }
     const words = candidates[0].check.words
     const refusals = new Map(candidates.filter(candidate => candidate.reason).map(candidate => [candidate.label, candidate.reason]))
-    const inherited = designs.filter(design => pointChecks[design.label]).map(design => ({
+    const inherited = designs.filter(design => pointChecks[design.label] || design.layout === 'iconrow').map(design => ({
       ...design, unavailable: design.current ? undefined : refusals.get(design.label),
-      check: design.current || refusals.has(design.label) ? undefined : { ...pointChecks[design.label], words }
+      check: design.current || refusals.has(design.label) ? undefined : { ...(pointChecks[design.label] ?? { layout: 'iconrow', selector: '.icon-row,.iconrow' }), words }
     }))
     const other = candidates.flatMap((candidate): Design[] => {
-      if ((byName.has(candidate.label) && candidate.layout !== 'iconrow') || candidate.layout === 'plainlist') return []
+      if (byName.has(candidate.label) || candidate.layout === 'plainlist') return []
       const current = candidate.layout === layout && !candidate.structure && !candidate.reason
         && (candidate.options ?? []).every(choice => choice.token === (tokens[choice.group] ?? ''))
         && (candidate.layout !== 'annotated' || listStyle === 'annotated')
-      return [{ label: candidate.label, layout: candidate.layout, options: candidate.options,
+      const target = candidate.check.layout ?? candidate.layout
+      const options = candidate.check.title ? candidate.options : [
+        ...(candidate.options ?? []), ...(target === 'iconrow' ? placement('top', target) : keepPlacement(target))
+      ]
+      return [{ label: candidate.label, layout: candidate.layout, options,
         structure: candidate.structure, why: candidate.whatChanges, current, unavailable: candidate.reason,
         check: current || candidate.reason ? undefined : candidate.check }]
     })
@@ -291,11 +314,11 @@ export function designsFor(text: string, slide: SlideRef, row: ProjectionRow, mo
       if (existing) all.splice(all.indexOf(existing), 1)
       all.unshift({ label, why: 'What this slide is now', current: true })
     }
-    return all
+    return [...all, ...titleDesigns]
   }
 
-  const fits = canTakeAllLayouts(text, slide)
-  const suggested = suggestLayouts(text, slide)
+  const fits = canTakeAllLayouts(text, slide, read)
+  const suggested = suggestLayouts(text, slide, read)
   const represented = new Set(['list', 'numbered', 'iconlist', 'iconrow', 'logolist', ...(quote.length ? ['quote'] : [])])
   for (const candidate of suggested) {
     if (represented.has(candidate.layout)) continue
@@ -313,7 +336,7 @@ export function designsFor(text: string, slide: SlideRef, row: ProjectionRow, mo
     }
   }
   if (!hasLogos) designs.push({ label: 'Logo list', unavailable: 'No names with a known logo' })
-  return designs
+  return [...designs, ...titleDesigns]
 }
 
 export function pageForBinding(binding: InspectorBindingModel, own: string | undefined, table: boolean): string {

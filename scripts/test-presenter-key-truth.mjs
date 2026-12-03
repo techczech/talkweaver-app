@@ -47,7 +47,7 @@ function sourceRegion(source, from, to, { skipBlocks = [] } = {}) {
   return text
 }
 const PRESENTER_KEY_REGIONS = [
-  ['template handleKey', presenterTemplate, 'function handleKey(event) {', 'else if (isPresenter) return;', { skipBlocks: ['if (isAudience) {'] }],
+  ['template handleKey', presenterTemplate, 'function handleKey(event) {', 'else if (isPresenter) return;', { skipBlocks: ['if (audienceLookRoomLocked()) {', 'if (isAudience) {'] }],
   ['template isTalkQrKey', presenterTemplate, 'function isTalkQrKey(event) {', '\n  }'],
   ['template paletteKey', presenterTemplate, 'function paletteKey(event) {', '\n  }'],
   // ⌘V is the system paste: the presenter binds the paste event, not a key.
@@ -61,9 +61,10 @@ const PRESENTER_KEY_REGIONS = [
   // the template's own (no preload needed).
   ['template board panel', readFileSync(join(root, 'compiler/assets/runtime/board-panel.js'), 'utf8'), 'function boardUndoKey(event) {', '\n  return {']
 ]
-const KEY_COMPARISON = /event\.key\.toLowerCase\(\) === 'i'|\b(?:key|code|e\.key|event\.key|event\.code|input\.key)(?:\.toLowerCase\(\))?\s*[!=]==\s*['"]|\.test\((?:key|e\.key|event\.key)\)|new Set\(\[\s*["']|(?<!function )isTalkQrKey\(event\)|presenterShortcutMatches\(event,|addEventListener\('paste'/
+const KEY_COMPARISON = /event\.key\.toLowerCase\(\) === 'i'|\b(?:key|code|e\.key|event\.key|event\.code|input\.key)(?:\.toLowerCase\(\))?\s*[!=]==\s*['"]|\.test\((?:key|e\.key|event\.key)\)|new Set\(\[\s*["']|(?<!function )(?:isTalkQrKey|matchesLookAheadShortcut)\(event\)|presenterShortcutMatches\(event,|addEventListener\('paste'/
 // [region, line pattern, registry ids]. An empty id list needs `!isPresenter` in the line.
 const PRESENTER_KEY_CLAIMS = [
+  ['template handleKey', /matchesLookAheadShortcut\(event\)/, ['presenter.look-ahead']],
   ['template handleKey', /presenterShortcutMatches\(event, 'presenter\.command-palette'\)/, ['presenter.command-palette']],
   ['template handleKey', /presenterShortcutMatches\(event, 'presenter\.instant-compose'\)/, ['presenter.instant-compose']],
   ['template handleKey', /event\.key === ["']Escape["']/, ['presenter.close']],

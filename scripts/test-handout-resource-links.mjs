@@ -24,7 +24,7 @@ test('resources preserve order and exact URLs; later authored labels upgrade onl
 
 test('fallbacks describe URLs deterministically; metadata titles and video sources are included', () => {
   const links = collectTalkLinks([row('<iframe data-src="https://www.example.org/path/page?q=x" title="https://www.example.org/path/page?q=x"></iframe><iframe data-embed-url="https://other.test/" title="Existing page title"></iframe><video src="https://media.test/clip.mp4?x=1#t=2"></video><a href="https://bare.test/">https://bare.test/</a>')]);
-  assert.deepEqual(labels(links), ['example.org/path/page', 'Existing page title', 'Video: media.test/clip.mp4', 'bare.test']);
+  assert.deepEqual(labels(links), ['www.example.org/path/page?q=x', 'Existing page title', 'Video: media.test/clip.mp4?x=1#t=2', 'bare.test']);
 });
 
 test('section runs use divider titles, keep intro and repeated runs, and stay flat without sections', () => {

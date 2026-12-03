@@ -1,3 +1,7 @@
+import { handoutAddressLabel } from '../../../shared/publish-status'
+import { handoutLinkFromOutline } from '../../../shared/venue-screen-link'
+import { copyLink, linkCopyMessage } from '../lib/copy-link'
+import { notify } from '../lib/notify'
 // The talk-wide design settings and the identity fields, as the Talk tab of the right sidebar draws them (house rule R11: they
 // were a modal, "Talk design"; the modal is gone and the command ids open the tab). Details = TALK_DETAILS_KEYS, Design = the rest.
 import { useEffect, useMemo, useState } from 'react'
@@ -33,6 +37,7 @@ function haystack(groupLabel: string, field: SurfaceFieldModel): string {
 }
 
 export default function DeckDesignPanel({ outlineContent, metadata, onSave, page }: Props) {
+  const handoutUrl = page === 'details' ? handoutLinkFromOutline(outlineContent) : null
   const [query, setQuery] = useState('')
   const [appDefaults, setAppDefaults] = useState<MetadataDefaults>({})
   useEffect(() => { void ensureMetadataDefaults().then(setAppDefaults).catch(() => {}) }, [])
@@ -128,6 +133,16 @@ export default function DeckDesignPanel({ outlineContent, metadata, onSave, page
           {hasDetails && (
             <div data-talk-section="details">
               <h2 style={S.sectionTitle}>Details</h2>
+              {handoutUrl && <section style={S.group} aria-label="Published handout">
+                <h3 style={S.groupTitle}>Handout</h3>
+                <a href={handoutUrl} style={{ overflowWrap: 'anywhere' }} onClick={event => {
+                  event.preventDefault()
+                  void window.tw.shell.openExternal(handoutUrl)
+                }}>{handoutAddressLabel(handoutUrl)}</a>{' '}
+                <button type="button" className="tw-btn tw-btn--sm" onClick={() => {
+                  void copyLink(handoutUrl).then(copied => notify(linkCopyMessage(copied), copied ? 'success' : 'warning'))
+                }}>Copy link</button>
+              </section>}
               {detailGroups.map(({ group, fields }) => groupBlock(group, fields))}
             </div>
           )}

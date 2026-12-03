@@ -214,6 +214,22 @@ try {
       await image.decode()
     })))
   }
+  const inspectorPane = page.locator('.tw-inspector-pane')
+  const decodeVisibleDesignPictures = () => page.waitForFunction(async () => {
+    const pane = document.querySelector('.tw-inspector-pane')
+    if (!pane) return false
+    const bounds = pane.getBoundingClientRect()
+    const tiles = [...pane.querySelectorAll('.tw-right-designs .tw-right-picture')].filter(tile => {
+      const rect = tile.getBoundingClientRect()
+      return rect.width > 0 && rect.height > 0 && rect.left < bounds.right && rect.right > bounds.left &&
+        rect.top < bounds.bottom && rect.bottom > bounds.top
+    })
+    if (!tiles.length) return false
+    const pictures = tiles.map(tile => tile.querySelector('img'))
+    if (pictures.some(img => !img?.complete || !img.naturalWidth) ||
+        tiles.some(tile => tile.querySelector('.tw-right-picture-loading'))) return false
+    return Promise.all(pictures.map(img => img.decode())).then(() => true, () => false)
+  })
   const checkBadge = async (scope, label, dark, expected = 'Reveal on', pointer = 'none') => {
     const element = page.locator(scope).locator(badge).first()
     await element.waitFor()
@@ -282,10 +298,24 @@ try {
       await checkBadge('.tw-inspector-stage', 'right-panel preview', dark)
       // The Inspector's own pane scrolls. Scrolling the tile into view can also scroll
       // the ancestors that clip the pane, which is not an interaction Studio offers.
-      await page.locator('.tw-inspector-pane').evaluate(pane => { pane.scrollTop = 0 })
+      await inspectorPane.evaluate(pane => { pane.scrollTop = 0 })
       await checkBadge('.tw-right-picture-frame', 'design tile', dark, 'Reveal on · 3 steps')
-      await decodePictures('.tw-right-designs .tw-right-picture-frame img', 2)
+      await decodeVisibleDesignPictures()
       await screenshot(look + '-inspector-sidebar')
+      await inspectorPane.evaluate(pane => {
+        pane.scrollTop = pane.scrollHeight
+        // Controls below the gallery can put every tile above the pane at the bottom.
+        // Keep the last design row in the pane so the decode check exercises lazy loading.
+        const last = [...pane.querySelectorAll('.tw-right-designs .tw-right-picture')].at(-1)
+        const bounds = pane.getBoundingClientRect()
+        const rect = last?.getBoundingClientRect()
+        if (rect && rect.bottom <= bounds.top) pane.scrollTop += rect.bottom - bounds.bottom
+      })
+      try {
+        await decodeVisibleDesignPictures()
+      } finally {
+        await inspectorPane.evaluate(pane => { pane.scrollTop = 0 })
+      }
       const sidebarToggle = page.getByTestId('sidebar-toggle')
       const pinned = page.locator('.tw-structure-pinned')
       assert.equal(await pinned.count(), 0, 'the open Inspector gives the sidebar space for its slide list')
@@ -339,7 +369,7 @@ try {
       await slide.locator('.slide.active[data-id="about"] [data-mode-state="full"]').first().waitFor()
       assert.equal(await visibleCount(slide, 'full'), 3, 'Slide view is fully revealed after stepping Inspector')
       await checkBadge('.workspace-slide-stage', 'Slide view', dark, 'Reveal on · 3 steps', 'auto')
-      await decodePictures('.tw-right-designs .tw-right-picture-frame img', 4)
+      await decodeVisibleDesignPictures()
       const listDesign = page.locator('.tw-right-designs .tw-right-picture[aria-pressed="true"]')
       assert.equal(await listDesign.locator(badge).textContent(), 'Reveal on · 3 steps')
       await screenshot(look + '-slide')

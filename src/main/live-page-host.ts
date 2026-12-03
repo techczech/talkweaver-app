@@ -44,6 +44,8 @@ import {
 } from './live-page-policy.ts'
 import { localAddressRequestListener } from './local-address-filter.ts'
 import { pageScrollFollower } from './page-scroll-follow.ts'
+import type { IpcMainEvent, WebContents } from 'electron'
+import { PRESENT_PAGE_ACTIVITY } from '../shared/present-page-activity.ts'
 import type { Parameters as DeviceEmulation } from 'electron'
 import { captureWholePage, READ_SCROLL, scrollFraction, scrollToScript, WHOLE_PAGE_TEXT, type CdpDebugger } from './live-page-whole-capture.ts'
 import type { LivePageSavedViews } from './live-page-saved-views.ts'
@@ -213,6 +215,8 @@ export type DeckWindow = {
   contentView: { addChildView(view: LiveView): void; removeChildView(view: LiveView): void }
   webContents: {
     readonly id: number
+    readonly ipc?: WebContents['ipc']
+    readonly mainFrame?: WebContents['mainFrame']
     isDestroyed(): boolean
     executeJavaScript(code: string, userGesture?: boolean): Promise<unknown>
     focus(): void
@@ -347,6 +351,8 @@ export function createLivePageHost(deck: DeckWindow, role: LivePageRole, deps: L
   const deckId = deck.webContents.id
   let disposed = false
   let polling = false
+  let pollEpoch = 0
+  let pollHandle: unknown = null
   let record: ViewRecord | null = null
   let session: LivePageSession | null = null
   let partition = ''
@@ -918,21 +924,39 @@ export function createLivePageHost(deck: DeckWindow, role: LivePageRole, deps: L
   const tick = (): void => {
     if (disposed || polling) return
     if (!deckAlive()) { host.dispose(); return }
+    const epoch = pollEpoch
     polling = true
     deck.webContents.executeJavaScript(SLOT_SCRIPT, false).then(
-      (value) => { polling = false; apply(value) },
+      (value) => {
+        polling = false
+        if (disposed || pollEpoch !== epoch) return
+        // Keep the audience's existing schedule. The presenter preload wakes its
+        // host when a native page can appear again.
+        if (value === false && role === 'presenter' && deck.webContents.ipc) pausePolling()
+        apply(value)
+      },
       () => { polling = false }
     )
   }
-  const pollHandle = timers.setInterval(tick, LIVE_PAGE_POLL_MS)
 
   // The deck page itself reloaded (⌘R refresh, rebuild) or crashed: its slot is gone.
   const onDeckNavigation = (details: { isMainFrame?: boolean; isSameDocument?: boolean } | undefined, _url?: string, inPlace?: boolean, isMainFrame?: boolean): void => {
     const main = details?.isMainFrame ?? isMainFrame
     const same = details?.isSameDocument ?? inPlace
-    if (main && !same) { if (freeze) endFreeze('the deck reloaded'); closeView('the deck reloaded'); failed = null; lastReport = null; lastReloadSeq = null; lastStateKey = ''; viewsSlot = null; viewsTold = ''; lastFreezeSeq = null; audienceAt = null }
+    if (!main || same) return
+    pollEpoch++
+    if (freeze) endFreeze('the deck reloaded')
+    closeView('the deck reloaded')
+    failed = null
+    lastReport = null
+    lastReloadSeq = null
+    lastStateKey = ''
+    viewsSlot = null
+    viewsTold = ''
+    lastFreezeSeq = null
+    audienceAt = null
   }
-  const onDeckGone = (): void => { closeView('the deck crashed'); lastStateKey = '' }
+  const onDeckGone = (): void => { pollEpoch++; closeView('the deck crashed'); lastStateKey = '' }
   deck.webContents.on('did-start-navigation', onDeckNavigation)
   deck.webContents.on('render-process-gone', onDeckGone)
 
@@ -957,6 +981,27 @@ export function createLivePageHost(deck: DeckWindow, role: LivePageRole, deps: L
     })
   }
 
+  const stopFollowing = (): void => {
+    if (followHandle === null) return
+    timers.clearInterval(followHandle)
+    followHandle = null
+  }
+  const pausePolling = (): void => {
+    if (pollHandle !== null) timers.clearInterval(pollHandle)
+    pollHandle = null
+    stopFollowing()
+  }
+  const startPolling = (): void => {
+    if (disposed) return
+    if (pollHandle === null) pollHandle = timers.setInterval(tick, LIVE_PAGE_POLL_MS)
+    if (role === 'presenter' && partner && followHandle === null) followHandle = timers.setInterval(followTick, LIVE_PAGE_FOLLOW_MS)
+  }
+  const onActivityChanged = (event: IpcMainEvent): void => {
+    if (!event.senderFrame || deck.webContents.isDestroyed() || event.senderFrame !== deck.webContents.mainFrame) return
+    pollEpoch++
+    startPolling()
+  }
+
   const host: LivePageHost = {
     role,
     deckId,
@@ -966,12 +1011,12 @@ export function createLivePageHost(deck: DeckWindow, role: LivePageRole, deps: L
       followScroll = pageScrollFollower(timers)
       galleryKey = '' // the new audience copy is told the presenter's gallery choice on the next poll
       audience._setPartner(host)
-      if (!followHandle) followHandle = timers.setInterval(followTick, LIVE_PAGE_FOLLOW_MS)
+      if (pollHandle !== null) startPolling()
       return () => {
         try { audience._setPartner(null) } catch { /* gone */ }
         if (partner !== audience) return
         partner = null
-        if (followHandle) { timers.clearInterval(followHandle); followHandle = null }
+        stopFollowing()
       }
     },
     inspect() {
@@ -987,10 +1032,11 @@ export function createLivePageHost(deck: DeckWindow, role: LivePageRole, deps: L
       if (disposed) return
       disposed = true
       hosts.delete(host)
-      timers.clearInterval(pollHandle)
-      if (followHandle) { timers.clearInterval(followHandle); followHandle = null }
+      pausePolling()
       if (freeze) endFreeze('the deck window closed')
       closeView('the deck window closed')
+      try { deck.webContents.ipc?.removeListener(PRESENT_PAGE_ACTIVITY, onActivityChanged) } catch { /* gone */ }
+      try { deck.webContents.removeListener('did-finish-load', startPolling) } catch { /* gone */ }
       try { deck.webContents.removeListener('did-start-navigation', onDeckNavigation) } catch { /* gone */ }
       try { deck.webContents.removeListener('render-process-gone', onDeckGone) } catch { /* gone */ }
       const s = session
@@ -1062,6 +1108,9 @@ export function createLivePageHost(deck: DeckWindow, role: LivePageRole, deps: L
     _audienceLost() { if (freeze?.audience) endFreeze('the audience window changed', freeze.phase === 'frozen' ? FREEZE_TEXT.audienceLeft : FREEZE_TEXT.failed) },
     refreshSavedViews
   }
+  deck.webContents.ipc?.on(PRESENT_PAGE_ACTIVITY, onActivityChanged)
+  deck.webContents.on('did-finish-load', startPolling)
+  startPolling()
   hosts.add(host)
   deck.once('closed', () => host.dispose())
   return host

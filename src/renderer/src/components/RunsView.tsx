@@ -1,3 +1,4 @@
+import { copyLink, linkCopyMessage } from '../lib/copy-link'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { CalendarDays, CalendarPlus, Inbox, Mic, Radio, RefreshCw, Search, Settings, SlidersHorizontal, X } from 'lucide-react'
 import type { RecordingSession } from '../../../preload/index'
@@ -136,7 +137,7 @@ export function RunsView({ run, onSelect, planPending, onPlanHandled, resultsReq
 
   // The selected Run's page: how its work files read, a notice for an action that did not go through, and the plan sheet.
   const [files, setFiles] = useState<{ key: string; pre?: WorkFileState; post?: WorkFileState } | null>(null)
-  const [notice, setNotice] = useState<{ key: string; text: string } | null>(null)
+  const [notice, setNotice] = useState<{ key: string; text: string; copyUrl?: string } | null>(null)
   const [busy, setBusy] = useState(false)
   const [publishing, setPublishing] = useState<ReadonlySet<string>>(new Set())
   const [qr, setQr] = useState<{ url: string; svg: string } | null>(null)
@@ -210,7 +211,7 @@ export function RunsView({ run, onSelect, planPending, onPlanHandled, resultsReq
     return () => window.removeEventListener('focus', again)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [runKey, loadFiles])
-  const say = (text: string): void => { if (runKey) setNotice({ key: runKey, text }) }
+  const say = (text: string, copyUrl?: string): void => { if (runKey) setNotice({ key: runKey, text, copyUrl }) }
 
   const openPlanner = useCallback(async (): Promise<void> => {
     let handouts
@@ -285,10 +286,9 @@ export function RunsView({ run, onSelect, planPending, onPlanHandled, resultsReq
             say(result.notReady.title)
           } else if (!result.success) say(result.error === 'run-not-found' ? 'That Run is no longer there.' : result.error ?? 'Publishing did not finish.')
           else {
-            const address = result.url ? handoutAddressLabel(result.url) : undefined
-            const fallback = address && address !== result.url ? `Published: ${address}` : undefined
-            const notice = [fallback, result.warning || result.liveNotice].filter(Boolean).join(' ')
-            if (notice) say(notice)
+            const address = result.url ? `Published: ${handoutAddressLabel(result.url)}` : 'Handout published.'
+            const copied = result.url ? linkCopyMessage(result.linkCopied === true) : ''
+            say([address, copied, result.warning, result.liveNotice].filter(Boolean).join(' · '), result.url)
           }
         } finally {
           setPublishing((current) => { const next = new Set(current); next.delete(key); return next })
@@ -298,7 +298,7 @@ export function RunsView({ run, onSelect, planPending, onPlanHandled, resultsReq
     } catch { say('That did not go through. Try again.') }
     finally { setBusy(false) }
   }
-  const copy = (url: string): void => { void navigator.clipboard?.writeText(url).catch(() => say('The link could not be copied.')) }
+  const copy = (url: string): void => { void copyLink(url).then(copied => notify(linkCopyMessage(copied), copied ? 'success' : 'warning')) }
   const copyInvitation = (): void => {
     if (!source?.handoutUrl) return
     const work = source.work
@@ -442,7 +442,7 @@ export function RunsView({ run, onSelect, planPending, onPlanHandled, resultsReq
       )
     }
     return (
-      <RunPage source={source} busy={busy || publishing.has(runKey)} notice={notice?.key === runKey ? notice.text : null} onCopy={copy}
+      <RunPage source={source} busy={busy || publishing.has(runKey)} notice={notice?.key === runKey ? notice.text : null} noticeCopyUrl={notice?.key === runKey ? notice.copyUrl : undefined} onCopy={copy}
         onPlanLikeThis={() => { void perform({ kind: 'plan-like-this' }) }} onExtrasSaved={() => { void load() }} onAnswersPulled={() => { void load() }} onEffect={(effect) => { void perform(effect) }}
         checklist={checklist}
         ledger={given ? ledger : null}
@@ -549,13 +549,23 @@ export function RunsView({ run, onSelect, planPending, onPlanHandled, resultsReq
                   <div className="tw-sess-group" data-sessions-group={g.id}>{g.label}<span className="n">{g.rows.length}</span></div>
                   {g.rows.map((row) => {
                     const on = selected?.key === row.key
+                    const handoutUrl = row.handoutUrl
                     return (
-                      <button key={row.key} type="button" className={`tw-sess-row${on ? ' on' : ''}`} data-sessions-row={sessionRunKey(row.ref)} data-run-kind={row.kind} aria-current={on ? 'true' : undefined}
+                      <div key={row.key}>
+                      <button type="button" className={`tw-sess-row${on ? ' on' : ''}`} data-sessions-row={sessionRunKey(row.ref)} data-run-kind={row.kind} aria-current={on ? 'true' : undefined}
                         onClick={() => choose(row.ref)}>
                         <span className="l1"><span className="nm">{row.name}</span><RowBadge row={row} />{row.responses > 0 && <span className="tw-sess-new" data-sessions-new>{responsesBadge(row)}</span>}</span>
                         <span className="l2"><span>{row.when}</span>{row.progress ? <span className="rt">{row.progress}</span> : row.lengthMs > 0 ? <span className="rt">{fmtLength(row.lengthMs)}</span> : null}</span>
                         <span className="l3">{row.talk && row.talk !== row.name && <span className="tk">{row.talk}</span>}{row.boardBadge && <StateBadge state="notset" small data-board-badge>{row.boardBadge}</StateBadge>}{row.kind !== 'delivery' && <span className="kd">{RUN_KIND_LABELS[row.kind]}</span>}{row.recorded && <Mic className="rec" aria-label="Recorded" />}</span>
                       </button>
+                      {handoutUrl && <div className="tw-sess-handout">
+                        <a href={handoutUrl} onClick={event => {
+                          event.preventDefault()
+                          void window.tw.shell.openExternal(handoutUrl)
+                        }}>{handoutAddressLabel(handoutUrl)}</a>
+                        <button type="button" className="tw-btn tw-btn--sm" onClick={() => copy(handoutUrl)}>Copy link</button>
+                      </div>}
+                      </div>
                     )
                   })}
                 </div>

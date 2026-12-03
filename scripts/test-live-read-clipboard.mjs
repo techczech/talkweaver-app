@@ -166,7 +166,7 @@ await test('wiring: main owns the read; the preload asks only with a user activa
   assert.match(index, /installPressLedger\(app, pressLedger\)/)
   const preload = readFileSync(new URL('../src/preload/present-live-bridge.ts', import.meta.url), 'utf8')
   assert.ok(!/clipboard\.read\w*\(/.test(preload), 'the preload reads nothing from Electron\'s clipboard')
-  assert.match(preload, /clipboard\.writeText\(link\)/, 'the join link is still copied')
+  assert.match(preload, /clipboard\.writeText\(address\)/, 'the join link is still copied')
   const fn = preload.slice(preload.indexOf('readClipboard: async'), preload.indexOf('action: (message'))
   assert.ok(fn.indexOf('navigator.userActivation?.isActive !== true') > 0 && fn.indexOf('navigator.userActivation?.isActive !== true') < fn.indexOf("ipcRenderer.invoke('live:read-clipboard')"), 'the activation check comes before the call')
   // The one caller in the deck awaits the bridge (it was synchronous before).

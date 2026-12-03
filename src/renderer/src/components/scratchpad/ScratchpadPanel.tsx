@@ -7,14 +7,15 @@ import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } fro
 import { createPortal } from 'react-dom'
 import { Ellipsis, GripVertical, PanelRightClose, Search } from 'lucide-react'
 import {
-  LISTS, LIST_LABEL, scratchOrder, batchSections, groupCounts, listCounts, parseQuery, visibleItems,
-  type ScratchGroupFilter, type ScratchItem, type ScratchList
+  LISTS, LIST_LABEL, isFileProposal, scratchOrder, batchSections, groupCounts, listCounts, parseQuery, visibleItems,
+  type BatchSection, type ScratchGroupFilter, type ScratchItem, type ScratchList
 } from '../../../../shared/scratchpad'
 import { useSlideSelection } from '../../lib/useSlideSelection'
 import type { ScratchpadData } from '../../lib/useScratchpad'
 import type { ScratchpadLayoutApi } from '../../lib/useScratchpadLayout'
 import { notify } from '../../lib/notify'
 import { ScratchpadCard } from './ScratchpadCard'
+import { ScratchSlidePictures } from './ScratchSlidePicture'
 import { ScratchpadEmpty } from './ScratchpadEmpty'
 import { ScratchpadGroupMenu, type GroupMenuRow } from './ScratchpadGroupMenu'
 import { ScratchpadPreview } from './ScratchpadPreview'
@@ -46,7 +47,7 @@ export const COMPARE_MAX = 4
 const CHIP_LABEL: Partial<Record<ScratchList, string>> = { proposed: 'Proposed', slides: 'Picked', visuals: 'Visuals' }
 const plural = (n: number): string => (n === 1 ? '1 item' : `${n} items`)
 
-export default function ScratchpadPanel({ data, layoutApi, registerActions, onOpenSlideBrowser, insert, outlineText = '', pillHost, dockHost, onExpand, onDock, onOpenSketch, currentSlide, onCopyItem }: {
+export default function ScratchpadPanel({ data, layoutApi, registerActions, onOpenSlideBrowser, insert, outlineText = '', renderSlidePicture, showProposal, pillHost, dockHost, onExpand, onDock, onOpenSketch, currentSlide, onCopyItem }: {
   dockHost?: HTMLElement | null
   onExpand?: () => void
   onDock?: () => void
@@ -54,6 +55,8 @@ export default function ScratchpadPanel({ data, layoutApi, registerActions, onOp
   onCopyItem?: (item: ScratchItem) => void
   onOpenSketch?: (name?: string, breakdown?: boolean) => void
   outlineText?: string
+  renderSlidePicture?: (markdown: string) => Promise<string | null>
+  showProposal?: boolean
   /** Where the collapsed pill sits (R17): a slot in the status bar, so it never floats over the strip or the controls. Without a host it is drawn in place. */
   pillHost?: HTMLElement | null
   data: ScratchpadData
@@ -68,7 +71,7 @@ export default function ScratchpadPanel({ data, layoutApi, registerActions, onOp
   const [dockTools, setDockTools] = useState(false)
   const { items, groups } = data.snapshot
   const [query, setQuery] = useState('')
-  const [list, setList] = useState<ScratchList>('all')
+  const [list, setList] = useState<ScratchList>(showProposal ? 'proposed' : 'all')
   const [group, setGroup] = useState<ScratchGroupFilter>('all')
   const inTalkIds = new Set([...outlineText.matchAll(/\{id=([A-Za-z0-9_-]+)\}/g)].map(match => match[1]))
   const inTalk = (item: ScratchItem): boolean => Boolean(item.slide?.slideId && inTalkIds.has(item.slide.slideId))
@@ -101,8 +104,26 @@ export default function ScratchpadPanel({ data, layoutApi, registerActions, onOp
     const rank = new Map(order.map((id, index) => [id, index]))
     return result.sort((a,b) => rank.get(a.id)! - rank.get(b.id)!)
   }, [items, list, group, query, manual, data.snapshot.order])
-  const sections = useMemo(() => (docked || manual || list === 'kept' || list === 'rejected' ? null : batchSections(visible)), [docked, visible, list, manual])
-  const displayed = useMemo(() => sections ? sections.flatMap(section => section.items) : visible, [sections, visible])
+  const showArrivalGroups = !docked && !manual && list !== 'kept' && list !== 'rejected'
+  const sections = useMemo(() => {
+    const proposals = new Map<string, BatchSection & { proposalFile?: string }>()
+    const ordinary: ScratchItem[] = []
+    for (const item of visible) {
+      const file = isFileProposal(item) ? item.slide.sketchFile : undefined
+      if (!file) { ordinary.push(item); continue }
+      let section = proposals.get(file)
+      if (!section) {
+        section = { key: file, label: item.sourceSketchTitle ?? file, day: '', items: [], proposalFile: file }
+        proposals.set(file, section)
+      }
+      section.items.push(item)
+    }
+    const rest: (BatchSection & { proposalFile?: string })[] = showArrivalGroups
+      ? batchSections(ordinary)
+      : [{ key: 'flat', day: '', label: '', items: ordinary }]
+    return [...proposals.values(), ...rest.filter(section => section.items.length)]
+  }, [showArrivalGroups, visible])
+  const displayed = useMemo(() => sections.flatMap(section => section.items), [sections])
   const selection = useSlideSelection(displayed.map(item => item.id))
   const selectedIds = selection.pickedIndices.map(index => displayed[index].id)
   const batchIds = displayed.filter(item => selectedIds.includes(item.id)).map(item => item.id)
@@ -124,11 +145,17 @@ export default function ScratchpadPanel({ data, layoutApi, registerActions, onOp
     setOrderTarget(null)
   }
   // The move follows the cards on screen, while the store checks its ungrouped sort order.
+  const orderSource = (id: string): string | undefined => {
+    const item = byId.get(id)
+    return isFileProposal(item) ? item.slide.sketchFile : undefined
+  }
   const saveOrder = (ids: string[], next: string[]): void => {
-    if (next.some((id, index) => id !== ids[index])) void data.reorder(visible.map(item => item.id), next)
+    const moved = new Set(next.filter((id, index) => id !== ids[index]).map(orderSource))
+    if (moved.size) void data.reorder(visible.filter(item => moved.has(orderSource(item.id))).map(item => item.id),
+      next.filter(id => moved.has(orderSource(id))))
   }
   const arrange = (picked: string[], target: string, after = false): void => {
-    if (insert?.busy || picked.includes(target)) return
+    if (insert?.busy || picked.includes(target) || picked.some(id => orderSource(id) !== orderSource(target))) return
     const ids = displayed.map(item => item.id)
     const moving = ids.filter(id => picked.includes(id))
     const next = ids.filter(id => !picked.includes(id))
@@ -146,7 +173,7 @@ export default function ScratchpadPanel({ data, layoutApi, registerActions, onOp
     // A run already at the boundary stays put; other runs may still move.
     for (let i = down ? next.length - 2 : 1; down ? i >= 0 : i < next.length; i += down ? -1 : 1) {
       const neighbour = i + (down ? 1 : -1)
-      if (picked.has(next[i]) && !picked.has(next[neighbour])) {
+      if (picked.has(next[i]) && !picked.has(next[neighbour]) && orderSource(next[i]) === orderSource(next[neighbour])) {
         ;[next[i], next[neighbour]] = [next[neighbour], next[i]]
       }
     }
@@ -297,14 +324,23 @@ export default function ScratchpadPanel({ data, layoutApi, registerActions, onOp
     setCompareIds([item.id])
   }
   const copyItem = (item: ScratchItem) => !item.missing && onCopyItem && <button type="button" className="sp-btn sp-btn--sm" onClick={() => onCopyItem(item)}>Copy for agent</button>
+  const openProposed = (): void => {
+    setPreviewId(null)
+    setList('proposed')
+    setGroup('all')
+    setQuery('')
+    clearSelection()
+  }
+  const addProposed = (ids: string[]) => void insert?.insertMany(ids).then(ok => { if (ok) clearSelection() })
   const itemActions = (ids: string[], item?: ScratchItem, withMove = true): JSX.Element => (
     item && item.status !== 'active'
       ? <>{copyItem(item)}<button type="button" className="sp-btn sp-btn--sm" onClick={() => void moveBack(ids)}>Move back</button></>
       : (
         <>
           {item?.fileKind === 'sketch' && !item.missing && <button type="button" className="sp-btn sp-btn--sm sp-btn--primary" onClick={() => onOpenSketch?.(item.file)}>Open sketch</button>}
-          {item?.fileKind === 'sketch' && !item.missing && <button type="button" className="sp-btn sp-btn--sm" onClick={() => onOpenSketch?.(item.file, true)}>Break into slides</button>}
-          {insert && item && item.fileKind !== 'sketch' && ids.length === 1 && <ScratchpadInsertButtons api={insert} item={item} />}
+          {item?.fileKind === 'sketch' && !item.missing && <button type="button" className="sp-btn sp-btn--sm" onClick={() => item.hasFileProposals ? openProposed() : onOpenSketch?.(item.file, true)}>{item.hasFileProposals ? 'View proposed slides' : 'Break into slides'}</button>}
+          {insert && isFileProposal(item) && <button type="button" className="sp-btn sp-btn--sm sp-btn--primary" disabled={insert.busy} onClick={() => addProposed(ids)}>Add to the talk</button>}
+          {insert && item && !isFileProposal(item) && item.fileKind !== 'sketch' && ids.length === 1 && <ScratchpadInsertButtons api={insert} item={item} />}
           {item && currentSlide && !compareIds && item.fileKind !== 'sketch' && <button type="button" className="sp-btn sp-btn--sm" onClick={() => startCurrentComparison(item)}>Compare with this slide</button>}
           {item && copyItem(item)}
           <button type="button" className="sp-btn sp-btn--sm" onClick={() => void keep(ids)}>Keep for library</button>
@@ -323,7 +359,11 @@ export default function ScratchpadPanel({ data, layoutApi, registerActions, onOp
         </>
       )
   )
-  const placeNote = (item: ScratchItem | null, batch = false): JSX.Element | null => (insert && item?.fileKind !== 'sketch' ? <ScratchpadPlaceNote api={insert} item={item} batch={batch} open={placeOpen} onOpenChange={setPlaceOpen} /> : null)
+  const placeNote = (item: ScratchItem | null, batch = false, proposal = isFileProposal(item)): JSX.Element | null => (
+    insert && item?.fileKind !== 'sketch'
+      ? <ScratchpadPlaceNote api={insert} item={item} batch={batch} proposal={proposal} open={placeOpen} onOpenChange={setPlaceOpen} />
+      : null
+  )
   const compareItems = compareIds ? compareIds.map((id) => byId.get(id)).filter((i): i is ScratchItem => Boolean(i)) : null
   const insertedNote = (item: ScratchItem): string | null => {
     if (!item.insertedAt) return null
@@ -400,7 +440,7 @@ export default function ScratchpadPanel({ data, layoutApi, registerActions, onOp
           onTakeOut={(id) => setCompareIds((c) => { const next = (c ?? []).filter((x) => x !== id); return next.length > 0 ? next : null })}
           onOpen={(id) => setPreviewId(id)}
           actions={(item) => itemActions([item.id], item, false)}
-          note={placeNote(null)}
+          note={placeNote(null, false, compareItems.some(isFileProposal))}
         />
       ) : (
         <>
@@ -447,10 +487,15 @@ export default function ScratchpadPanel({ data, layoutApi, registerActions, onOp
               </div>
             ) : (
               <div className="sp-grid">
-                {(sections ?? [{ key: 'flat', day: '', label: '', items: visible }]).map((section, index, all) => (
+                {sections.map((section, index, all) => (
                   <div className="sp-section" key={section.key}>
-                    {sections && section.day !== all[index - 1]?.day && <div className="sp-day">{section.day}</div>}
-                    {sections && <div className="sp-batch">{section.label}<em>{section.items.length}</em></div>}
+                    {section.day && section.day !== all[index - 1]?.day && <div className="sp-day">{section.day}</div>}
+                    {section.proposalFile ? <div className="sp-proposal-header">
+                      <b>{section.label}</b>
+                      {insert && listIsTriage && <button type="button" className="sp-btn sp-btn--sm" disabled={insert.busy}
+                        aria-label={`Add all slides from ${section.label}`}
+                        onClick={() => addProposed(section.items.map(item => item.id))}>Add all {section.items.length}</button>}
+                    </div> : section.label && <div className="sp-batch">{section.label}<em>{section.items.length}</em></div>}
                     <div className="sp-cards">
                       {section.items.map((item) => (
                         <div key={item.id} className={`sp-order-card${!docked || manual ? ' has-order-handle' : ''}`}
@@ -459,7 +504,7 @@ export default function ScratchpadPanel({ data, layoutApi, registerActions, onOp
                             const moving = orderDrag.current
                             if (!moving) return
                             event.stopPropagation()
-                            if (moving.includes(item.id) || insert?.busy) {
+                            if (moving.includes(item.id) || insert?.busy || moving.some(id => orderSource(id) !== orderSource(item.id))) {
                               event.dataTransfer.dropEffect = 'none'
                               setOrderTarget(null)
                               return
@@ -492,6 +537,8 @@ export default function ScratchpadPanel({ data, layoutApi, registerActions, onOp
                           onOpen={() => setPreviewId(item.id)}
                           onMoveBack={() => void moveBack([item.id])}
                           onRemoveMissing={() => void removeMissing([item.id])}
+                          onAdd={insert && isFileProposal(item) ? () => addProposed([item.id]) : undefined}
+                          adding={insert?.busy}
                           insertedNote={insertedNote(item)}
                           inTalk={inTalk(item)}
                         />
@@ -510,13 +557,13 @@ export default function ScratchpadPanel({ data, layoutApi, registerActions, onOp
                 <>
                   <div className="sp-batchbar">
                     <b>{selectedIds.length} selected</b>
-                    {insert && <button type="button" className="sp-btn sp-btn--sm sp-btn--primary" disabled={insert.busy || selectedIds.some(id => byId.get(id)?.missing || byId.get(id)?.fileKind === 'sketch')} onClick={() => void insert.insertMany(batchIds).then(ok => { if (ok) clearSelection() })}>{selectedIds.every(id => Boolean(byId.get(id)?.slide)) ? `Insert ${batchSlideCount} slides` : 'Insert selection as slides'}</button>}
+                    {insert && <button type="button" className="sp-btn sp-btn--sm sp-btn--primary" disabled={insert.busy || selectedIds.some(id => byId.get(id)?.missing || byId.get(id)?.fileKind === 'sketch')} onClick={() => void insert.insertMany(batchIds).then(ok => { if (ok) clearSelection() })}>{selectedIds.every(id => isFileProposal(byId.get(id))) ? `Add ${selectedIds.length} to the talk` : selectedIds.every(id => Boolean(byId.get(id)?.slide)) ? `Insert ${batchSlideCount} slides` : 'Insert selection as slides'}</button>}
                     {itemActions(selectedIds)}
                     <button type="button" className="sp-btn sp-btn--sm sp-btn--primary" disabled={selectedIds.length > COMPARE_MAX} onClick={compareTicked}>Compare side by side</button>
                     <span className="sp-flex" />
                     <button type="button" className="sp-link" onClick={clearSelection}>Clear selection</button>
                   </div>
-                  {placeNote(null, true)}
+                  {placeNote(null, true, selectedIds.some(id => isFileProposal(byId.get(id))))}
                   {selectedIds.length > COMPARE_MAX && <div className="sp-why">Compare side by side takes 2 to 4 items. Untick some to compare.</div>}
                 </>
               ) : selectedOne ? (
@@ -527,7 +574,7 @@ export default function ScratchpadPanel({ data, layoutApi, registerActions, onOp
                 </div>
               ) : (
                 <>
-                  {placeNote(null)}
+                  {placeNote(null, false, list === 'proposed' && visible.some(isFileProposal))}
                 </>
               )}
             </div>
@@ -537,5 +584,6 @@ export default function ScratchpadPanel({ data, layoutApi, registerActions, onOp
       {!docked && <div className="sp-resize" onPointerDown={(e) => drag(e, 'size')} aria-hidden="true" />}
     </section>
   )
-  return docked ? (dockHost ? createPortal(panel, dockHost) : <></>) : panel
+  const content = <ScratchSlidePictures.Provider value={renderSlidePicture ?? null}>{panel}</ScratchSlidePictures.Provider>
+  return docked ? (dockHost ? createPortal(content, dockHost) : <></>) : content
 }

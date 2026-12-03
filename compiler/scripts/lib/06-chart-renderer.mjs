@@ -1,3 +1,4 @@
+import { renderLinkedPlainText } from './00-inline-render.mjs';
 import { escapeHtml } from "./00-html.mjs";
 import { renderInline } from "./00-inline-render.mjs";
 
@@ -47,7 +48,7 @@ export function renderChartBlock(block) {
   const y = (v) => Y1 - ((v - min) / span) * (Y1 - Y0);
   const linePts = pts.map((p, i) => `${x(i).toFixed(1)},${y(p.value).toFixed(1)}`).join(" ");
   const dots = pts.map((p, i) => `<circle class="chart-dot" cx="${x(i).toFixed(1)}" cy="${y(p.value).toFixed(1)}" r="9"/><text class="chart-val-svg" x="${x(i).toFixed(1)}" y="${(y(p.value) - 22).toFixed(1)}" text-anchor="middle">${escapeHtml(p.valueText)}</text>`).join("");
-  const labels = pts.map((p, i) => `<text class="chart-label-svg" x="${x(i).toFixed(1)}" y="404" text-anchor="middle">${escapeHtml(p.label || "")}</text>`).join("");
+  const labels = pts.map((p, i) => `<text class="chart-label-svg" x="${x(i).toFixed(1)}" y="404" text-anchor="middle">${renderLinkedPlainText(p.label || "")}</text>`).join("");
   return `<div class="chart-line"><svg viewBox="0 0 1000 430" role="img" aria-label="Line chart"><line class="chart-baseline" x1="${X0}" y1="${Y1}" x2="${X1}" y2="${Y1}"/><polyline class="chart-poly" points="${linePts}"/>${dots}${labels}</svg></div>`;
 }
 

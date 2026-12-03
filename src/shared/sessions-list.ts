@@ -97,6 +97,7 @@ export interface SessionRow {
   phase: RunPhase
   live: boolean
   published: boolean
+  handoutUrl?: string
   /** New responses: the row's "12 new" badge; 0 shows none. */
   responses: number
   kind: RunKind
@@ -212,6 +213,7 @@ export function sessionRow(source: SessionSource, now: Date, live: boolean): { r
       name, talk: talkTitleText(source.talkTitle), when,
       pill: check.pill, progress: progressText(check.phase, source), phase: check.phase,
       live, published: check.publication === 'published',
+      ...(check.publication === 'published' && source.handoutUrl ? { handoutUrl: source.handoutUrl } : {}),
       responses: source.responses && source.responses > 0 ? source.responses : 0,
       kind: kindOf(source), recorded: source.recorded === true, lengthMs: source.lengthMs ?? 0, kept: source.kept === 'app-data', boardBadge: boardOpenBadge(source.boards, now.getTime())
     }

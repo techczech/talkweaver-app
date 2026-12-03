@@ -265,12 +265,12 @@ export function createLivePresenterClient(options: {
   }
   connect()
   return {
-    publish(slideId: string, reveal: number, focus: SlideFocusState | null = null, lightbox?: SlideLightboxState, talkQr = false) {
+    publish(slideId: string, reveal: number, focus: SlideFocusState | null = null, lightbox?: SlideLightboxState, talkQr = false, quickPollId?: string) {
       if (stopped || !slideId || !Number.isInteger(reveal) || reveal < 0) return
       if (latest?.slideId !== slideId) {
         for (const [key, state] of latestEmbeds) if (state.slideId === latest?.slideId) latestEmbeds.delete(key)
       }
-      latest = { slideId, reveal, focus, ...(lightbox ? { lightbox } : {}), ...(talkQr ? { talkQr: true } : {}) }
+      latest = { slideId, reveal, focus, ...(lightbox ? { lightbox } : {}), ...(talkQr ? { talkQr: true } : {}), ...(quickPollId ? { quickPollId } : {}) }
       if (liveStatus === 'live') send({ type: 'slide.publish', ...latest })
     },
     embed(value: unknown) {

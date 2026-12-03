@@ -12,6 +12,7 @@ import { pathToFileURL } from 'url'
 import { registerWindowKind } from './window-kinds'
 import { canonicalOutlinePath, outlineIdentity } from './outline-identity'
 import { readTalkOutline, writeTalkOutline } from './talk-writer'
+import { trackWrite } from './write-queues.ts'
 import { existsSync, statSync, readFileSync, writeFileSync, mkdirSync, rmSync } from 'fs'
 import { createHash, randomUUID } from 'crypto'
 import { resolve as resolvePath } from 'path'
@@ -26,7 +27,7 @@ import { isSuperseded } from './single-flight'
 import { BROWSER_THUMBNAIL_LANE, THUMBNAIL_HEAP_WAIT_MAX_MS, heapGuardDecision, thumbnailMediaOptions, waitForHeap } from './thumbnail-media-policy'
 import { writableRoot } from './vault-availability'
 import { VAULTS_DIR, isPlainSegment, talkThumbDir, thumbLookupDirs, thumbUrl } from './thumb-cache-dirs'
-import { selectedThumbnailSlide, thumbnailSlides } from '../shared/slide-preview'
+import { markSlidePreviewHtml, selectedThumbnailSlide, thumbnailSlides } from '../shared/slide-preview'
 import { readFile as readFileAsync } from 'fs/promises'
 import { type RetakeContext } from './recording'
 import { runAtHome } from './recording-paths'
@@ -45,8 +46,9 @@ import { followPairedPageFrames } from './remote-page-follow'
 import { pairLivePageHosts } from './live-page-host'
 import { pageTitleOf } from '../shared/page-title.ts'
 import { plainInlineText } from '../../compiler/scripts/lib/00-inline-render.mjs'
-import { withTalkTitle } from './present-title'
+import { presentWindowTitle, withTalkTitle } from './present-title'
 import { publishTalkHandout } from './talk-handout-publish'
+import { replaceRemoteEmbedFrames } from './embed-preview-policy'
 import { loadCompiledSlidesSignature } from './compiled-slides-match'
 import type { TalkIpcHost, EmbedStatus, ProjectionRowMain } from './index'
 
@@ -209,21 +211,30 @@ export function registerTalkIpc(host: TalkIpcHost): void {
     }
   })
 
-  ipcMain.handle('talk:selected-thumbnail', async (_event, outlinePath: string, content: string, slideId: string) => {
+  ipcMain.handle('talk:selected-thumbnail', async (event, outlinePath: string, content: string, slideId: string, scratchpad?: true) => {
+    const scratchOpen = () => editorWindows.get(event.sender.id)?.outlinePath === outlinePath
+    if (scratchpad && (!scratchOpen() || typeof content !== 'string' || content.length > 500_000)) return null
     const refusal = outlineRefused(outlinePath) // writes beside the outline: refuse one outside the vault
     if (refusal) return null
     try {
-      const prepared = await prepareTalk(outlinePath, content)
-      if (!prepared) return null
+      const prepared = await prepareTalk(outlinePath, content, undefined, undefined, scratchpad ? 'variant' : 'live')
+      if (!prepared || (scratchpad && !scratchOpen())) return null
       const fullHtml = prepared.model.fullHtml
       if (typeof fullHtml !== 'string' || !prepared.rows) return null
-      const documentId = thumbnailDocumentId(fullHtml, prepared.previewKey)
+      // Files dropped into the Scratchpad can trigger these pictures without an explicit preview.
+      // Keep external pages as posters and discard interactive documents before capture.
+      const html = scratchpad ? markSlidePreviewHtml(await replaceRemoteEmbedFrames(fullHtml, async () => null)) : fullHtml
+      if (scratchpad && !scratchOpen()) return null
+      const markedAuthoringKey = scratchpad ? createHash('sha256').update(html).digest('hex') : undefined
+      const previewKey = markedAuthoringKey ?? prepared.previewKey
+      const documentId = thumbnailDocumentId(html, previewKey)
       const selected = selectedThumbnailSlide(prepared.rows, String(slideId), documentId)
       if (!selected) return null
       const cacheDir = talkThumbCacheDir(outlinePath, prepared.slug)
-      const rendered = await renderThumbnails({ fullHtml, deckKey: prepared.previewKey, slides: [selected], cacheDir })
+      const rendered = await renderThumbnails({ fullHtml: html, deckKey: previewKey, markedAuthoringKey,
+        slides: [selected], cacheDir, background: scratchpad === true })
       const renderedPath = rendered[selected.key]
-      return renderedPath
+      return renderedPath && (!scratchpad || scratchOpen())
         ? { slideId: String(slideId), url: thumbUrl(prepared.slug, basename(renderedPath, '.png'), vaultIdOf(outlinePath)) }
         : null
     } catch (e) {
@@ -659,8 +670,10 @@ export function registerTalkIpc(host: TalkIpcHost): void {
       if (generation !== undefined && !merge) { finished(false); return { ok: false as const, refused: 'ownership' as const } }
       try {
         writerStarted = true
-        const result = await writeOutlineFromEditor(event, outlinePath, merge?.text ?? content,
-          opts?.expectedDiskHash as string | undefined, identity, merge ?? undefined, repair, preserve)
+        // Track the real save before its disk write starts. Quit may arrive after the bytes land
+        // but before the post-save history job is admitted.
+        const result = await trackWrite('outline-history', writeOutlineFromEditor(event, outlinePath, merge?.text ?? content,
+          opts?.expectedDiskHash as string | undefined, identity, merge ?? undefined, repair, preserve))
         const ok = !!result && typeof result === 'object' && result.ok === true
         if (ok) lastSaveFailed.delete(event.sender.id)
         else lastSaveFailed.add(event.sender.id)
@@ -683,7 +696,6 @@ export function registerTalkIpc(host: TalkIpcHost): void {
     // Only Studio (the Tools window) asks for a retake.
     if (asked && !isToolsWindowSender(event.sender, host.toolsWindow)) return { success: false, error: 'Invalid retake' }
     if (asked && (mode !== 'presenter' || !requested || (typeof plannedRunId === 'string' && plannedRunId) || pathwayId)) return { success: false, error: 'Invalid retake' }
-    const openAudience = fromEditor === true && mode === 'presenter' && !asked
     let retake: RetakeContext | null = null
     const refusal = outlineRefused(outlinePath) // writes beside the outline: refuse one outside the vault
     if (refusal) return { success: false, error: refusal }
@@ -691,7 +703,7 @@ export function registerTalkIpc(host: TalkIpcHost): void {
     if (blocked) return blocked
     try {
       const build = await buildTalkPresentFile(outlinePath, content, true, pathwayId, startSlideId, typeof plannedRunId === 'string' ? plannedRunId : undefined)
-      const { slug, title, presentPath } = build
+      const { slug, title, talkTitle, presentPath } = build
       startSlideId = build.startSlideId
       if (requested) {
         // The request is checked against the Run on disk, in the presented talk's vault: the Run, the slide
@@ -718,10 +730,7 @@ export function registerTalkIpc(host: TalkIpcHost): void {
         })
         return livePresenterContext(vaultRegistry, outlinePath, slug, link.shortUrl, link.runLink, sourceOutline)
       }
-      // Window title by role + talk (e.g. "TalkWeaver Presenter — AI 2026 Agents") so ⌘` / Mission
-      // Control / the Window menu name each deck by what's in it. Kept via page-title-updated below.
-      const roleLabel = mode === 'presenter' ? 'Presenter' : mode === 'audience' ? 'Audience' : 'Presentation'
-      const winTitle = `TalkWeaver ${roleLabel} — ${title}`
+      const winTitle = presentWindowTitle(mode, title, talkTitle)
 
       // Reuse an existing deck window for this talk+mode instead of spawning a duplicate: focus it and
       // refresh it in place with the freshly-compiled file. An editor launch starts at the requested
@@ -744,7 +753,6 @@ export function registerTalkIpc(host: TalkIpcHost): void {
             rec = s.r
           } catch { /* fall through: refresh from the top */ }
           if (existing.isMinimized()) existing.restore()
-          existing.setTitle(winTitle)
           existing.focus()
           const recordingArmed = rec && rec !== 'idle' && rec !== 'saved' && rec !== 'error'
           if (recordingArmed) {
@@ -764,13 +772,20 @@ export function registerTalkIpc(host: TalkIpcHost): void {
             reuseQuery._r = String(++host.presentReloadNonce)
             const reuseOpts: { query: Record<string, string>; hash?: string } = { query: reuseQuery }
             if (hash) reuseOpts.hash = hash
+            const audience = presenterAudienceWindows.get(existing)
             await existing.loadFile(presentPath, reuseOpts)
-            if (!existing.isDestroyed()) existing.webContents.send('present:hint', '✓ Refreshed with your latest edits')
+            if (!existing.isDestroyed()) {
+              existing.setTitle(winTitle)
+              existing.webContents.send('present:hint', '✓ Refreshed with your latest edits')
+            }
+            // Refresh an already-open audience in its own window and join the refreshed presenter's
+            // session. An editor launch never creates a new audience window.
+            if (audience && !audience.isDestroyed()) {
+              const { presenter: _presenter, ...audienceQuery } = reuseQuery
+              await audience.loadFile(presentPath, { ...reuseOpts, query: { ...audienceQuery, audience: '1' } })
+                .catch(error => { if (!audience.isDestroyed()) throw error })
+            }
             void ledgerSeal(outlinePath, content, 'present')
-          }
-          if (openAudience && !existing.isDestroyed()) {
-            await openDeckAudience(existing)
-            if (!E2E && !existing.isDestroyed()) existing.focus()
           }
           return { success: true }
         }
@@ -916,6 +931,10 @@ export function registerTalkIpc(host: TalkIpcHost): void {
             win.once('closed', unpair)
           }
         }
+        if (followPair && mode !== 'presenter') {
+          child.on('page-title-updated', (e) => e.preventDefault())
+          child.setTitle(presentWindowTitle('presenter', title, talkTitle))
+        }
         if (!details?.url || !details.url.includes('audience=1')) return
         // A freshly loaded presenter has a new session. Replace the audience from its old session.
         if (mode === 'presenter') {
@@ -939,10 +958,6 @@ export function registerTalkIpc(host: TalkIpcHost): void {
         } catch (e) { console.warn('[present] audience display placement failed:', e) }
       })
       await win.loadFile(presentPath, loadOpts)
-      if (openAudience && !win.isDestroyed()) {
-        await openDeckAudience(win)
-        if (!E2E && !win.isDestroyed()) win.focus()
-      }
       void ledgerSeal(outlinePath, content, 'present')
       return { success: true }
     } catch (e) {
@@ -1117,7 +1132,7 @@ export function registerTalkIpc(host: TalkIpcHost): void {
     const active = { requestId, controller: new AbortController(), canCancel: true }
     if (sender) activeHandoutPublishes.set(sender.id, active)
     try {
-      return await publishTalkHandout(host, outlinePath, content, mediaChoice, {
+      const result = await publishTalkHandout(host, outlinePath, content, mediaChoice, {
         retryAttemptId: options?.retryAttemptId,
         editorRoot: sender && (() => sender.isDestroyed() ? undefined : loadedEditorRoot(sender.id, outlinePath)),
         editorFileChanged: sender && (() => {
@@ -1132,6 +1147,7 @@ export function registerTalkIpc(host: TalkIpcHost): void {
           if (requestId && sender && !sender.isDestroyed()) sender.send('talk:publish-progress', requestId, progress)
         },
       })
+      return sender && result.success && 'url' in result ? { ...result, linkCopied: host.copyPublishedHandoutLink(result.url) } : result
     } finally {
       if (sender) activeHandoutPublishes.delete(sender.id)
     }

@@ -14,6 +14,7 @@ export interface ScratchDiskScan {
   folder: ScratchFileIdentity | null
   state: { text: string | null; error: string | null }
   files: ScratchDiskFile[]
+  listedSketches: string[]
   notices: string[]
 }
 
@@ -127,7 +128,7 @@ function run(job) {
   let info;
   try { info = fs.lstatSync('scratchpad',{bigint:true}); } catch (e) { if (e.code !== 'ENOENT') throw e; }
   if (!info && (job.action === 'sketch-read' || job.action === 'sketch-write')) throw new Error('The sketch folder is missing.');
-  if (!info && job.action === 'scan') return {folder:null, state:{text:null,error:null}, entries:[], notices:[]};
+  if (!info && job.action === 'scan') return {folder:null, state:{text:null,error:null}, entries:[], listedSketches:[], notices:[]};
   if (!info) { fs.mkdirSync('scratchpad'); info = fs.lstatSync('scratchpad',{bigint:true}); }
   if (!info.isDirectory() || info.isSymbolicLink()) throw new Error('The Slide Scratchpad folder is a link or is not a folder. Nothing was changed.');
   if (job.folder && !same(info,job.folder)) throw new Error('The Slide Scratchpad folder changed. Nothing was changed.');
@@ -177,12 +178,31 @@ function run(job) {
     try { return {text:readPlain('scratchpad-state.json').bytes.toString('utf8'),error:null}; }
     catch (e) { return e.code === 'ENOENT' ? {text:null,error:null} : {text:null,error:e.message}; }
   };
+  const snapshot = (name, source) => {
+    const hash = crypto.createHash('sha256').update(source.bytes).digest('hex');
+    const bucket = path.join(job.cache,hash); fs.mkdirSync(bucket,{recursive:true,mode:0o700});
+    const copy = path.join(bucket,name);
+    let existing;
+    try { existing = fs.lstatSync(copy); } catch (e) { if (e.code !== 'ENOENT') throw e; }
+    if (existing && !existing.isFile()) throw new Error('Invalid private snapshot');
+    // Not a whole-file replacement: publish a write-once private snapshot of agent media.
+    if (!existing) {
+      const staging = path.join(bucket,'.'+crypto.randomBytes(12).toString('hex')+'.tmp');
+      try {
+        fs.writeFileSync(staging,source.bytes,{flag:'wx',mode:0o600});
+        try { fs.renameSync(staging,copy); }
+        catch (e) { if (!['EEXIST','EPERM','EACCES'].includes(e.code) || !fs.lstatSync(copy).isFile()) throw e; }
+      } finally { try { fs.unlinkSync(staging); } catch {} }
+    }
+    return copy;
+  };
   if (job.action === 'scan') {
-    const saved = state(); const entries = []; const notices = [];
+    const saved = state(); const entries = []; const listedSketches = []; const notices = [];
     const known = job.knownFolder && same(held, job.knownFolder) ? job.known : {};
     for (const name of fs.readdirSync('.').sort()) {
       const ext = path.extname(name).toLowerCase();
       if (!plain(name) || !job.extensions.includes(ext)) continue;
+      if (ext === '.md') listedSketches.push(name);
       try {
         const primary = fileKey(name);
         if (!primary) continue;
@@ -196,31 +216,16 @@ function run(job) {
           entries.push({name,key});
           continue;
         }
+        const source = readPlain(name, ext === '.md' ? job.maxSketch : undefined);
         if (ext === '.md') {
-          const source = readPlain(name, job.maxSketch);
           const text = sketchText(source.bytes);
           entries.push({name,key:fingerprint(source.info)+'|',file:{
-            name,path:null,mtime:source.info.mtime.toISOString(),sidecar:null,
-            sketchText:text.slice(0,20000),sketchLineCount:text.split(/\r?\n/).filter(line=>line.trim()).length
+            name,path:text.length > 20000 ? snapshot(name, source) : null,mtime:source.info.mtime.toISOString(),
+            sidecar:null,sketchText:text.slice(0,20000),sketchLineCount:text.split(/\r?\n/).filter(line=>line.trim()).length
           }});
           continue;
         }
-        const source = readPlain(name);
-        const hash = crypto.createHash('sha256').update(source.bytes).digest('hex');
-        const bucket = path.join(job.cache,hash); fs.mkdirSync(bucket,{recursive:true,mode:0o700});
-        const copy = path.join(bucket,name);
-        let existing;
-        try { existing = fs.lstatSync(copy); } catch (e) { if (e.code !== 'ENOENT') throw e; }
-        if (existing && !existing.isFile()) throw new Error('Invalid private snapshot');
-        // Not a whole-file replacement: publish a write-once private snapshot of agent media.
-        if (!existing) {
-          const staging = path.join(bucket,'.'+crypto.randomBytes(12).toString('hex')+'.tmp');
-          try {
-            fs.writeFileSync(staging,source.bytes,{flag:'wx',mode:0o600});
-            try { fs.renameSync(staging,copy); }
-            catch (e) { if (!['EEXIST','EPERM','EACCES'].includes(e.code) || !fs.lstatSync(copy).isFile()) throw e; }
-          } finally { try { fs.unlinkSync(staging); } catch {} }
-        }
+        const copy = snapshot(name, source);
         let sidecar = null; let sidecarKey = null;
         try {
           const read = readPlain(sidecarName,256*1024);
@@ -235,7 +240,7 @@ function run(job) {
       }
     }
     holds();
-    return {folder:identity(held),state:saved,entries,notices};
+    return {folder:identity(held),state:saved,entries,listedSketches,notices};
   }
   const before = state();
   if (before.error || before.text !== job.previous) throw new Error('The Slide Scratchpad saved state changed or could not be read. Nothing was changed.');

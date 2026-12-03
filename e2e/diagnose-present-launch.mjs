@@ -1,12 +1,12 @@
-import { evaluateMain } from './lib/main-process-evaluate.mjs'
+import { evaluateMain, runInMain } from './lib/main-process-evaluate.mjs'
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { _electron as electron } from 'playwright'
 import { ensureFreshBuild } from './lib/ensure-fresh-build.mjs'
-import { openTalkByTitle } from './lib/talklist.mjs'
+import { openTalkByTitle, showTalkView } from './lib/talklist.mjs'
 
 const repo = process.cwd()
 await ensureFreshBuild(repo)
@@ -58,41 +58,110 @@ try {
   await middle.click()
   await editor.locator('.grid-cell[data-active="true"]').filter({ hasText: 'Launch middle' }).waitFor()
 
-  await titleBar.getByRole('button', { name: 'Present', exact: true }).click()
-  await until(() => decks().map(role).sort().join(',') === 'audience,presenter', 'Present should open one presenter and one audience window')
-  const presenter = decks().find(page => role(page) === 'presenter')
+  // Observe completion of the real launch IPC: the old path creates its audience after the presenter
+  // has loaded, so asserting immediately on the first presenter window would miss the regression.
+  await runInMain(app, ({ ipcMain }) => {
+    const handlers = ipcMain._invokeHandlers
+    const present = handlers.get('talk:present')
+    globalThis.presentLaunchCount = 0
+    handlers.set('talk:present', async (...args) => {
+      const result = await present(...args)
+      if (result?.success) globalThis.presentLaunchCount++
+      return result
+    })
+  })
+  let launches = 0
+  const afterLaunch = async () => {
+    const expected = ++launches
+    await until(async () => (await evaluateMain(app, () => globalThis.presentLaunchCount)) === expected,
+      'Exactly one editor launch should finish')
+  }
+  const nativeTitle = (mode) => evaluateMain(app, ({ BrowserWindow }, mode) =>
+    BrowserWindow.getAllWindows().find(win => new URL(win.webContents.getURL()).searchParams.has(mode))?.getTitle(),
+  mode)
+  const presenterOnly = async id => {
+    await afterLaunch()
+    assert.deepEqual(decks().map(role), ['presenter'], 'An editor launch opens the presenter only')
+    const presenter = decks()[0]
+    await activeSlide(presenter, id).waitFor({ state: 'attached' })
+    for (const control of ['#twClockBtn', '#presenterNotes', '#nextPreview']) {
+      await presenter.locator(control).waitFor({ state: 'visible' })
+    }
+    assert.equal(await nativeTitle('presenter'), 'TalkWeaver Presenter — Present launch fixture — present-launch')
+    assert.equal(await presenter.locator('#presenterTopBar #presenterTitle').isVisible(), false)
+    return presenter
+  }
+  await editor.keyboard.press('F5')
+  const presenter = await presenterOnly('launch-section')
+  await editor.keyboard.press('Shift+F5')
+  assert.equal(await presenterOnly('launch-middle'), presenter, 'From here reuses the presenter')
+
+  await presenter.keyboard.press('F5')
+  await until(() => decks().map(role).sort().join(',') === 'audience,presenter', 'F5 in the presenter opens its audience')
   const audience = decks().find(page => role(page) === 'audience')
-  for (const page of [presenter, audience]) await activeSlide(page, 'launch-middle').waitFor({ state: 'attached' })
+  await activeSlide(audience, 'launch-middle').waitFor({ state: 'attached' })
   const session = page => new URL(page.url()).searchParams.get('session')
   assert.ok(session(presenter))
   assert.equal(session(presenter), session(audience))
-  for (const control of ['#twClockBtn', '#presenterNotes', '#nextPreview']) {
-    await presenter.locator(control).waitFor({ state: 'visible' })
-  }
+  assert.equal(await nativeTitle('audience'), 'TalkWeaver Audience — present-launch')
   assert.equal(await audience.locator('#presenterNotes').isVisible(), false)
   await presenter.keyboard.press('ArrowRight')
   for (const page of [presenter, audience]) await activeSlide(page, 'launch-last').waitFor({ state: 'attached' })
-  console.log('PASS Present opens the paired presenter and audience on the current slide. Audience follows the presenter.')
+
+  const previousSession = session(presenter)
+  await showTalkView(editor, 'markdown')
+  const source = editor.locator('[data-view="markdown"] .cm-content')
+  await source.evaluate(element => {
+    const view = element.cmTile.root.view
+    const original = 'First slide text'
+    const start = view.state.doc.toString().indexOf(original)
+    if (start < 0) throw new Error('Missing text in the source editor')
+    view.dispatch({ selection: { anchor: start, head: start + original.length }, scrollIntoView: true })
+    view.focus()
+  })
+  const replacement = 'Revised launch slide'
+  await editor.keyboard.insertText(replacement)
+  await until(() => readFileSync(outline, 'utf8').includes(replacement), 'The Markdown editor saves the revision')
+  assert.equal(session(presenter), previousSession, 'Editing leaves the presentation session open')
+  await editor.keyboard.press('F5')
+  await afterLaunch()
+  assert.deepEqual(decks().map(role).sort(), ['audience', 'presenter'], 'Editor F5 keeps exactly one audience')
+  assert.ok(decks().includes(presenter) && decks().includes(audience), 'An already-open audience stays in the same window on relaunch')
+  for (const page of [presenter, audience]) await activeSlide(page, 'launch-section').waitFor({ state: 'attached' })
+  assert.ok(session(presenter))
+  assert.notEqual(session(presenter), previousSession, 'The editor starts a fresh presentation session for the revision')
+  assert.equal(session(presenter), session(audience), 'Both windows join the refreshed session')
+  await presenter.keyboard.press('ArrowRight')
+  for (const page of [presenter, audience]) {
+    await activeSlide(page, 'launch-first').getByText(replacement, { exact: true }).waitFor({ state: 'attached' })
+  }
+  assert.deepEqual(decks().map(role).sort(), ['audience', 'presenter'], 'The refreshed audience follows without opening another window')
+  await presenter.close()
+  await until(() => decks().length === 0, 'The audience should close with its presenter')
+  console.log('PASS Editor F5 and Shift+F5 open only the presenter. Presenter F5 opens its audience.')
+  console.log('PASS After an edit, editor F5 refreshes the pair in place. Exactly one audience follows the presenter and shows the changed slide.')
+
+  await showTalkView(editor, 'grid')
+  await middle.click()
+  await editor.locator('.grid-cell[data-active="true"]').filter({ hasText: 'Launch middle' }).waitFor()
+  await titleBar.getByRole('button', { name: 'Present', exact: true }).click()
+  const fromToolbar = await presenterOnly('launch-middle')
+  const startFresh = fromToolbar.getByRole('button', { name: 'Start fresh', exact: true })
+  if (await startFresh.isVisible()) await startFresh.click()
+  await fromToolbar.locator('#presenterMenuLive').click()
+  await fromToolbar.locator('#presenterAudienceApp').click()
+  await until(() => decks().map(role).sort().join(',') === 'audience,presenter', 'The presenter Audience button opens its audience')
+  await fromToolbar.close()
+  await until(() => decks().length === 0, 'The audience should close with its presenter')
+  console.log('PASS The presenter toolbar action launches the presenter. Its Audience button opens the audience.')
 
   const choosePresent = async name => {
     await titleBar.getByRole('button', { name: 'Other ways to present', exact: true }).click()
     await titleBar.getByRole('menuitem', { name }).click()
   }
-  await choosePresent(/^Presenter view from the start\b/)
-  await until(() => audience.isClosed() && decks().map(role).sort().join(',') === 'audience,presenter',
-    'Starting over should reuse the presenter and replace its old audience')
-  const restartedAudience = decks().find(page => role(page) === 'audience')
-  // The compiled deck begins with the section divider, before the first content slide.
-  for (const page of [presenter, restartedAudience]) {
-    await activeSlide(page, 'launch-section').waitFor({ state: 'attached' })
-  }
-  assert.equal(session(presenter), session(restartedAudience))
-  await presenter.close()
-  await until(() => decks().length === 0, 'The audience should close with its presenter')
-  console.log('PASS From the start reuses the presenter, replaces the paired audience and starts both at the beginning.')
-
   await choosePresent(/^Present in single screen from this slide$/)
-  await until(() => decks().map(role).join(',') === 'single', 'Single-screen mode should open one plain presentation')
+  await afterLaunch()
+  assert.deepEqual(decks().map(role), ['single'], 'Single-screen mode opens one plain presentation')
   const single = decks()[0]
   await activeSlide(single, 'launch-middle').waitFor({ state: 'attached' })
   assert.deepEqual(decks().map(role), ['single'])

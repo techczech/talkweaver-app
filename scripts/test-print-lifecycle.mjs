@@ -49,7 +49,9 @@ try {
   const compile = async (md, path) => (await prepareSource(path, md, 'Probe', statSync(path), undefined, { allowedAssetRoots: [dir] })).fullHtml;
   // A real clip (a test pattern), so a printed frame can be told from a blank page.
   copyFileSync(resolve('e2e/fixtures/video-playback-12s.webm'), resolve(dir, 'clip.webm'));
-  const md = ['# Probe', '', '## Section', '', '### First point {id=p1}', '', 'A visible sentence.', '', ':::notes', 'A spoken reminder for the first point.', ':::', '',
+  const qrDomain = 'handouts.walks.example.org';
+  const qrUrl = `https://${qrDomain}/handouts/planning-a-river-walk-for-volunteers`;
+  const md = ['---', `handout_url: ${qrUrl}`, '---', '', '# Probe', '', '## Section', '', '### First point {id=p1}', '', 'A visible sentence.', '', ':::notes', 'A spoken reminder for the first point.', ':::', '',
     '### Two cards {id=car}', '{carousel}', '', '#### First card', '', 'The first card words.', '', '#### Second card', '', 'The second card words.', '',
     '### A clip {id=clip}', '', '![A neutral clip](clip.webm)', '', ':::notes', 'A note beside the clip.', ':::', '',
     '### Last point {id=p2}', '', '- One item', '- Another item', ''].join('\n');
@@ -59,8 +61,9 @@ try {
   const slides = extractSlides(deck);
   const outputs = { deck, handout: buildShareHtml({ title: 'Probe', slug: 'probe', slides, styles: extractStyles(deck) }) };
 
-  const open = async (file, suffix = '') => {
-    const page = await browser.newPage({ viewport: { width: 1600, height: 900 } });
+  const viewport = { width: 1600, height: 900 };
+  const open = async (file, suffix = '', context) => {
+    const page = context ? await context.newPage() : await browser.newPage({ viewport });
     page.consoleErrors = [];
     page.pageErrors = [];
     page.on('console', (message) => { if (message.type() === 'error') page.consoleErrors.push(message.text()); });
@@ -173,52 +176,89 @@ try {
           `deck: a note that fails to go back leaves every other part restored, reported once (${JSON.stringify(left)}; ${errors.length} console errors)`);
       } finally { await page.close(); }
 
-      // 1e. A peer's state change (the presenter moves on; delivered through shared storage, as the
-      // audience window's storage sync takes it) ends the held arrangement before the new slide shows.
-      const followed = [];
-      for (const printed of [true, false]) {
-        page = await open(file, '?audience=1&session=lifecycle');
-        try {
-          if (printed) await page.evaluate(() => dispatchEvent(new Event('beforeprint')));
-          const seen = await page.evaluate(async () => {
-            // Record whether the page is still arranged for paper whenever a slide becomes the one on show.
-            const shown = [];
-            const add = DOMTokenList.prototype.add;
-            const toggle = DOMTokenList.prototype.toggle;
-            const owner = new WeakMap();
-            document.querySelectorAll('.slide').forEach((slide) => owner.set(slide.classList, slide));
-            DOMTokenList.prototype.add = function (...tokens) {
-              const slide = owner.get(this);
-              if (slide && tokens.includes('active') && !this.contains('active')) shown.push({ id: slide.dataset.id, canvases: document.querySelectorAll('.tw-print-canvas').length });
-              return add.apply(this, tokens);
-            };
-            DOMTokenList.prototype.toggle = function (token, force) {
-              const slide = owner.get(this);
-              if (slide && token === 'active' && force !== false && !this.contains('active')) shown.push({ id: slide.dataset.id, canvases: document.querySelectorAll('.tw-print-canvas').length });
-              return toggle.call(this, token, force);
-            };
-            const deckId = document.body.dataset.deckId || location.pathname;
-            const key = `html-presentations:${deckId}:lifecycle:state`;
-            const current = JSON.parse(localStorage.getItem(key) || '{}');
-            localStorage.setItem(key, JSON.stringify({ ...current, index: (Number(current.index) || 0) + 1, beat: null, reveal: 0, seq: (Number(current.seq) || 0) + 5, updatedAt: Date.now() + 1000 }));
-            await new Promise((r) => setTimeout(r, 1200));
-            DOMTokenList.prototype.add = add;
-            DOMTokenList.prototype.toggle = toggle;
-            return { shown, active: document.querySelector('.slide.active')?.dataset.id, canvases: document.querySelectorAll('.tw-print-canvas').length };
-          });
-          followed.push({ seen, markup: await page.evaluate(serialise) });
-        } finally { await page.close(); }
+      // A real peer delivers a storage event. With no peer event, a same-window write
+      // exercises the 2 s recovery check. Both paths must clean up before the slide shows.
+      const target = slides[1].id;
+      const writePeerState = ({ key, version }) => {
+        localStorage.setItem(key, JSON.stringify({ index: 1, beat: null, reveal: 0, seq: version, updatedAt: Date.now() }));
+      };
+      for (const delivery of ['peer storage event', 'recovery check']) {
+        const followed = [];
+        for (const printed of [true, false]) {
+          const context = await browser.newContext({ viewport });
+          try {
+            page = await open(file, '?audience=1&session=lifecycle', context);
+            if (printed) {
+              await page.evaluate(() => dispatchEvent(new Event('beforeprint')));
+              check(await page.locator('.tw-print-canvas').count() > 0, `deck: print is held before ${delivery}`);
+            }
+            const key = await page.evaluate(() => {
+              const deckId = document.body.dataset.deckId || location.pathname;
+              const storageKey = `html-presentations:${deckId}:lifecycle:state`;
+              const seen = { shown: [], atStorageEvent: null };
+              const add = DOMTokenList.prototype.add;
+              const toggle = DOMTokenList.prototype.toggle;
+              const owner = new WeakMap();
+              document.querySelectorAll('.slide').forEach((slide) => owner.set(slide.classList, slide));
+              const observe = (tokens, changes, enabled) => {
+                const slide = owner.get(tokens);
+                if (slide && changes && enabled && !tokens.contains('active')) seen.shown.push({
+                  id: slide.dataset.id, canvases: document.querySelectorAll('.tw-print-canvas').length
+                });
+              };
+              DOMTokenList.prototype.add = function (...tokens) {
+                observe(this, tokens.includes('active'), true);
+                return add.apply(this, tokens);
+              };
+              DOMTokenList.prototype.toggle = function (token, force) {
+                observe(this, token === 'active', force !== false);
+                return toggle.call(this, token, force);
+              };
+              addEventListener('storage', (event) => {
+                if (event.key === storageKey) seen.atStorageEvent = document.querySelector('.slide.active')?.dataset.id;
+              });
+              window.printPeerProbe = () => ({
+                ...seen, active: document.querySelector('.slide.active')?.dataset.id,
+                canvases: document.querySelectorAll('.tw-print-canvas').length
+              });
+              return storageKey;
+            });
+            const args = { key, version: 5 };
+            if (delivery === 'peer storage event') {
+              const peer = await context.newPage();
+              await peer.route(/^https?:\/\//, (route) => route.abort());
+              await peer.goto(pathToFileURL(file).href);
+              await peer.evaluate(writePeerState, args);
+            } else {
+              await page.evaluate(writePeerState, args);
+            }
+            await page.waitForFunction(id => window.printPeerProbe().active === id, target, { timeout: 8000 });
+            const seen = await page.evaluate(() => window.printPeerProbe());
+            if (delivery === 'peer storage event') {
+              check(seen.atStorageEvent === target, 'deck: new slide shows in the storage event, before recovery');
+            }
+            followed.push({ seen, markup: await page.evaluate(serialise) });
+          } finally {
+            await context.close();
+          }
+        }
+        const [held, plain] = followed;
+        check(held.seen.active === plain.seen.active && held.seen.active === target && held.seen.canvases === 0 && held.seen.shown.length > 0 && held.seen.shown.every((s) => s.canvases === 0),
+          `deck: ${delivery} ends a held print before the new slide shows (${JSON.stringify(held.seen)} vs ${JSON.stringify(plain.seen)})`);
+        check(held.markup === plain.markup, `deck: after ${delivery} the document is as with no print (${firstDiff(plain.markup, held.markup)})`);
       }
-      const [held, plain] = followed;
-      check(held.seen.active === plain.seen.active && held.seen.active !== slides[0].id && held.seen.canvases === 0 && held.seen.shown.length > 0 && held.seen.shown.every((s) => s.canvases === 0),
-        `deck: a peer's state change ends a held print before the new slide shows (${JSON.stringify(held.seen)} vs ${JSON.stringify(plain.seen)})`);
-      check(held.markup === plain.markup, `deck: after a peer's state change the document is as with no print (${firstDiff(plain.markup, held.markup)})`);
     }
 
     // 2. beforeprint twice, then afterprint: the second preparation finds every slide (notes under their
     // slide, videos with their stand-ins); afterprint leaves the document as before. 3. The clean-up runs once.
     page = await open(file);
     try {
+      // Pin the controls before taking the baseline so the chrome-idle timer cannot mutate the
+      // body while the observer is checking that a second afterprint changes nothing.
+      await page.evaluate(() => {
+        document.body.classList.add('chrome-pinned');
+        document.body.classList.remove('chrome-idle');
+      });
       const before = await page.evaluate(serialise);
       await page.evaluate(() => { dispatchEvent(new Event('beforeprint')); dispatchEvent(new Event('beforeprint')); });
       const second = await page.evaluate(() => ({
@@ -357,6 +397,10 @@ try {
         await page.pdf({ path: pdf, preferCSSPageSize: true, printBackground: true });
         if (missing.length === 0) {
           const pages = Array.from({ length: pageCount(pdf) }, (_, i) => pageText(pdf, i + 1));
+          for (const [label, bookend] of [['title', pages[0]], ['closing', pages.at(-1)]]) {
+            const compact = (bookend ?? '').replace(/\s+/g, '');
+            check(compact.includes(qrDomain) && !compact.includes(qrDomain + '/'), `${kind}: the ${label} page prints the whole QR domain as its caption`);
+          }
           const foreign = pages.map((t, i) => [i + 1, (t.normalize('NFKC').toLowerCase().match(/[\p{L}\p{N}]+/gu) || []).filter((w) => !vocabulary.has(w) && !/^\d+$/.test(w))]).filter(([, words]) => words.length);
           check(foreign.length === 0, `${kind}: every printed word is the talk's own, nothing of the window's chrome prints (${JSON.stringify(foreign.slice(0, 4))})`);
           check(!pages.some((t) => /history/i.test(t)), `${kind}: the last-slide notice does not print`);

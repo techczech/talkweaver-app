@@ -1,3 +1,4 @@
+import { displayWebAddress } from '../../../../compiler/scripts/lib/address-display.mjs'
 import { useEffect, useRef } from 'react'
 import { talkTitleText } from '../../../shared/talk-title-text'
 import { Check, CircleCheck, CircleDot, ClipboardCopy, Clock, Copy, CopyPlus, Eye, EyeOff, FolderOpen, Globe, LayoutGrid, ListChecks, LoaderCircle, Pencil, Presentation, Radio } from 'lucide-react'
@@ -31,7 +32,7 @@ function nodeIcon(step: ChecklistStep, publishing: boolean): JSX.Element | null 
  * "said-21-oc / t"): `handouts.fyi` `/dl` `/said-21-oct` `/pre-work`, each kept whole.
  */
 function LinkText({ url }: { url: string }): JSX.Element {
-  const bare = url.replace(/^https?:\/\//, '').replace(/\/+$/, '')
+  const bare = displayWebAddress(url)
   const [head, ...rest] = bare.split('/')
   return <><span>{head}</span>{rest.map((segment, index) => <span key={index}><wbr /><span>/{segment}</span></span>)}</>
 }
@@ -74,7 +75,7 @@ function StepRow({ step, onEffect, onCopy, busy, publishing, block }: { step: Ch
         {step.links?.map((link) => (
           <div key={link.kind} className="linkrow" data-run-link={link.kind}>
             <div className="lt"><span className="lk">{link.label}</span><span className="url"><LinkText url={link.url} /></span></div>
-            <button type="button" className="cp" aria-label={`Copy ${link.kind === 'handout' ? 'handout' : link.kind} link`} title={`Copy ${link.kind === 'handout' ? 'handout' : link.kind} link`} onClick={() => onCopy(link.url)}><Copy aria-hidden /></button>
+            <button type="button" className="cp" aria-label={`Copy ${link.kind === 'handout' ? 'handout' : link.kind} link`} title={`Copy ${link.kind === 'handout' ? 'handout' : link.kind} link`} onClick={() => onCopy(link.url)}><Copy aria-hidden />Copy link</button>
           </div>
         ))}
         {step.links && step.qr && (
@@ -102,7 +103,7 @@ function StepRow({ step, onEffect, onCopy, busy, publishing, block }: { step: Ch
  * Extras are filled by their own features), and the Run checklist rendered from the checklist model.
  * Presentational: the checklist, the effect handler and the notice come from RunsView.
  */
-export function RunPage({ source, checklist, onEffect, onCopy, onPlanLikeThis, onExtrasSaved, onAnswersPulled, busy = false, notice, block = {}, ledger, footer }: {
+export function RunPage({ source, checklist, onEffect, onCopy, onPlanLikeThis, onExtrasSaved, onAnswersPulled, busy = false, notice, noticeCopyUrl, block = {}, ledger, footer }: {
   source: SessionSource
   checklist: RunChecklist
   /** `action` is the checklist action pressed; none for an effect asked from the answers section. */
@@ -116,6 +117,7 @@ export function RunPage({ source, checklist, onEffect, onCopy, onPlanLikeThis, o
   onAnswersPulled?: () => void
   busy?: boolean
   notice?: string | null
+  noticeCopyUrl?: string
   /** The Published step's block: its QR code, Copy invitation text and Unpublish. */
   block?: PublishedBlockHandlers
   /** What a Run that has been given adds above its answers: the delivery, the handout and what happened (RunLedger). */
@@ -157,7 +159,7 @@ export function RunPage({ source, checklist, onEffect, onCopy, onPlanLikeThis, o
         <div className="tw-run-side" ref={side}>
           <section className="tw-run-sec tw-run-check" data-run-checklist>
             <header><ListChecks aria-hidden /><span>Run checklist</span><span className="meta" data-run-counter>{checklist.counter}</span></header>
-            {notice && <div className="tw-run-notice" role="status" data-run-notice>{notice}</div>}
+            {notice && <div className="tw-run-notice" role="status" data-run-notice>{notice}{noticeCopyUrl && <button type="button" className="tw-btn tw-btn--sm" onClick={() => onCopy(noticeCopyUrl)}>Copy link</button>}</div>}
             {checklist.steps.map((step) => <StepRow key={step.id} step={step} onEffect={onEffect} onCopy={onCopy} busy={busy} publishing={checklist.publication === 'publishing'} block={block} />)}
           </section>
         </div>

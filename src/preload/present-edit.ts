@@ -1,12 +1,17 @@
 /// <reference lib="dom" />
-// Preload entry for a plain presentation window (present mode 'window'). Mounts ONLY the ⌘E edit
-// bridge — no recording. (The presenter view gets the edit bridge via the recorder preload instead,
-// and the audience view stays preload-less + portable.)
+// Preload entry for a plain presentation window. Mounts the ⌘E edit bridge and
+// the desktop page-activity signal. The recorder preload does the same for the presenter.
 
 import { mountEditBridge } from './present-edit-bridge'
+import { mountPresentPageActivity } from './present-page-activity'
+
+function mount(): void {
+  mountPresentPageActivity()
+  mountEditBridge()
+}
 
 if (document.readyState === 'loading') {
-  window.addEventListener('DOMContentLoaded', () => mountEditBridge(), { once: true })
+  window.addEventListener('DOMContentLoaded', mount, { once: true })
 } else {
-  mountEditBridge()
+  mount()
 }

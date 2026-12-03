@@ -20,15 +20,16 @@
 // snapshots; deferred previews/imports never reopen an agent-writable path. State/recovery writes are
 // relative to the held directory and every state write is read back there before the queue advances.
 import { createHash, randomBytes } from 'node:crypto'
-import { lstatSync } from 'node:fs'
+import { lstatSync, readFileSync } from 'node:fs'
 import { createScratchpadDisk, type ScratchDiskScan, type ScratchFileIdentity } from './scratchpad-disk.ts'
 import { extname, join } from 'node:path'
 import { contentTextFor, MAX_CONTENT_CHARS } from './scratchpad-text.ts'
 import {
-  scratchOrder, newestFirst, FILE_KIND_BY_EXTENSION, SCRATCH_FOLDER_NAME, STATE_FILE_NAME, sketchTitleFromText, titleFromFileName,
-  type ScratchFileKind, type ScratchVisualKind, type ScratchSketch, type SketchUse, type ScratchGroup, type ScratchItem, type ScratchSlide, type ScratchSlideInput,
+  isFileProposal, scratchOrder, newestFirst, FILE_KIND_BY_EXTENSION, SCRATCH_FOLDER_NAME, STATE_FILE_NAME, sketchTitleFromText, titleFromFileName,
+  type ScratchFileProposalItem, type ScratchFileKind, type ScratchVisualKind, type ScratchSketch, type SketchUse, type ScratchGroup, type ScratchItem, type ScratchSlide, type ScratchSlideInput,
   type ScratchSnapshot, type ScratchSource, type ScratchState, type ScratchStateItem, type ScratchStatus
 } from '../shared/scratchpad.ts'
+import { fileProposals, firstSketchSlide, isAgentProposalName, type FileProposal } from '../shared/sketch-proposals.ts'
 import { trackWrite } from './write-queues.ts'
 
 export interface ScratchpadStoreOptions {
@@ -100,6 +101,11 @@ function slideFrom(value: unknown): ScratchSlide | null {
   if (typeof value.vaultId === 'string') slide.vaultId = value.vaultId
   if (plainName(value.sketchFile)) slide.sketchFile = value.sketchFile
   if (typeof value.sketchProposalKey === 'string') slide.sketchProposalKey = value.sketchProposalKey
+  if (typeof value.sketchProposalSourceId === 'string') slide.sketchProposalSourceId = value.sketchProposalSourceId
+  if (isRecord(value.fileProposal)) slide.fileProposal = {
+    after: typeof value.fileProposal.after === 'string' ? value.fileProposal.after : undefined,
+    section: typeof value.fileProposal.section === 'string' ? value.fileProposal.section : undefined,
+  }
   return slide
 }
 
@@ -180,7 +186,7 @@ function parseState(text: string): ParsedState {
   return { state: { version: 1, groups, items, ...(Array.isArray(raw.order) && raw.order.every(id => typeof id === 'string') ? { order: scratchOrder(items, raw.order as string[]) } : {}), ...(raw.sort === 'manual' || raw.sort === 'newest' ? { sort: raw.sort } : {}) }, problems }
 }
 
-interface FolderFile { name: string; path: string | null; kind: ScratchFileKind; mtime: Date; sidecar: string | null; sketchText?: string; sketchLineCount?: number }
+interface FolderFile { name: string; path: string | null; kind: ScratchFileKind; mtime: Date; sidecar: string | null; sketchText?: string; sketchLineCount?: number; proposals: FileProposal[]; sketchPreview?: string }
 
 function readSidecar(text: string | null): { title?: string; description?: string; sources: ScratchSource[] } {
   try {
@@ -201,11 +207,45 @@ function readSidecar(text: string | null): { title?: string; description?: strin
   } catch { return { sources: [] } }
 }
 
-const serialise = (state: ScratchState): string => `${JSON.stringify(state, null, 2)}\n`
+const serialise = (state: ScratchState): string => {
+  // Live cards are rebuilt from their source. A kept card is also a durable library snapshot.
+  const items = state.items.map(item => isFileProposal(item) && item.status !== 'kept' ? { ...item, slide: { ...item.slide, markdown: '' } } : item)
+  return `${JSON.stringify({ ...state, items }, null, 2)}\n`
+}
 
 /** Static extraction stays as the fallback; the rendered words (when captured) are added after it, both capped. */
 export function mergedText(staticText: string, rendered: string): string {
   return rendered ? `${staticText} ${rendered}`.trim().slice(0, 2 * MAX_CONTENT_CHARS) : staticText
+}
+
+function uniqueMarkers<T>(items: readonly T[], markerOf: (item: T) => string | undefined): Map<string, T | null> {
+  const result = new Map<string, T | null>()
+  for (const item of items) {
+    const marker = markerOf(item)
+    if (marker) result.set(marker, result.has(marker) ? null : item)
+  }
+  return result
+}
+
+function matchProposals(previous: readonly ScratchFileProposalItem[], proposals: readonly FileProposal[]): Map<FileProposal, ScratchFileProposalItem> {
+  const matched = new Map<FileProposal, ScratchFileProposalItem>()
+  const claimed = new Set<string>()
+  const claim = (proposal: FileProposal, item: ScratchFileProposalItem | null | undefined): void => {
+    if (item && !claimed.has(item.id) && !matched.has(proposal)) {
+      matched.set(proposal, item)
+      claimed.add(item.id)
+    }
+  }
+  const oldMarkers = uniqueMarkers(previous, item => item.slide.sketchProposalSourceId)
+  const newMarkers = uniqueMarkers(proposals, proposal => proposal.sourceId)
+  for (const [marker, proposal] of newMarkers) if (proposal) claim(proposal, oldMarkers.get(marker))
+  const titles = new Map(previous.map(item => [item.slide.sketchProposalKey, item]))
+  for (const proposal of proposals) claim(proposal, titles.get(proposal.key))
+  // An unchanged slide count lets a retitle inherit the card at the same position.
+  if (previous.length === proposals.length) {
+    proposals.forEach((proposal, index) => claim(proposal, previous[index]))
+  }
+  return matched
 }
 
 export function createScratchpadStore(talkDir: string, options: ScratchpadStoreOptions = {}, disk = createScratchpadDisk(talkDir)): ScratchpadStore {
@@ -267,9 +307,81 @@ export function createScratchpadStore(talkDir: string, options: ScratchpadStoreO
     if (text !== previous) await disk.write(text, previous, folderId)
   }
 
+  const scannedFiles = new WeakMap<ScratchDiskScan['files'][number], FolderFile>()
   function folderFiles(scan: ScratchDiskScan): FolderFile[] {
-    return scan.files.map((file) => ({ ...file, kind: FILE_KIND_BY_EXTENSION[extname(file.name).toLowerCase()], mtime: new Date(file.mtime) }))
-      .sort((a, b) => a.name.localeCompare(b.name))
+    return scan.files.map(file => {
+      const cached = scannedFiles.get(file)
+      if (cached) return cached
+      let sketch = file.sketchText
+      if (sketch && file.path) {
+        try { sketch = readFileSync(file.path, 'utf8') } catch { sketch = undefined }
+      }
+      const proposals = sketch ? fileProposals(sketch, file.name) : []
+      const entry = {
+        ...file, kind: FILE_KIND_BY_EXTENSION[extname(file.name).toLowerCase()], mtime: new Date(file.mtime),
+        proposals: proposals.length <= 5000 && proposals.every(slide => slide.markdown.length <= MAX_SLIDE_MARKDOWN) ? proposals : [],
+        sketchPreview: proposals[0]?.markdown ?? (file.sketchText ? firstSketchSlide(file.sketchText.slice(0, 20000)) : undefined),
+      }
+      scannedFiles.set(file, entry)
+      return entry
+    }).sort((a, b) => a.name.localeCompare(b.name))
+  }
+
+  function syncProposals(state: ScratchState, files: readonly FolderFile[], listedSketches: ReadonlySet<string>): ScratchState {
+    const reviewed = new Set(state.items.flatMap(item => item.file && item.sketchUses?.length && !isAgentProposalName(item.file) ? [item.file] : []))
+    const parsedFiles = new Set<string>()
+    const byFile = new Map<string, ScratchFileProposalItem[]>()
+    const items: ScratchStateItem[] = []
+    const reserved = new Set(state.items.map(item => item.id))
+    const unmatched = new Set<ScratchFileProposalItem>()
+    for (const item of state.items) {
+      if (!isFileProposal(item)) { items.push(item); continue }
+      const list = byFile.get(item.slide.sketchFile) ?? []
+      list.push(item)
+      byFile.set(item.slide.sketchFile, list)
+      unmatched.add(item)
+    }
+    for (const file of files) {
+      if (!file.proposals.length || reviewed.has(file.name)) continue
+      parsedFiles.add(file.name)
+      const at = file.mtime.toISOString()
+      const matched = matchProposals(byFile.get(file.name) ?? [], file.proposals)
+      for (const proposal of file.proposals) {
+        const { key, title, markdown, sourceId, after, section } = proposal
+        const previous = matched.get(proposal)
+        const slide = { talkPath: '', talkTitle: '', slideId: '', title, markdown, thumbKey: '',
+          sketchFile: file.name, sketchProposalKey: key, sketchProposalSourceId: sourceId, fileProposal: { after, section } }
+        if (previous) {
+          unmatched.delete(previous)
+          items.push({ ...previous, slide })
+          continue
+        }
+        const identity = JSON.stringify([file.name, key])
+        let id = readOnlyId(identity)
+        for (let n = 1; reserved.has(id); n++) id = readOnlyId(`${identity}:${n}`)
+        reserved.add(id)
+        items.push({ id, kind: 'proposed', addedAt: at, batch: { source: 'sketch', at }, group: null, status: 'active', slide })
+      }
+    }
+    for (const item of unmatched) {
+      const name = item.slide.sketchFile
+      if (!parsedFiles.has(name) && !reviewed.has(name)) {
+        // Scans can catch a rewrite mid-save. Keep decisions without offering an unchecked slide.
+        if (item.status !== 'kept') {
+          items.push({ ...item, slide: { ...item.slide, markdown: '' } })
+          continue
+        }
+        if (listedSketches.has(name)) {
+          items.push(item)
+          continue
+        }
+      }
+      // A kept slide becomes a standalone snapshot when its source disappears or it is removed from it.
+      if (item.status !== 'kept' || !item.slide.markdown) continue
+      const { fileProposal: _placement, sketchProposalSourceId: _sourceId, ...slide } = item.slide
+      items.push({ ...item, slide })
+    }
+    return { ...state, items }
   }
 
   // The folder alone cannot tell us who wrote a file. Remember creations until the first state scan.
@@ -293,7 +405,9 @@ export function createScratchpadStore(talkDir: string, options: ScratchpadStoreO
     const byName = new Map(files.map((f) => [f.name, f]))
     const sketches = new Map(state.items.flatMap(item => item.file && FILE_KIND_BY_EXTENSION[extname(item.file).toLowerCase()] === 'sketch'
       ? [[item.file, item.sketchTitle || sketchTitleFromText(byName.get(item.file)?.sketchText ?? '') || titleFromFileName(item.file)] as const] : []))
-    const items: ScratchItem[] = state.items.map((item) => {
+    const available = state.items.filter(item => !isFileProposal(item) || item.slide.markdown)
+    const proposalFiles = new Set(available.filter(isFileProposal).map(item => item.slide.sketchFile))
+    const items: ScratchItem[] = available.map((item) => {
       if (item.kind !== 'file' && item.slide) {
         return { ...item, title: item.slide.title, description: '', sources: [], missing: false,
           sourceSketchTitle: item.slide.sketchFile ? sketches.get(item.slide.sketchFile) : undefined }
@@ -306,12 +420,14 @@ export function createScratchpadStore(talkDir: string, options: ScratchpadStoreO
         ...item,
         title: sketches.get(name) ?? sidecar.title ?? titleFromFileName(name),
         sketchLineCount: file?.sketchLineCount,
+        sketchPreview: file?.sketchPreview,
+        hasFileProposals: proposalFiles.has(name),
         description: sidecar.description ?? '',
         sources: sidecar.sources,
         fileKind: kind,
         missing: !file,
-        fileUrl: file?.path && kind !== 'html' ? options.fileUrlFor?.(file.path) : undefined,
-        contentText: file?.sketchText ?? (file?.path ? mergedText(contentTextFor(file.path, kind), kind === 'html' ? options.renderedTextFor?.(file.path) ?? '' : '') || undefined : undefined)
+        fileUrl: file?.path && kind !== 'html' && kind !== 'sketch' ? options.fileUrlFor?.(file.path) : undefined,
+        contentText: file?.sketchText?.slice(0, 20000) ?? (file?.path ? mergedText(contentTextFor(file.path, kind), kind === 'html' ? options.renderedTextFor?.(file.path) ?? '' : '') || undefined : undefined)
       }
     })
     return { groups: state.groups, items, notices, ...(state.order ? { order: scratchOrder(items, state.order) } : {}), ...(state.sort ? { sort: state.sort } : {}) }
@@ -319,20 +435,21 @@ export function createScratchpadStore(talkDir: string, options: ScratchpadStoreO
 
   /** The common frame of every operation: read, merge, change, write if changed, answer. A `read` (load) on a state
    *  that must not be written answers the files read-only; a change on it is refused, and nothing is written. */
-  function operate<T>(mode: 'read' | 'change', change: (state: ScratchState, files: readonly FolderFile[]) => { state: ScratchState; result: T }): Promise<{ snapshot: ScratchSnapshot; result: T }> {
+  function operate<T>(mode: 'read' | 'change', change: (state: ScratchState, files: readonly FolderFile[], listedSketches: ReadonlySet<string>) => { state: ScratchState; result: T }): Promise<{ snapshot: ScratchSnapshot; result: T }> {
     return serial(async () => {
       const notices: string[] = []
       if (!folderUsable(notices)) {
         if (mode === 'change') throw new Error(notices[0])
-        return { snapshot: { groups: [], items: [], notices }, result: change({ version: 1, groups: [], items: [] }, []).result }
+        return { snapshot: { groups: [], items: [], notices }, result: change({ version: 1, groups: [], items: [] }, [], new Set()).result }
       }
       const scan = await disk.scan(Object.keys(FILE_KIND_BY_EXTENSION))
       notices.push(...scan.notices)
       const { state: read, text, writable } = await readState(notices, scan)
       if (!writable && mode === 'change') throw new Error(`Nothing was changed. ${notices[0] ?? ''}`.trim())
       const files = folderFiles(scan)
-      const merged = merge(read, files, !writable)
-      const changed = change(merged, files)
+      const listedSketches = new Set(scan.listedSketches)
+      const merged = syncProposals(merge(read, files, !writable), files, listedSketches)
+      const changed = change(merged, files, listedSketches)
       // A talk with no scratch folder and nothing in the state stays untouched on disk.
       const hasContent = changed.state.items.length > 0 || changed.state.groups.length > 0
       if (writable && (hasContent || text !== null)) {
@@ -351,7 +468,7 @@ export function createScratchpadStore(talkDir: string, options: ScratchpadStoreO
     const scan = await disk.scan(Object.keys(FILE_KIND_BY_EXTENSION))
     const { state, writable } = await readState(notices, scan)
     const files = folderFiles(scan)
-    return { state: writable ? state : merge(state, files, true), files }
+    return { state: syncProposals(writable ? state : merge(state, files, true), files, new Set(scan.listedSketches)), files }
   }
 
   const pickIds = (ids: readonly string[]): Set<string> => new Set(ids)
@@ -385,7 +502,7 @@ export function createScratchpadStore(talkDir: string, options: ScratchpadStoreO
         if (!slide || slide.markdown.length > MAX_SLIDE_MARKDOWN || !/^###\s/.test(slide.markdown)) throw new Error('A proposed slide could not be saved.')
         return { ...slide, sketchFile: name }
       })
-      return (await operate('change', (state, files) => {
+      return (await operate('change', (state, files, listedSketches) => {
         const sketch = state.items.find(item => item.file === name)
         if (!sketch || !files.some(file => file.name === name)) throw new Error('The sketch is missing from the Scratchpad.')
         const previous = sketch.sketchUses?.find(use => use.key === key)
@@ -410,7 +527,7 @@ export function createScratchpadStore(talkDir: string, options: ScratchpadStoreO
           keyed.add(identity)
           items.push({ id: newItemId(), kind: 'proposed', addedAt: at, batch: { source: 'sketch', at }, group: null, status: 'active', slide })
         }
-        return { state: { ...state, items }, result: null }
+        return { state: syncProposals({ ...state, items }, files, listedSketches), result: null }
       })).snapshot
     },
 

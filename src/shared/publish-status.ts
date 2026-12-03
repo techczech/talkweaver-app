@@ -1,3 +1,4 @@
+import { displayWebAddress } from '../../compiler/scripts/lib/address-display.mjs'
 // What Publish handout and Publish Run handout say when publishing cannot start, and what a publish
 // that went up without live features says (spec docs/plans/cloudflare-setup-in-app, D7 and the table
 // "What each user action does when its feature is not ready"). Pure, importing only the Cloudflare
@@ -25,9 +26,10 @@ export function isPublicHandoutUrl(value: unknown): value is string {
 }
 
 export function handoutAddressLabel(url: string): string {
-  if (!isPublicHandoutUrl(url)) return url
+  const written = displayWebAddress(url)
+  if (!isPublicHandoutUrl(url)) return written
   const host = new URL(url).hostname.replace(/\.$/u, '')
-  return host === 'pages.dev' || host.endsWith('.pages.dev') ? `${url} (${PAGES_FALLBACK_LABEL})` : url
+  return host === 'pages.dev' || host.endsWith('.pages.dev') ? `${written} (${PAGES_FALLBACK_LABEL})` : written
 }
 
 /**

@@ -103,7 +103,7 @@ export function quoteFormSources(slides) {
 }
 
 function linkMarkup(href) {
-  return `<a class="qf-source-link" href="${esc(href)}" target="_blank" rel="noopener">${esc(quoteFormLinkText(href))}</a>`
+  return `<a class="qf-source-link" href="${esc(href)}" target="_blank" rel="noopener noreferrer">${esc(quoteFormLinkText(href))}</a>`
 }
 
 const PLACEHOLDER_RE = /<(span|div)\b[^>]*\bqf-placeholder\b[^>]*>[^<]*<\/\1>/g

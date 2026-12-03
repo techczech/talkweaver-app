@@ -324,7 +324,7 @@ try {
 
     for (const [mode, url, ready, titles] of [
       ['window', /-present\.html/, 'body', '[data-window-title]'],
-      ['presenter', /[?&]presenter=1/, '#presenterTitle', '#presenterTitle'],
+      ['presenter', /[?&]presenter=1/, '#twClockBtn', '[data-window-title]'],
       ['audience', /[?&]audience=1/, 'body', '[data-window-title]']
     ]) {
       const deck = await openWindow(() => editor.evaluate(([path, text, mode]) => window.tw.talk.present(path, text, mode, 'question'), [outline, content, mode]), url)
@@ -333,9 +333,9 @@ try {
       await inspect(deck, 'deck-' + mode, { custom: false, titles })
       if (mode === 'window') {
         const popup = await openWindow(() => deck.locator('#presenterBtn').click(), /[?&]presenter=1/)
-        await popup.locator('#presenterTitle').waitFor()
+        await popup.locator('#twClockBtn').waitFor()
         if (await popup.locator('#twResume').isVisible()) await popup.locator('#twResumeYes').click()
-        await inspect(popup, 'presenter-popup', { custom: false, titles: '#presenterTitle' })
+        await inspect(popup, 'presenter-popup', { custom: false })
         await popup.close()
       }
       if (mode === 'presenter') {

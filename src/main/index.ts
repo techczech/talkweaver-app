@@ -212,6 +212,7 @@ import { applyMainFrameOnly } from './ipc-main-frame-only'
 import { contentHandOutRefusal, handOutLink } from './hand-out'
 import { decideDownload, helperWindowsAllowed, holdHelperWindows, isAppWindow, isHiddenRenderer, registerWindowKind, windowBlockerOf, windowClassOf, windowKindOf, type WindowKind } from './window-kinds'
 import { drainWriteQueues, registerDrainHook, trackWrite, writeQueuesBusy } from './write-queues'
+import { createOutlineHistory } from './outline-history'
 import { createEditorRevisions } from './editor-revisions'
 import { createRestartWindows } from './restart-windows'
 import { updateTestSaveDelay, updateTestSettingsDelay } from './update-test-hooks'
@@ -440,7 +441,7 @@ import {
   writePathwayManifest,
   type PathwaySlideRow
 } from './pathways'
-import { authoredTalkTitle, withTalkTitle } from './present-title'
+import { authoredTalkTitle, presentWindowTitle, withTalkTitle } from './present-title'
 import {
   listRuns,
   persistRun,
@@ -541,7 +542,7 @@ import { buildNotAvailablePage } from './work-page'
 import { LIVE_WORKER_BUILD } from '../../worker/recovery-protocol'
 import { decodeToWebp, storePastedImage } from './pasted-image-asset'
 import { type CrossVaultTools, type SlideOrigin } from './cross-vault-insert'
-import { createProvenanceStore, originHintsFor } from './provenance-store'
+import { createProvenanceStore } from './provenance-store'
 import {
   addRunInstantSlide, fileOutlineDocument, loadOutlineTools, OutlineRefusal, resolveInstantAnchors,
   type OutlineDocument, type OutlineTools
@@ -2708,7 +2709,7 @@ ipcMain.handle('conflict:merge', (_event, token: unknown, pick: unknown) => {
   const keep = p.keep === 'theirs' ? 'theirs' : p.keep === 'mine' ? 'mine' : null
   if (!keep) return { ok: false as const, error: 'Choose the version to keep.' }
   const pull = Array.isArray(p.pull) ? p.pull.filter((n): n is number => typeof n === 'number') : []
-  return conflictCompare.merge(String(token ?? ''), { keep, pull })
+  return outlineHistory.track(() => conflictCompare.merge(String(token ?? ''), { keep, pull }))
 })
 ipcMain.handle('conflict:cancel', (_event, token: unknown) => { conflictCompare.cancel(String(token ?? '')); return true })
 /** Persisted talks of the vault whose root is root; [] for a folder that is no vault. */
@@ -3052,6 +3053,7 @@ function getCompilerPath(): string {
 // ── Slide Ledger (ADR-0032) ─────────────────────────────────────────────────
 // Every ledger call is wrapped: a ledger failure must NEVER make a save return false
 // or block present/export/publish.
+const outlineHistory = createOutlineHistory(join(__dirname, 'outline-history-worker.js'))
 async function ledgerLib(): Promise<any | null> {
   const compilerDir = getCompilerPath()
   if (!compilerDir) return null
@@ -3063,33 +3065,43 @@ async function ledgerLib(): Promise<any | null> {
 const pendingOrigins = new Map<string, Map<string, SlideOrigin>>()
 // The owner's private provenance (userData/provenance.json, keyed <targetVaultId>/<slideId>).
 let provenanceStoreInstance: ReturnType<typeof createProvenanceStore> | null = null
+const provenanceFile = () => join(app.getPath('userData'), 'provenance.json')
 function provenanceStore(): ReturnType<typeof createProvenanceStore> {
-  return (provenanceStoreInstance ??= createProvenanceStore(join(app.getPath('userData'), 'provenance.json')))
+  return (provenanceStoreInstance ??= createProvenanceStore(provenanceFile()))
 }
 
 async function ledgerRecord(outlinePath: string, content: string, lineageHints: Map<string, string> | null = null): Promise<string[]> {
   try {
     const vaultRoot = vaultRootFor(outlinePath)
-    const lib = await ledgerLib()
-    if (!vaultRoot || !lib) return []
-    const pending = pendingOrigins.get(vaultRoot) ?? null
+    if (!vaultRoot) return []
+    const pending = pendingOrigins.get(vaultRoot)
+    const originHints = pending ? new Map(pending) : null
     // An id's first record takes the origin an insert promised, or — after a refused save or a
     // restart — the one rebuilt from this Mac's private record (ticket 06).
-    const originHints = originHintsFor(vaultIdOf(outlinePath), pending, provenanceStore())
-    const result = lib.recordOutlineSave(vaultRoot, outlinePath, content, { now: Date.now(), originHints, lineageHints })
+    const vaultId = vaultIdOf(outlinePath)
+    const result = await outlineHistory.record({
+      compilerDir: getCompilerPath(), vaultRoot, outlinePath, content, now: Date.now(), originHints, lineageHints,
+      provenance: vaultId ? { vaultId, file: provenanceFile() } : undefined,
+    })
     if (pending) {
-      for (const id of [...result.versioned, ...result.coalesced, ...result.unchanged]) pending.delete(id)
-      if (pending.size === 0) pendingOrigins.delete(vaultRoot)
+      for (const id of [...result.versioned, ...result.coalesced, ...result.unchanged]) {
+        if (pending.get(id) === originHints?.get(id)) pending.delete(id)
+      }
+      if (pending.size === 0 && pendingOrigins.get(vaultRoot) === pending) pendingOrigins.delete(vaultRoot)
     }
     return result.collisions
-  } catch { return [] }
+  } catch (error) {
+    appendMainError('outline history save', error)
+    return []
+  }
 }
 
 async function ledgerSeal(outlinePath: string, content: string, reason: string): Promise<void> {
   try {
     const vaultRoot = vaultRootFor(outlinePath)
-    const lib = await ledgerLib()
-    if (vaultRoot && lib) lib.sealOutline(vaultRoot, outlinePath, content, reason, { now: Date.now() })
+    if (vaultRoot) await outlineHistory.seal({
+      compilerDir: getCompilerPath(), vaultRoot, outlinePath, content, reason, now: Date.now(),
+    })
   } catch { /* sealing must never break present/export/publish */ }
 }
 
@@ -4739,7 +4751,8 @@ async function attemptEditorOutlineSave(_event: Electron.IpcMainInvokeEvent, out
   // A loaded editor keeps its own file when the list of open vaults changes. The disk writer
   // rechecks that admission alongside the editor's existing ownership and disk-version checks.
   const vaultRoot = vaultRootFor(outlinePath)
-  const loadedRoot = outlineSaveRefusal(vaultRoot, outlinePath) ? loadedEditorRoot(_event.sender.id, outlinePath) : undefined
+  const vaultRefusal = outlineSaveRefusal(vaultRoot, outlinePath)
+  const loadedRoot = vaultRefusal ? loadedEditorRoot(_event.sender.id, outlinePath) : undefined
   const saveRoot = loadedRoot ?? vaultRoot
   if (!saveRoot) {
     const vault = vaultRegistry.resolve(outlinePath)?.vault
@@ -4748,7 +4761,7 @@ async function attemptEditorOutlineSave(_event: Electron.IpcMainInvokeEvent, out
       return unavailable
     }
   }
-  const saveRefusal = outlineSaveRefusal(saveRoot, outlinePath)
+  const saveRefusal = loadedRoot ? outlineSaveRefusal(loadedRoot, outlinePath) : vaultRefusal
   if (saveRefusal) return saveRefusal
   const repairRefusal = (error: string) => ({ ok: false as const, refused: 'layout-repair' as const, error })
   const staleRepair = 'The talk’s file no longer matches the reviewed text. Save or reload the talk, then review the fix again.'
@@ -5092,7 +5105,7 @@ type TagTarget = { outline: string; id?: string | null; heading?: string; occurr
 
 ipcMain.handle(
   'tags:apply',
-  async (_event, targets: TagTarget[], add: string[], remove: string[]) => {
+  (_event, targets: TagTarget[], add: string[], remove: string[]) => outlineHistory.track(async () => {
     if (!Array.isArray(targets) || targets.length === 0) return null
     if (!Array.isArray(add) || !Array.isArray(remove)) return null
     if (add.some((t) => typeof t !== 'string') || remove.some((t) => typeof t !== 'string')) return null
@@ -5167,7 +5180,7 @@ ipcMain.handle(
       console.error('[tags:apply]', e)
       return null
     }
-  }
+  })
 )
 
 // Every tag observed across the vault with occurrence counts — the pickers' autocomplete.
@@ -5191,7 +5204,7 @@ ipcMain.handle('ledger:where-used', async (_event, id: string) => {
   try {
     const vaultRoot = currentVaultRoot()
     const lib = await ledgerLib()
-    return vaultRoot && lib ? lib.whereUsed(vaultRoot, id) : []
+    return vaultRoot && lib ? await outlineHistory.read(() => lib.whereUsed(vaultRoot, id)) : []
   } catch { return [] }
 })
 
@@ -5201,11 +5214,11 @@ ipcMain.handle('ledger:versions', async (_event, id: string) => {
   try {
     const vaultRoot = currentVaultRoot()
     const lib = await ledgerLib()
-    return vaultRoot && lib ? lib.listVersions(vaultRoot, id) : []
+    return vaultRoot && lib ? await outlineHistory.read(() => lib.listVersions(vaultRoot, id)) : []
   } catch { return [] }
 })
 
-ipcMain.handle('ledger:detach', async (_event, outlinePath: string, content: string, ref: { heading: string; occurrence: number }) => {
+ipcMain.handle('ledger:detach', (_event, outlinePath: string, content: string, ref: { heading: string; occurrence: number }) => outlineHistory.track(async () => {
   const refusal = outlineRefused(outlinePath) // writes beside the outline: refuse one outside the vault
   if (refusal) return null
   const compilerDir = getCompilerPath()
@@ -5213,17 +5226,16 @@ ipcMain.handle('ledger:detach', async (_event, outlinePath: string, content: str
   try {
     const mod = await import(pathToFileURL(join(compilerDir, 'lib/12-outline-edit.mjs')).href)
     const vaultRoot = vaultRootFor(outlinePath)
-    const lib = await ledgerLib()
     // Detached against the talk's current text — the open editor's buffer when a window has it
     // (talk-writer.ts). The lineage hint must be the FIRST ledger record of the new id: on the editor
     // route it is recorded before the editor's own save ledgers the text.
     const detached: { result: { text: string; newId: string; oldId: string } | null; hinted: boolean } = { result: null, hinted: false }
-    const recordHint = (text: string): void => {
+    const recordHint = async (text: string): Promise<void> => {
       const result = detached.result
-      if (detached.hinted || !result || !vaultRoot || !lib) return
+      if (detached.hinted || !result || !vaultRoot) return
       detached.hinted = true
-      lib.recordOutlineSave(vaultRoot, outlinePath, text, {
-        now: Date.now(),
+      await outlineHistory.record({
+        compilerDir, vaultRoot, outlinePath, content: text, now: Date.now(),
         lineageHints: new Map([[result.newId, result.oldId]])
       })
     }
@@ -5233,10 +5245,10 @@ ipcMain.handle('ledger:detach', async (_event, outlinePath: string, content: str
       return detached.result.text
     }, 'ledger-detach', { beforeEditorApply: recordHint })
     if (!written.ok || !detached.result) return null
-    recordHint(written.text)
+    await recordHint(written.text)
     return detached.result
   } catch { return null }
-})
+}))
 
 // ── Slide propagation IPC (ADR-0032/ADR-0034) ───────────────────────────────
 // Thin wrappers over the engine's 14-slide-propagation.mjs (status / diff / adopt).
@@ -5255,7 +5267,7 @@ ipcMain.handle('ledger:status', async (_event, id: string, adoptMarkdown: string
     const vaultRoot = currentVaultRoot()
     const lib = await propagationLib()
     if (!vaultRoot || !lib) return null
-    return lib.slideStatus(vaultRoot, id, String(adoptMarkdown ?? ''))
+    return await outlineHistory.read(() => lib.slideStatus(vaultRoot, id, String(adoptMarkdown ?? '')))
   } catch { return null }
 })
 
@@ -5271,11 +5283,11 @@ ipcMain.handle('ledger:diff', async (_event, a: string, b: string) => {
 function talkOutlineIO(origin: TalkWriteOrigin) {
   return {
     read: (abs: string) => readTalkOutline(abs),
-    write: (abs: string, transform: (current: string) => string, opts?: TalkWriteOptions) => writeTalkOutline(abs, transform, origin, opts),
+    write: (abs: string, transform: (current: string) => string | Promise<string>, opts?: TalkWriteOptions) => writeTalkOutline(abs, transform, origin, opts),
   }
 }
 
-ipcMain.handle('ledger:adopt', async (_event, id: string, versionMarkdown: string, targetOutlines: string[]) => {
+ipcMain.handle('ledger:adopt', (_event, id: string, versionMarkdown: string, targetOutlines: string[]) => outlineHistory.track(async () => {
   if (typeof id !== 'string' || !/^[A-Za-z0-9_-]+$/.test(id)) return null
   if (!Array.isArray(targetOutlines) || targetOutlines.some((t) => typeof t !== 'string')) return null
   try {
@@ -5290,7 +5302,14 @@ ipcMain.handle('ledger:adopt', async (_event, id: string, versionMarkdown: strin
       const abs = resolvePath(vaultRoot, t)
       if (!abs.startsWith(rootAbs + pathSep)) return null
     }
-    const result = await lib.adoptVersion(vaultRoot, id, String(versionMarkdown ?? ''), targetOutlines, { io: talkOutlineIO('ledger-adopt') })
+    const compilerDir = getCompilerPath()
+    const result = await lib.adoptVersion(vaultRoot, id, String(versionMarkdown ?? ''), targetOutlines, {
+      io: talkOutlineIO('ledger-adopt'),
+      prepare: (root: string, outlinePath: string, content: string, slideId: string, markdown: string, now: number) =>
+        outlineHistory.prepareAdoption({ compilerDir, vaultRoot: root, outlinePath, content, id: slideId, versionMarkdown: markdown, now }),
+      record: (root: string, outlinePath: string, content: string, options: { now: number }) =>
+        outlineHistory.record({ compilerDir, vaultRoot: root, outlinePath, content, now: options.now }),
+    })
     // Adoption rewrote those outlines on disk behind the search index's back — drop the
     // affected talks' cache entries (same invalidation vault:set-root relies on) so the
     // Browser reflects the adopted content on its next query.
@@ -5299,7 +5318,7 @@ ipcMain.handle('ledger:adopt', async (_event, id: string, versionMarkdown: strin
     }
     return result
   } catch { return null }
-})
+}))
 
 // ── Duplicate merge IPC (ADR-0032) ──────────────────────────────────────────
 // Thin wrapper over the engine's 15-slide-merge.mjs. Same house rules as ledger:adopt: EVERY
@@ -5316,7 +5335,7 @@ async function mergeLib(): Promise<any | null> {
 
 ipcMain.handle(
   'ledger:merge-duplicates',
-  async (_event, targets: Array<{ outline: string; heading: string; occurrence: number }>) => {
+  (_event, targets: Array<{ outline: string; heading: string; occurrence: number }>) => outlineHistory.track(async () => {
     if (!Array.isArray(targets) || targets.length === 0) return null
     if (targets.some((t) => !t || typeof t.outline !== 'string' || typeof t.heading !== 'string')) return null
     try {
@@ -5335,7 +5354,14 @@ ipcMain.handle(
           occurrence: Number.isFinite(t.occurrence) ? t.occurrence : 1
         })
       }
-      const result = await lib.mergeDuplicateSlides(vaultRoot, safeTargets, { now: Date.now(), io: talkOutlineIO('ledger-merge') })
+      const compilerDir = getCompilerPath()
+      const ledger = await ledgerLib()
+      const result = await lib.mergeDuplicateSlides(vaultRoot, safeTargets, {
+        now: Date.now(), io: talkOutlineIO('ledger-merge'),
+        versions: (root: string, id: string) => outlineHistory.read(() => ledger.listVersions(root, id)),
+        recordHistory: (root: string, outlinePath: string, content: string, options: { now: number; lineageHints: Map<string, string> | null }) =>
+          outlineHistory.record({ compilerDir, vaultRoot: root, outlinePath, content, ...options }),
+      })
       // Merge rewrote those outlines behind the search index's back — drop the affected talks'
       // cache entries (same invalidation ledger:adopt relies on) so the Browser reflects the shared
       // id on its next query. Applies to every touched outline, merged or failed-after-write.
@@ -5347,7 +5373,7 @@ ipcMain.handle(
       }
       return result
     } catch { return null }
-  }
+  })
 )
 
 // Version thumbnails for one slide id: a real compiled render of EVERY recorded version,
@@ -5364,7 +5390,7 @@ ipcMain.handle('ledger:version-thumbnails', async (_event, id: string) => {
     const vaultRoot = currentVaultRoot()
     const lib = await ledgerLib()
     if (!vaultRoot || !lib) return null
-    const versions = (lib.listVersions(vaultRoot, id) ?? []) as Array<{ file: string; markdown: string }>
+    const versions = await outlineHistory.read(() => lib.listVersions(vaultRoot, id)) as Array<{ file: string; markdown: string }>
     if (!versions.length) return {}
 
     const keyFor = (v: { file: string; markdown: string }): string =>
@@ -5425,7 +5451,7 @@ ipcMain.handle('ledger:version-thumbnails', async (_event, id: string) => {
 
 // ── Present ────────────────────────────────────────────────────────────────
 
-type PresentBuild = { slug: string; title: string; html: string; presentPath: string; preworkSlideIds?: string[]; slideOrder?: Array<{ id: string; title: string }>; startSlideId?: string; runExtras?: RunExtrasModel }
+type PresentBuild = { slug: string; title: string; talkTitle: string; html: string; presentPath: string; preworkSlideIds?: string[]; slideOrder?: Array<{ id: string; title: string }>; startSlideId?: string; runExtras?: RunExtrasModel }
 
 /**
  * Presenting a planned Run (work-files ticket 25): the Run's extra slides (from its Run record) go in, after
@@ -5461,7 +5487,7 @@ async function compileTalkForPresent(outlinePath: string, content: string, run?:
   return {
     slug: prepared.slug,
     title: String((prepared.model.title as string) ?? prepared.slug),
-    // The presenter's title bar shows the talk's title, not the file name (the compiler's fallback).
+    talkTitle,
     html: withTalkTitle(String(prepared.model.fullHtml ?? ''), talkTitle),
     preworkSlideIds,
     ...(run ? { runExtras: placedRunExtras(prepared.model) } : {}),
@@ -5818,7 +5844,7 @@ ipcMain.handle('present:rebuild', async (_event, deckWcId: number, outlinePath: 
     const deck = BrowserWindow.getAllWindows().find((w) => !w.isDestroyed() && w.webContents.id === deckWcId)
     if (!deck) return { ok: false }
     const info = presentWindows.get(deckWcId)
-    const { presentPath } = await buildTalkPresentFile(outlinePath, content, true, info?.pathwayId, undefined, info?.runId)
+    const { presentPath, title, talkTitle } = await buildTalkPresentFile(outlinePath, content, true, info?.pathwayId, undefined, info?.runId)
     const mode = info?.mode
     // Cache-bust (_r) so this is a REAL navigation, not a same-URL no-op that skips the fresh file.
     const query: Record<string, string> = mode === 'presenter' ? { presenter: '1', session: randomUUID() } : mode === 'audience' ? { audience: '1' } : {}
@@ -5829,6 +5855,7 @@ ipcMain.handle('present:rebuild', async (_event, deckWcId: number, outlinePath: 
     if (slideId) loadOpts.hash = slideId
     if (mode === 'presenter') await prepareRecordingRefresh(deck.webContents)
     try { await deck.loadFile(presentPath, loadOpts) } catch (error) { cancelRecordingRefresh(deck.webContents); throw error }
+    if (mode === 'presenter' && !deck.isDestroyed()) deck.setTitle(presentWindowTitle(mode, title, talkTitle))
     if (!deck.isDestroyed() && presenterAudienceWindows.has(deck)) {
       await openDeckAudience(deck)
       if (!E2E && !deck.isDestroyed()) deck.focus()
@@ -7467,6 +7494,7 @@ ipcMain.handle('run:publish-handout', async (_event, payload: { talkSlug: string
     ].filter(Boolean).join(' ')
     return {
       success: true, url, path: artifact.path, slideIds: artifact.slideIds, missing: artifact.missing, ...(warning ? { warning } : {}),
+      ...(senderId === undefined ? {} : { linkCopied: copyPublishedHandoutLink(url) }),
       // Published without live features (spec D7): the sentence, and what lies behind it for "Details".
       ...(outcome.notice ? { liveNotice: outcome.notice, ...(outcome.noticeDetails ? { liveDetails: outcome.noticeDetails } : {}) } : {}),
       // Handouts an earlier version left with a dead live address: how many, and their names for "Details".
@@ -7656,7 +7684,7 @@ ipcMain.handle('ledger:origin', async (_event, outlinePath: unknown, slideId: un
     const hit = vaultRegistry.resolve(resolvePath(outlinePath))
     const lib = await ledgerLib()
     if (!hit || !hit.vault.open || !lib) return null
-    const found = lib.slideOrigin(hit.vault.root, slideId) as { origin: SlideOrigin; savedAt: number } | null
+    const found = await outlineHistory.read(() => lib.slideOrigin(hit.vault.root, slideId)) as { origin: SlideOrigin; savedAt: number } | null
     if (!found) return null
     const views = vaultViews()
     const sourceView = views.find((v) => v.id === found.origin.vault_id) ?? null
@@ -8475,11 +8503,15 @@ const outlineSlideMerge = createOutlineSlideMerge({
 })
 quitSequence.add({ name: 'Stop directory watch process', stage: 'will-quit', timeoutMs: 0, run: directoryWatchService.stop })
 quitSequence.add({ name: 'Release scratchpad subscriptions', stage: 'will-quit', timeoutMs: 0, run: scratchpadIpc.closeAll })
-quitSequence.add({ name: 'Dispose outline disk guard', stage: 'will-quit', timeoutMs: 0, run: () => outlineDiskGuard.dispose() })
 quitSequence.add({
   name: 'Flush editor recovery journal', stage: 'will-quit', timeoutMs: 3000,
   when: () => writeQueuesBusy().includes('editor-journal'), run: editorJournal.flush,
 })
+quitSequence.add({
+  name: 'Flush outline history', stage: 'will-quit', timeoutMs: 10_000,
+  when: () => writeQueuesBusy().includes('outline-history'), run: outlineHistory.flush,
+})
+quitSequence.add({ name: 'Dispose outline disk guard', stage: 'will-quit', timeoutMs: 0, run: () => outlineDiskGuard.dispose() })
 quitSequence.add({ name: 'Release outline disk watchers', stage: 'will-quit', timeoutMs: 0, run: () => outlineDiskWatchers.releaseAll() })
 configureTalkWriter({
   diskGuard: outlineDiskGuard,
@@ -8547,8 +8579,13 @@ ipcMain.handle('history:feedback-slides', async (_event, payload: { talkSlug?: u
   }
 })
 
-ipcMain.handle('history:add-instant-slide', async (_event, payload: { talkSlug?: unknown; runId?: unknown; home?: unknown; entryId?: unknown }) => {
+type HistoryInstantSlide = { talkSlug?: unknown; runId?: unknown; home?: unknown; entryId?: unknown }
+ipcMain.handle('history:add-instant-slide', (_event, payload: HistoryInstantSlide) => {
   if (payload?.home === null) return { ok: false, error: 'This action requires a Run in an open vault.' }
+  return outlineHistory.track(() => addHistoryInstantSlide(payload))
+})
+
+async function addHistoryInstantSlide(payload: HistoryInstantSlide) {
   const vaultRoot = writableVaultRoot()
   if (!vaultRoot) return { ok: false, error: 'No vault is open.' }
   const talkSlug = String(payload?.talkSlug ?? ''), runId = String(payload?.runId ?? ''), entryId = String(payload?.entryId ?? '')
@@ -8572,13 +8609,13 @@ ipcMain.handle('history:add-instant-slide', async (_event, payload: { talkSlug?:
     // save went through talk:write-outline itself).
     notifyPathwaysChanged(talk.outlinePath)
     try { noteAppEdit(talk.outlinePath) } catch { /* backup bookkeeping never breaks a write */ }
-    try { await ledgerRecord(talk.outlinePath, readFileSync(talk.outlinePath, 'utf8')) } catch { /* ledger is best-effort */ }
+    try { await ledgerRecord(talk.outlinePath, await readFileAsync(talk.outlinePath, 'utf8')) } catch { /* ledger is best-effort */ }
     return result
   }
   // The editor route reported success only after its save reached the disk (the renderer's D1 seam,
   // lib/outlineMutation.ts applyFromMain), so there is nothing left to reconcile here.
   return result
-})
+}
 
 // Store an image buffer under the img- namespace (used as the GIF fallback path). Returns the id.
 function storeBufAsImage(assetsDir: string, buf: Buffer, ext: string, note: string): string {
@@ -9341,11 +9378,18 @@ export type { ProjectionRowMain, TalkInfo }
 
 registerVaultIpc(vaultIpcHost())
 
+// Desktop publish IPC can copy to the system clipboard. The CLI and test app leave it alone.
+function copyPublishedHandoutLink(url: string): boolean {
+  if (E2E || !isPublicHandoutUrl(url)) return false
+  try { clipboard.writeText(url); return true }
+  catch { return false }
+}
+
 function talkIpcHost() {
   return {
     ipcMain, BrowserWindow, E2E, TAKES_ENABLED, app, assetRootsFor, attachLivePageHost, attachLiveWindow,
     browserThumbnailMediaOptions, buildHandoutPagesOffThread, buildTalkPresentFile, buildVaultAssetIndex,
-    cancelQuitAttempt, checkEmbedUrl, crossVaultTools, currentVaultRoot, deckWindowOpenOpts, dialog,
+    cancelQuitAttempt, checkEmbedUrl, copyPublishedHandoutLink, crossVaultTools, currentVaultRoot, deckWindowOpenOpts, dialog,
     editorJournal, editorJournalSources, editorRevisions, editorWindows, extractDeckEmbeds, findTalks, fingerprintDoctorCompile, getCompilerPath, getConfig, guideLearn,
     handoutPublishing, htmlPageRunImport, invalidateVaultCaches, lastSaveFailed, lastUnsavedText,
     latestThumbnailRequest, ledgerSeal, livePageAllowance, livePageHosts, livePresenterContexts,

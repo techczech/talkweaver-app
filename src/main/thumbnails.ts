@@ -6,7 +6,7 @@ import { authoringRendererAllowed, helperWindowsAllowed, markHiddenRenderer } fr
 import type { NativeImage } from 'electron'
 import { basename, join } from 'path'
 import { constants, existsSync, mkdirSync, writeFileSync } from 'fs'
-import { open, rename, unlink, writeFile } from 'fs/promises'
+import { access, open, rename, unlink, writeFile } from 'fs/promises'
 import { createHash, randomBytes } from 'crypto'
 import { htmlChunks, htmlResponse } from './html-response'
 import { createThumbnailQueue } from './thumbnail-queue'
@@ -546,21 +546,23 @@ async function renderThumbnailsInWindow(
 
   // Decide up front which slides actually need rendering; if all are cached, skip the window.
   const pending: Array<{ index: number; key: string; cacheKey: string; layout?: string; pngPath: string }> = []
+  const cachedFile = (file: string): Promise<boolean> => access(file).then(() => true, () => false)
   for (const [arrayIndex, slide] of slides.entries()) {
+    if (signal.aborted || superseded.aborted) break
     const baseKey = slide.cacheKey ?? slide.key
     const pictureKey = artworkKey ? artworkKey + baseKey.replace(/^[0-9a-f]{16}-/, '') : baseKey
     const cacheKey = opts.prune === 'layout' ? 'layout-' + pictureKey : pictureKey
     const pngPath = join(cacheDir, `${cacheKey}.png`)
     const prior = slide.artworkHash && priorArtwork?.get(slide.artworkHash)
     const cached = opts.memoryOnly ? undefined
-      : existsSync(pngPath) ? pngPath : prior && existsSync(prior) ? prior : undefined
+      : await cachedFile(pngPath) ? pngPath : prior && await cachedFile(prior) ? prior : undefined
     const steps = cached && opts.onRevealSteps ? await readRevealSteps(cached + '.reveal-steps') : undefined
     if (cached && !opts.inspect && (!opts.onRevealSteps || steps !== undefined)) {
       if (steps !== undefined) opts.onRevealSteps?.(steps)
       result[slide.key] = cached
       const prefix = cached.slice(0, -'.png'.length)
       // Re-attach any cached carousel parts under the same filename.
-      for (let i = 0; existsSync(`${prefix}__${i}.png`); i++) result[`${slide.key}__${i}`] = `${prefix}__${i}.png`
+      for (let i = 0; await cachedFile(`${prefix}__${i}.png`); i++) result[`${slide.key}__${i}`] = `${prefix}__${i}.png`
     } else {
       pending.push({ index: slide.index ?? arrayIndex, key: slide.key, cacheKey, layout: slide.layout, pngPath })
     }

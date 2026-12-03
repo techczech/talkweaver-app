@@ -2,7 +2,7 @@ import type { IpcMain } from 'electron'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import {
-  INK_LIMITS, isPresenterBoardMessage, parseInkMessage, parsePointerMessage, parsePresenterMessage, parseSlideLightbox,
+  INK_LIMITS, isPresenterBoardMessage, isQuickPollId, parseInkMessage, parsePointerMessage, parsePresenterMessage, parseSlideLightbox,
   type PollDefinition,
 } from '../../worker/protocol.ts'
 import { supportsCurrentLiveWorker } from '../../worker/recovery-protocol.ts'
@@ -137,17 +137,19 @@ export function registerLiveIpc(host: LiveIpcHost): void {
     const message = parseInkMessage(value)
     if (message && new TextEncoder().encode(JSON.stringify(message)).length <= INK_LIMITS.bytes) host.liveSessions?.ink(event.sender.id, message)
   })
-  ipcMain.on('live:publish-slide', (event, state: { slideId?: string; reveal?: number; focus?: unknown; lightbox?: unknown; talkQr?: unknown }) => {
+  ipcMain.on('live:publish-slide', (event, state: { slideId?: string; reveal?: number; focus?: unknown; lightbox?: unknown; talkQr?: unknown; quickPollId?: unknown }) => {
     if (!state || typeof state.slideId !== 'string' || !Number.isInteger(state.reveal) || Number(state.reveal) < 0) return
     const focus = state.focus == null ? null : state.focus as { kind: 'reveal' | 'focus'; step: number }
     if (focus && ((focus.kind !== 'reveal' && focus.kind !== 'focus') || !Number.isInteger(focus.step) || focus.step < 0)) return
     const lightbox = state.lightbox === undefined ? undefined : parseSlideLightbox(state.lightbox)
     if (state.lightbox !== undefined && !lightbox) return
     if (state.talkQr !== undefined && typeof state.talkQr !== 'boolean') return
+    if (state.quickPollId !== undefined && !isQuickPollId(state.quickPollId)) return
     try {
       host.attachLiveWindow(event.sender.id)
       host.liveSessions?.publish(event.sender.id, { slideId: state.slideId, reveal: Number(state.reveal), focus,
-        ...(lightbox ? { lightbox } : {}), ...(state.talkQr ? { talkQr: true } : {}) })
+        ...(lightbox ? { lightbox } : {}), ...(state.talkQr ? { talkQr: true } : {}),
+        ...(isQuickPollId(state.quickPollId) ? { quickPollId: state.quickPollId } : {}) })
     } catch { event.sender.send('live:status', 'paused-reconnecting') }
   })
   type LivePollMessage = NonNullable<ReturnType<typeof parsePresenterMessage>>

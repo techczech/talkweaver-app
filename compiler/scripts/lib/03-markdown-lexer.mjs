@@ -22,6 +22,6 @@ export function takeParagraphIcon(text) {
   return { text: taken.text, icon: taken.icon };
 }
 
-export function lexMarkdownBlocks(lines) {
-  return lexMarkdownBlocksWith(lines, normalizeIconOverrideKey);
+export function lexMarkdownBlocks(lines, options) {
+  return lexMarkdownBlocksWith(lines, normalizeIconOverrideKey, options);
 }

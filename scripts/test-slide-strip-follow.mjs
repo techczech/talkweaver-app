@@ -66,6 +66,10 @@ try {
   const click = i => page.evaluate(i => document.querySelector('[data-slide-index="'+i+'"]').click(), i)
   async function mount() {
     await page.evaluate(() => window.mount())
+    await page.waitForFunction(() => document.images.length === 189)
+    // This scroll-position fixture needs every image settled before the first
+    // click, including pictures outside the viewport.
+    await page.evaluate(() => { for (const image of document.images) image.loading = 'eager' })
     await page.waitForFunction(() => document.images.length === 189 && [...document.images].every(i => i.complete && i.naturalWidth))
     await page.waitForTimeout(100)
   }

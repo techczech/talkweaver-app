@@ -194,7 +194,7 @@ const rawTokens = (root) => (root.textContent.match(/\{(?:icon|title-icon)=[^}]*
   eq(m.adapter, 'markdown-outline-v2', 'front matter selects the v2 adapter')
   const lit = s('s-lit')
   ok(!lit.querySelector('[data-para-icon]'), 'B3: a paragraph ending in a URL with braces, or in an escaped brace, gets no icon')
-  ok(lit.textContent.includes('https://example.org/{icon=lucide:bike}'), 'B3: the URL is shown whole')
+  ok(lit.textContent.includes('example.org/{icon=lucide:bike}') && lit.querySelector('a').getAttribute('href') === 'https://example.org/{icon=lucide:bike}', 'B3: the address and braces stay visible with the full target')
   ok([...lit.querySelectorAll('p.content-p')][1].textContent.includes('{icon=lucide:bike}'), 'B3: the escaped braces are shown')
   const glued = [...new JSDOM(m.fullHtml).window.document.querySelectorAll('section.slide')].filter((x) => /Body\s(one|two)\./.test(x.textContent))
   eq(glued.length, 2, 'the two headings with glued braces compiled')
@@ -230,7 +230,7 @@ const rawTokens = (root) => (root.textContent.match(/\{(?:icon|title-icon)=[^}]*
   body.querySelectorAll('aside, .notes, [data-notes]').forEach((n) => n.remove())
   ok(/Hello\.\s/.test(body.textContent) && !/Hello\. \{icon/.test(a.textContent), 'B2: v1 slide shows the paragraph without its token')
   ok(!a.querySelector('[data-para-icon]'), 'B2: v1 draws no paragraph icon')
-  ok(a.textContent.includes('https://example.org/{icon=lucide:bike}'), 'B2: braces that are not a token stay as written in v1 too')
+  ok(a.textContent.includes('example.org/{icon=lucide:bike}') && a.querySelector('a').getAttribute('href') === 'https://example.org/{icon=lucide:bike}', 'B2: v1 also preserves the braces and full target')
   const handout = buildShareHtml({ title: m.title, slides: extractSlides(m.fullHtml), styles: extractStyles(m.fullHtml), includeNotes: false, slug: 't' })
   const hd = new JSDOM(handout).window.document
   ok(![...hd.querySelectorAll('section.slide')].some((x) => /Hello\. \{icon/.test(x.textContent)), 'B2: nor does the v1 handout')

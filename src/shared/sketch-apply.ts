@@ -14,7 +14,7 @@ const authoredText = (text: string): string => text.trim()
   .replace(/<!--/g, '&lt;!--')
   .replace(/^:::/, '&#58;::')
 
-function slideBlock(slide: SketchSlide, id: string): string {
+export function sketchSlideMarkdown(slide: SketchSlide, id?: string): string {
   const pictures = slide.pictures.map(({ text, ref }) => {
     if (ref) return `![](<${ref.replace(/[<>]/g, encodeURIComponent)}>)`
     const placeholder = /^\[picture:\s*([^\]]+)\]$/i.exec(text)
@@ -25,7 +25,7 @@ function slideBlock(slide: SketchSlide, id: string): string {
     ...point.details.map(detail => `  - ${authoredText(detail.text)}`),
   ])
   const notes = slide.notes.length ? ['', ':::notes', ...slide.notes.map(line => authoredText(line.text)), ':::'] : []
-  return [`### ${authoredText(slide.title)}`, `{id=${id}}`, '', ...points, ...pictures, ...notes].join('\n')
+  return [`### ${authoredText(slide.title)}`, ...(id ? [`{id=${id}}`] : []), '', ...points, ...pictures, ...notes].join('\n')
 }
 
 function sectionBlock(title: string, id: string): string {
@@ -52,7 +52,7 @@ export function planSketchApply(text: string, place: ScratchPlace, review: Sketc
   let firstSlide: string | null = null
   for (const slide of slides) {
     const id = fresh()
-    const block = slideBlock(slide, id)
+    const block = sketchSlideMarkdown(slide, id)
     if (slide.aside) {
       const lines = [...new Set(slideLines(slide))].sort((a, b) => a - b).join(',')
       const occurrence = (proposalOccurrences.get(lines) ?? 0) + 1
